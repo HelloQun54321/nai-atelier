@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PromptAgentService, buildSystemPrompt, assemblePromptContext, estimateContextTokens, sanitizeAgentImages, detectModelCapabilities, sanitizeCustomProvider, customProviderRuntime, createPromptAgentModelRuntime, UNRESTRICTED_RULES, requestDeepseekTool, mapDeepseekSearchResults } from '../../scripts/prompt-agent.mjs';
+import { PromptAgentService, buildSystemPrompt, buildAgentRuntimeContext, sanitizeComicSnapshot, assemblePromptContext, estimateContextTokens, sanitizeAgentImages, detectModelCapabilities, sanitizeCustomProvider, customProviderRuntime, createPromptAgentModelRuntime, UNRESTRICTED_RULES, requestDeepseekTool, mapDeepseekSearchResults } from '../../scripts/prompt-agent.mjs';
 import { getSupportedThinkingLevels, InMemoryCredentialStore } from '@earendil-works/pi-ai';
 import { createAgentThinkingMap } from '../../services/agentThinking.mjs';
 
@@ -2252,5 +2252,111 @@ test('支持关闭思考的模型，非对话任务维持不思考', () => isola
     await service.translateTags(['1girl']);
     assert.equal(bodies[0].thinking?.type, 'disabled');
   } finally { globalThis.fetch = previous; }
+}));
+
+test('漫画工坊视图按 V5 快照隔离后台实验室 V4.5 草稿', () => {
+  const context = buildAgentRuntimeContext({
+    basePrompt: 'lab secret prompt',
+    params: { model: 'nai-diffusion-4-5-full', steps: 28, scale: 7 },
+    target: { mode: 'text-to-image' },
+  }, {
+    currentPage: {
+      view: 'comic',
+      title: '漫画工坊',
+      comic: {
+        bookId: 'book-1', bookTitle: '星海日常', pageId: 'page-2', pageTitle: '第二页',
+        pageNumber: 2, pageCount: 5, canvas: { width: 1600, height: 2400 },
+        dialogueMode: 'ai-bubble', v5Model: 'nai-diffusion-5-full',
+        selection: { kind: 'panel', panelId: 'panel-2' }, panelCount: 3,
+        panels: [{ id: 'panel-1', index: 0, hasImage: true, anchorCount: 2 }, { id: 'panel-2', index: 1, hasImage: false, anchorCount: 1 }, { id: 'panel-3', index: 2, hasImage: false, anchorCount: 0 }],
+        bubbleCount: 4, textCount: 6, styleChainId: 'chain-1', styleChainName: '清线赛璐璐',
+      },
+    },
+  }, [], 'cartoonist');
+  assert.match(context, /\[漫画工坊当前上下文\]/);
+  assert.match(context, /星海日常/);
+  assert.match(context, /第 2\/5 页/);
+  assert.match(context, /1600 × 2400/);
+  assert.match(context, /nai-diffusion-5-full/);
+  assert.match(context, /V5 Full/);
+  assert.match(context, /ai-bubble/);
+  assert.match(context, /清线赛璐璐/);
+  assert.match(context, /分镜格数：3/);
+  assert.match(context, /当前选中对象：\{"kind":"panel","panelId":"panel-2"\}/);
+  assert.doesNotMatch(context, /nai-diffusion-4-5-full|V4\.5 Full/);
+  assert.doesNotMatch(context, /lab secret prompt/);
+});
+
+test('漫画视图缺少快照时仍默认 V5，不泄露实验室 V4.5 草稿', () => {
+  const context = buildAgentRuntimeContext({
+    basePrompt: 'lab secret prompt',
+    params: { model: 'nai-diffusion-4-5-full', steps: 28 },
+  }, { currentPage: { view: 'comic', title: '漫画工坊' } }, [], 'default');
+  assert.match(context, /\[漫画工坊当前上下文\]/);
+  assert.match(context, /nai-diffusion-5-full/);
+  assert.match(context, /V5 Full/);
+  assert.match(context, /get_comic_studio_state/);
+  assert.doesNotMatch(context, /nai-diffusion-4-5-full|V4\.5 Full/);
+  assert.doesNotMatch(context, /lab secret prompt/);
+});
+
+test('ui_context 按视图清洗漫画快照并在切离漫画时清除', () => isolated(async service => {
+  const draft = { basePrompt: '', params: { model: 'nai-diffusion-4-5-full' }, target: { chainId: 'page-2', mode: 'text-to-image', fingerprint: 'fp' } };
+  const contextData = { clientSettings: { pageClientId: 'tab-a' } };
+  service.runs.set('comic-sync', { state: { status: 'running' }, contextData, draft, clientDraft: structuredClone(draft) });
+
+  service.controlSession('comic-sync', 'ui_context', '', {
+    clientId: 'tab-a',
+    page: {
+      view: 'comic', title: '漫画工坊', capturedAt: 10,
+      comic: {
+        bookTitle: '长'.repeat(500), dialogueMode: 'ai-text', v5Model: 'nai-diffusion-4-5-full',
+        selection: { panelId: 'panel-1' },
+        panels: Array.from({ length: 40 }, (_, index) => ({ id: `p-${index}`, index, hasImage: index % 2 === 0, anchorCount: index })),
+      },
+    },
+  });
+  const sanitized = contextData.clientSettings.currentPage;
+  assert.equal(sanitized.view, 'comic');
+  assert.equal(sanitized.comic.bookTitle.length, 200);
+  assert.equal(sanitized.comic.dialogueMode, 'clean-vector');
+  assert.equal(sanitized.comic.v5Model, 'nai-diffusion-5-full');
+  assert.equal(sanitized.comic.selection, null);
+  assert.equal(sanitized.comic.panels.length, 32);
+  assert.ok(sanitizeComicSnapshot(null) === null && sanitizeComicSnapshot('bad') === null);
+
+  const validComic = {
+    bookId: 'book-1', bookTitle: '星海日常', pageId: 'page-2', pageTitle: '第二页', pageNumber: 2, pageCount: 5,
+    canvas: { width: 1600, height: 2400 }, dialogueMode: 'ai-bubble', v5Model: 'nai-diffusion-5-curated',
+    selection: { kind: 'panel', panelId: 'panel-2' }, panelCount: 2,
+    panels: [{ id: 'panel-1', index: 0, hasImage: true, anchorCount: 2 }, { id: 'panel-2', index: 1, hasImage: false, anchorCount: 0 }],
+    bubbleCount: 3, textCount: 4, styleChainId: 'chain-1', styleChainName: '清线赛璐璐',
+  };
+  service.controlSession('comic-sync', 'ui_context', '', { clientId: 'tab-a', page: { view: 'comic', title: '漫画工坊', capturedAt: 20, comic: validComic } });
+  assert.deepEqual(contextData.clientSettings.currentPage.comic, validComic);
+
+  service.controlSession('comic-sync', 'ui_context', '', { clientId: 'tab-a', page: { view: 'history', title: '生成历史', capturedAt: 30, comic: validComic } });
+  assert.equal(contextData.clientSettings.currentPage.view, 'history');
+  assert.equal('comic' in contextData.clientSettings.currentPage, false);
+}));
+
+test('工具层在漫画视图默认解析 V5 模型并提示实验室草稿边界', () => isolated(async service => {
+  const draft = { basePrompt: '', params: { model: 'nai-diffusion-4-5-full' } };
+  const contextData = { clientSettings: { currentPage: { view: 'comic', comic: { v5Model: 'nai-diffusion-5-curated' } } } };
+  const tools = service.createTools(draft, contextData, () => {}, {}, undefined, 'default');
+  const knowledge = tools.find(tool => tool.name === 'search_knowledge');
+  const search = JSON.parse((await knowledge.execute('t', { action: 'search_novelai_docs', query: '多角色' })).content[0].text);
+  assert.equal(search.modelProfile.id, 'nai-diffusion-5-curated');
+  assert.equal(search.modelProfile.family, 'v5');
+  const explicit = JSON.parse((await knowledge.execute('t', { action: 'search_novelai_docs', query: '多角色', modelId: 'nai-diffusion-4-5-full' })).content[0].text);
+  assert.equal(explicit.modelProfile.family, 'v4.5');
+  const unwrap = result => { const value = JSON.parse(result.content[0].text); return value.data || value; };
+  const guidelines = unwrap(await knowledge.execute('t', { action: 'read_prompt_guidelines' }));
+  assert.equal(guidelines.modelId, 'nai-diffusion-5-curated');
+  const lab = unwrap(await tools.find(tool => tool.name === 'get_lab_state').execute('t', {}));
+  assert.match(lab.note, /后台生图实验室草稿.*get_comic_studio_state/);
+  const defaultView = service.createTools({ params: { model: 'nai-diffusion-5-full' } }, { clientSettings: { currentPage: { view: 'comic' } } }, () => {}, {}, undefined, 'cartoonist');
+  const cartoonistSearch = JSON.parse((await defaultView.find(tool => tool.name === 'search_knowledge').execute('t', { action: 'search_novelai_docs' })).content[0].text);
+  assert.equal(cartoonistSearch.modelProfile.id, 'nai-diffusion-5-full');
 }));
 

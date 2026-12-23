@@ -37,6 +37,7 @@ export function createCreativeAgentTools(ctx) {
     agent,
     draft,
     contextData,
+    agentMode,
     emit,
     project,
     modelInfo,
@@ -78,6 +79,9 @@ export function createCreativeAgentTools(ctx) {
         const pendingFields = pageDraft ? diffAgentClientDraft(pageDraft, draft).map(change => change.path.join('.')) : [];
         const state = {
           ...draft,
+          ...((contextData.clientSettings?.currentPage?.view === 'comic' || agentMode === 'cartoonist')
+            ? { note: '这是后台生图实验室草稿，并非当前漫画工坊画布；读取漫画状态请用 manage_comic_studio 的 get_comic_studio_state' }
+            : {}),
           pageOverrides: contextData.clientSettings?.pageOverrides || [],
           stateKind: '本轮工作草稿；页面修改已同步，业务工具的修改会实时应用到编辑器未保存草稿',
           pendingFields,

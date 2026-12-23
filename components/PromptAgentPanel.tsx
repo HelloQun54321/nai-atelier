@@ -3,6 +3,7 @@ import { t, useLanguage, getLanguage } from '../services/i18n';
 import { useAlertDialogEffect } from './ConfirmDialog';
 import './AgentSurface.css';
 import { getAgentActiveView, getAgentViewLabel, subscribeAgentView } from '../services/agentCommands';
+import { getComicAgentSnapshot, subscribeComicAgentSnapshot } from '../services/comicAgentContext';
 import { normalizeAgentGenerationResult, agentGenerationFailure, agentOperationError } from '../services/agentOperation.mjs';
 import { getAgentContextUsage } from '../services/agentContextUsage';
 import { AgentProjectImage } from './AgentProjectImage';
@@ -352,7 +353,21 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const [attachments, setAttachments] = useState<AgentAttachment[]>([]);
   const [characterReferences, setCharacterReferences] = useState<AgentCharacterReference[]>([]);
   const [runtimeMaxCharacters, setRuntimeMaxCharacters] = useState<number | null>(null);
-  const referenceLimit = Math.max(1, runtimeMaxCharacters ?? getNaiModelInfo(props.draft.params.model).maxCharacters);
+  const activeView = getAgentActiveView();
+  // 漫画工坊单独携带 V5 模型；听快照变更仅在模型真正切换时刷新。
+  const [comicV5Model, setComicV5Model] = useState(() => getComicAgentSnapshot()?.v5Model || '');
+  useEffect(() => {
+    const sync = () => {
+      const next = getComicAgentSnapshot()?.v5Model || '';
+      setComicV5Model(previous => previous === next ? previous : next);
+    };
+    sync();
+    return subscribeComicAgentSnapshot(sync);
+  }, []);
+  const currentNaiModelId = activeView === 'comic'
+    ? (comicV5Model || getComicAgentSnapshot()?.v5Model || 'nai-diffusion-5-full')
+    : props.draft.params.model;
+  const referenceLimit = Math.max(1, runtimeMaxCharacters ?? getNaiModelInfo(currentNaiModelId).maxCharacters);
   const [referenceLimitNotice, setReferenceLimitNotice] = useState('');
   const [mention, setMention] = useState<AgentCharacterMentionQuery | null>(null);
   const [mentionOptions, setMentionOptions] = useState<AgentCharacterMentionOption[]>([]);
@@ -365,10 +380,10 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   useEffect(() => {
     let disposed = false;
     void getNaiRuntimeConfig().then(config => {
-      if (!disposed) setRuntimeMaxCharacters(getRuntimeNaiModelInfo(props.draft.params.model, config).maxCharacters);
+      if (!disposed) setRuntimeMaxCharacters(getRuntimeNaiModelInfo(currentNaiModelId, config).maxCharacters);
     }).catch(() => { /* 官方能力不可用时沿用静态模型表。 */ });
     return () => { disposed = true; };
-  }, [props.draft.params.model]);
+  }, [currentNaiModelId]);
   useEffect(() => {
     if (!mention) { setMentionOptions([]); setMentionLoading(false); return; }
     const query = mention.query.trim();
@@ -781,7 +796,9 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   }, [props.open, activeSessionId]);
 
   const activeSession = sessions.find(item => item.id === activeSessionId);
-  const activeModel = models.find(item => item.provider === activeSession?.provider && item.id === activeSession?.model);
+  const activeModel = activeSession ? models.find(item => item.provider === activeSession.provider && item.id === activeSession.model) : undefined;
+  // 会话尚未加载或 ensureSession 进行中时 activeSession 为空，绝不能误报模型不可用。
+  const modelUnavailable = modelsLoaded && (models.length === 0 || (Boolean(activeSession) && !activeModel));
   useAlertDialogEffect(sessionsLoaded && sessionsLoadError ? sessionsLoadError : '', {
     title: '会话加载失败',
     action: { label: '重试', onClick: () => { void refreshSessions().catch(() => {}); } },
@@ -789,7 +806,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   useAlertDialogEffect(logExportError || '', { title: '导出失败' });
   useAlertDialogEffect(runtimeWarning || '', { title: '提示', tone: 'primary' });
   useAlertDialogEffect(
-    modelsLoaded && !activeModel ? (models.length ? '模型不可用，请重新选择' : '请接入模型服务') : '',
+    modelUnavailable ? (models.length ? '模型不可用，请重新选择' : '请接入模型服务') : '',
     {
       title: '选择模型',
       tone: 'primary',
@@ -1203,7 +1220,11 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       const imageDisplay = getMobileImageDisplayPreferences();
       await promptAgentCoordinator.run({ apiKey: props.apiKey, sessionId: activeSessionId, message: prompt, mode: effectiveMode, agentMode: effectiveAgentMode, images: effectiveMode === 'prompt' ? imageAttachments.map(({ data, mimeType }) => ({ data, mimeType })) : [], characterReferences: effectiveMode === 'prompt' ? activeReferences : [], draft: props.draft, context: { clientSettings: {
         language: getLanguage(),
-        currentPage: (() => { const view = getAgentActiveView(); return { view, title: getAgentViewLabel(view), capturedAt: Date.now() }; })(),
+        currentPage: (() => {
+          const view = getAgentActiveView();
+          const comic = view === 'comic' ? getComicAgentSnapshot() || undefined : undefined;
+          return { view, title: getAgentViewLabel(view), capturedAt: Date.now(), ...(comic ? { comic } : {}) };
+        })(),
         themeMode: localStorage.getItem('nai_theme') || 'system', safeMode: localStorage.getItem('nai_safe_mode') === 'true', safeModeStartup: readSafeModeStartupPreference(),
         imageLayout: imageDisplay.layout, imageColumns: imageDisplay.columns, mobileCache: getMobileCacheStats(), novelAiKeyConfigured: Boolean(props.apiKey),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -1395,7 +1416,6 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       return false;
     } finally { agentModeSavingRef.current = false; setAgentModeSaving(false); }
   };
-  const activeView = getAgentActiveView();
   const modeSwitchDisabled = running || compacting || agentModeSaving || !sessionsLoaded;
 
   const availableThinkingLevels = activeModel?.thinkingLevels?.length
@@ -1635,7 +1655,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
 
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-hidden">
         <div ref={scrollRef} onScroll={event => { const element = event.currentTarget; const next = element.scrollHeight - element.scrollTop - element.clientHeight < 80; followBottomRef.current = next; setFollowingBottom(next); if (!forceBottomAfterLoadRef.current && element.scrollTop <= 48 && visibleMessageCount < messages.length) messageActionsRef.current.loadEarlier(); }} className="relative flex-1 space-y-6 overflow-y-auto px-4 py-5 md:px-6">
-          {messages.length === 0 && <div className="my-8 text-center"><div className="appearance-group mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200"><Bot className="h-7 w-7" /></div><h3 className="mt-4 text-lg font-black dark:text-white">{t("告诉我你想在项目里做什么")}</h3>{!sessionReady && (sessionInitError ? <p className="mt-1 text-sm text-gray-500">{sessionInitError}</p> : modelsLoaded && !activeModel ? <p className="mt-1 text-sm text-gray-500">{t("请接入模型")}</p> : <InlineSpinner label={t("正在加载对话…")} className="mt-1 text-sm" />)}{!sessionReady && sessionInitError && <button type="button" onClick={() => { setSessionInitError(''); void Promise.all([refreshSessions(), promptAgentService.getAvailableModels().then(items => { setModels(items); setModelsLoaded(true); })]).catch(() => setSessionInitError('无法连接助手服务，请确认本地服务正在运行')); }} className="appearance-group mobile-touch mt-3 rounded-xl border border-indigo-300 bg-white px-4 py-2 text-xs font-bold text-indigo-600 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-gray-900 dark:text-indigo-300">{t("重试")}</button>}<div className="mx-auto mt-5 grid max-w-lg gap-2 sm:grid-cols-2">{['查看最后一张图并改进动作', '检查整个项目的资料情况', '设计角色并调整实验室', '看看我的本地图片目录'].map(value => <button key={value} type="button" disabled={!sessionReady} onClick={() => void run(value)} className="mobile-touch rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-900">{value}</button>)}</div></div>}
+          {messages.length === 0 && <div className="my-8 text-center"><div className="appearance-group mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200"><Bot className="h-7 w-7" /></div><h3 className="mt-4 text-lg font-black dark:text-white">{t("告诉我你想在项目里做什么")}</h3>{!sessionReady && (sessionInitError ? <p className="mt-1 text-sm text-gray-500">{sessionInitError}</p> : modelUnavailable ? <p className="mt-1 text-sm text-gray-500">{t("请接入模型")}</p> : <InlineSpinner label={t("正在加载对话…")} className="mt-1 text-sm" />)}{!sessionReady && sessionInitError && <button type="button" onClick={() => { setSessionInitError(''); void Promise.all([refreshSessions(), promptAgentService.getAvailableModels().then(items => { setModels(items); setModelsLoaded(true); })]).catch(() => setSessionInitError('无法连接助手服务，请确认本地服务正在运行')); }} className="appearance-group mobile-touch mt-3 rounded-xl border border-indigo-300 bg-white px-4 py-2 text-xs font-bold text-indigo-600 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-gray-900 dark:text-indigo-300">{t("重试")}</button>}<div className="mx-auto mt-5 grid max-w-lg gap-2 sm:grid-cols-2">{['查看最后一张图并改进动作', '检查整个项目的资料情况', '设计角色并调整实验室', '看看我的本地图片目录'].map(value => <button key={value} type="button" disabled={!sessionReady} onClick={() => void run(value)} className="mobile-touch rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-900">{value}</button>)}</div></div>}
           <AgentMessageList
             messages={messages}
             visibleMessageCount={visibleMessageCount}

@@ -1,4 +1,7 @@
 ## 2026-12-24
+- v1.289.121 修复创作助手重启首次打开误报“模型不可用”及漫画工坊视图上下文错认 V4.5 问题（`components/PromptAgentPanel.tsx`、`components/comic/ComicStudio.tsx`、`services/comicAgentContext.ts`、`services/promptAgentCoordinator.ts`、`scripts/prompt-agent.mjs`、`scripts/agent-tools-system.mjs`、`scripts/agent-tools-creative.mjs`）：
+  - **消除启动竞态误报**：`PromptAgentPanel` 仅在当前会话已解析就绪后再校验已选模型是否可用，重启首次打开时不再因模型列表先于会话返回而误弹「模型不可用，请重新选择」。
+  - **完整对接漫画工坊 V5 上下文**：新增漫画实时快照通道，同步作品/页码/画布/分镜/选中格/`dialogueMode` 与真实 `v5Model` 到创作助手和 `ui_context`；服务端与知识/文档工具按视图分治，在漫画视图与漫画家模式下彻底隔离后台实验室 V4.5 草稿。
 - v1.289.120 细化 AI 出气泡模式禁用联动，重构创作助手漫画家模式入口为斜杠命令与状态行轻提示（`components/comic/ComicToolRail.tsx`、`ComicCanvas.tsx`、`ComicCanvasContextMenu.tsx`、`ComicCanvasFloatingToolbars.tsx`、`ComicInspector*.tsx`、`ComicStudio.tsx`、`components/PromptAgentPanel.tsx`）：
   - **AI 出气泡严格互斥**：选「AI 出气泡」时禁用顶栏「气泡 (B)」与快捷键、隐藏右键「添加气泡」与后期页气泡贴图/外观编辑区（历史气泡仍可查看文字与删除），气泡定位点一键转为后期独立文字；后期专注涂抹遮字、文字与字体库。
   - **助手漫画家入口**：移除底部输入栏胶囊，改为 `/漫画家`（`/comic`、`/普通`、`/退出漫画家`）斜杠命令，并在识别到漫画工坊时于顶部「已读取：漫画工坊」状态行右侧提供轻量进入/退出提示。

@@ -12,6 +12,7 @@ import {
   subscribeAgentView,
 } from './agentCommands';
 import { subscribeAgentHost } from './agentHostRegistry';
+import { getComicAgentSnapshot, subscribeComicAgentSnapshot } from './comicAgentContext';
 import { MAX_TEXT_CHARS, type AgentAttachment } from './agentAttachments';
 
 type RunInput = Parameters<typeof promptAgentService.run>[0];
@@ -26,7 +27,8 @@ const handled = new Set<string>();
 
 const currentViewSummary = () => {
   const view = getAgentActiveView();
-  return { view, title: getAgentViewLabel(view), capturedAt: Date.now() };
+  const comic = view === 'comic' ? getComicAgentSnapshot() || undefined : undefined;
+  return { view, title: getAgentViewLabel(view), capturedAt: Date.now(), ...(comic ? { comic } : {}) };
 };
 
 const stopClient = (sessionId: string) => {
@@ -40,14 +42,16 @@ const syncClientState = async (sessionId: string) => {
   const current = client.getDraft();
   const changes = diffAgentClientDraft(client.baseline, current);
   const sameTarget = current.target && client.baseline.target && current.target.chainId === client.baseline.target.chainId && current.target.mode === client.baseline.target.mode;
+  const isComic = getAgentActiveView() === 'comic';
   await promptAgentService.pageControl(sessionId, 'ui_context', {
     clientId: client.clientId,
     page: currentViewSummary(),
-    ...(!sameTarget && current.target && client.baseline.target
-      ? { labRetarget: { targetBefore: client.baseline.target, draft: current } }
-      : sameTarget && (changes.length || current.target?.fingerprint !== client.baseline.target?.fingerprint)
-        ? { labSync: { targetBefore: client.baseline.target, targetAfter: current.target, changes } }
-        : {}),
+    ...(isComic ? {}
+      : !sameTarget && current.target && client.baseline.target
+        ? { labRetarget: { targetBefore: client.baseline.target, draft: current } }
+        : sameTarget && (changes.length || current.target?.fingerprint !== client.baseline.target?.fingerprint)
+          ? { labSync: { targetBefore: client.baseline.target, targetAfter: current.target, changes } }
+          : {}),
   });
   if (current.target) client.baseline = structuredClone(current);
 };
@@ -75,6 +79,7 @@ const attachClient = (sessionId: string, baseline: PromptAgentDraft, getDraft: (
   };
   const stopHost = subscribeAgentHost(scheduleSync);
   const stopView = subscribeAgentView(scheduleSync);
+  const stopComic = subscribeComicAgentSnapshot(scheduleSync);
   const client: PageClient = {
     clientId: getAgentPageClientId(),
     baseline: structuredClone(baseline),
@@ -84,6 +89,7 @@ const attachClient = (sessionId: string, baseline: PromptAgentDraft, getDraft: (
       if (timer) clearTimeout(timer);
       stopHost();
       stopView();
+      stopComic();
     },
   };
   clients.set(sessionId, client);

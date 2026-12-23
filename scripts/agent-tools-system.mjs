@@ -16,6 +16,20 @@ const clamp = (value, min, max, fallback) => {
 };
 const listItems = value => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
 const jsonText = value => [{ type: 'text', text: JSON.stringify(value) }];
+const COMIC_DEFAULT_V5_MODEL = 'nai-diffusion-5-full';
+const COMIC_V5_MODELS = new Set([COMIC_DEFAULT_V5_MODEL, 'nai-diffusion-5-full-medium', 'nai-diffusion-5-curated']);
+const normalizeComicV5Model = value => {
+  const id = text(value).trim();
+  return COMIC_V5_MODELS.has(id) ? id : COMIC_DEFAULT_V5_MODEL;
+};
+// 漫画视图与漫画家模式始终以漫画工坊的 V5 模型为准；其余视图沿用实验室草稿模型。
+const resolveKnowledgeModelId = ({ draft, contextData, agentMode, requestedModelId }) => {
+  const explicit = text(requestedModelId).trim().slice(0, 160);
+  if (explicit) return explicit;
+  const page = contextData?.clientSettings?.currentPage;
+  if (page?.view === 'comic' || agentMode === 'cartoonist') return normalizeComicV5Model(page?.comic?.v5Model);
+  return text(draft?.params?.model || 'nai-diffusion-4-5-full').trim().slice(0, 160) || 'nai-diffusion-4-5-full';
+};
 
 /** 深度脱敏 NovelAI Key 保管箱与 Key 池摘要，严禁返回任何明文 Key 或密文片段。 */
 export const redactKeyVaultSummary = (vault, pool, connection) => {
@@ -70,6 +84,7 @@ export function createSystemAgentTools(ctx) {
     agent,
     draft,
     contextData,
+    agentMode,
     emit,
     project,
     modelInfo,
@@ -296,7 +311,7 @@ export function createSystemAgentTools(ctx) {
             return { content: jsonText(results), details: results };
           }
           case 'search_novelai_docs': {
-            const modelId = text(args.modelId || draft.params?.model || 'nai-diffusion-4-5-full').trim().slice(0, 160);
+            const modelId = resolveKnowledgeModelId({ draft, contextData, agentMode, requestedModelId: args.modelId });
             const results = searchNovelAiOfficialKnowledge({
               query: text(args.query).trim().slice(0, 500), modelId,
               topic: text(args.topic).trim().slice(0, 80),
@@ -308,13 +323,14 @@ export function createSystemAgentTools(ctx) {
           case 'read_novelai_doc': {
             const entry = readNovelAiOfficialKnowledge(text(args.id).trim());
             if (!entry) throw new Error('找不到这条 NovelAI 官方知识，请先调用 search_novelai_docs');
-            const family = getNovelAiModelProfile(draft.params?.model).family;
+            const modelId = resolveKnowledgeModelId({ draft, contextData, agentMode, requestedModelId: args.modelId });
+            const family = getNovelAiModelProfile(modelId).family;
             return { content: jsonText({ ...entry, applicableToCurrentModel: entry.appliesTo.includes('all') || entry.appliesTo.includes(family) }) };
           }
           case 'read_prompt_guidelines': {
             const query = text(args.query).slice(0, 100);
             const paragraphs = techBlock.split('\n\n').filter(p => !query || p.includes(query));
-            const modelProfile = getNovelAiModelProfile(draft.params?.model);
+            const modelProfile = getNovelAiModelProfile(resolveKnowledgeModelId({ draft, contextData, agentMode, requestedModelId: args.modelId }));
             const promptStrategy = modelProfile.project.promptStrategy;
             const content = `[当前模型编写策略：${modelProfile.id}]\n${promptStrategy.positive}\n${promptStrategy.formatRules}\n\n${paragraphs.join('\n\n')}`.slice(0, 16000);
             return { content: jsonText({ source: '项目经验；官方模型事实优先', modelId: modelProfile.id, promptStrategy, content }) };

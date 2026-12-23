@@ -21,6 +21,11 @@ import {
 } from '../../services/generationSeries';
 import { createUuid } from '../../services/id';
 import { getAgentCommands, useAgentCommand } from '../../services/agentCommands';
+import {
+  notifyComicAgentSnapshotChanged,
+  registerComicSnapshotProvider,
+  type ComicAgentSnapshot,
+} from '../../services/comicAgentContext';
 import { applyComicLayout, bubbleStyleLayout } from '../../services/comic/comicAgentLayout';
 import { bubbleLayoutBlocker, planComicBubbles } from '../../services/comic/comicBubbleLayout';
 import { localHistory } from '../../services/localHistory';
@@ -2766,6 +2771,51 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   latestActivePageIndexRef.current = activePageIndex;
   const latestChainsRef = useRef(chains);
   latestChainsRef.current = chains;
+  const buildComicAgentSnapshot = useCallback((): ComicAgentSnapshot => {
+    const currentDraft = latestComicDraftRef.current;
+    const currentBook = latestActiveBookRef.current;
+    const currentSelection = latestComicSelectionRef.current;
+    const matchedStyleChain = currentDraft.styleChainId
+      ? latestChainsRef.current.find(chain => chain.id === currentDraft.styleChainId)
+      : undefined;
+    return {
+      bookId: currentBook?.id || activeBookIdRef.current,
+      bookTitle: currentBook?.title || '',
+      pageId: currentDraft.id,
+      pageTitle: currentDraft.title || '',
+      pageNumber: latestActivePageIndexRef.current + 1,
+      pageCount: currentBook?.pages.length || 1,
+      canvas: { width: currentDraft.width, height: currentDraft.height },
+      dialogueMode: currentDraft.dialogueMode,
+      v5Model: currentDraft.v5Model,
+      selection: currentSelection
+        ? {
+            kind: currentSelection.kind,
+            ...('panelId' in currentSelection ? { panelId: currentSelection.panelId } : {}),
+            ...('id' in currentSelection ? { id: currentSelection.id } : {}),
+          }
+        : null,
+      panelCount: currentDraft.panels.length,
+      panels: currentDraft.panels.map((panel, index) => ({
+        id: panel.id,
+        index: index + 1,
+        hasImage: Boolean(panel.image?.url),
+        anchorCount: panel.anchors.length,
+      })),
+      bubbleCount: currentDraft.bubbles.length,
+      textCount: currentDraft.texts.length,
+      ...(currentDraft.styleChainId ? { styleChainId: currentDraft.styleChainId } : {}),
+      ...(matchedStyleChain ? { styleChainName: matchedStyleChain.name } : {}),
+    };
+  }, []);
+  useEffect(() => {
+    const unregister = registerComicSnapshotProvider(buildComicAgentSnapshot);
+    notifyComicAgentSnapshotChanged();
+    return unregister;
+  }, [buildComicAgentSnapshot]);
+  useEffect(() => {
+    notifyComicAgentSnapshotChanged();
+  }, [activeBook, draft, activeBookId, activePageIndex, selection, chains]);
   const clampAnchorCoord = (value: unknown, fallback: number) => {
     const num = Number(value);
     return Number.isFinite(num) ? Math.max(0.05, Math.min(0.95, num)) : fallback;
@@ -2843,12 +2893,15 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       ] : undefined;
       return {
         bookId: activeBookId,
+        bookTitle: activeBook?.title || '',
         pageNumber: activePageIndex >= 0 ? activePageIndex + 1 : null,
         pageCount: activeBook?.pages.length,
         pageId: draft.id,
         width: draft.width,
         height: draft.height,
         creationMode: draft.creationMode,
+        dialogueMode: draft.dialogueMode,
+        v5Model: draft.v5Model,
         selection,
         inspectorTab,
         commands,
@@ -3076,6 +3129,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           title: currentDraft.title || '',
           index: latestActivePageIndexRef.current,
         },
+        pageNumber: latestActivePageIndexRef.current + 1,
+        pageCount: currentBook?.pages.length || 1,
+        v5Model: currentDraft.v5Model,
+        selection: latestComicSelectionRef.current,
         canvas: {
           width: currentDraft.width,
           height: currentDraft.height,

@@ -1788,3 +1788,44 @@ describe('创作助手引用上限跟随模型', () => {
     finishRun();
   });
 });
+
+describe('创作助手模型就绪竞态', () => {
+  beforeEach(() => {
+    Element.prototype.scrollTo = vi.fn();
+    promptAgentCoordinator.selectSession(undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    vi.restoreAllMocks();
+    promptAgentCoordinator.selectSession(undefined);
+    sessionStorage.clear(); localStorage.clear();
+  });
+
+  it('重启首次打开：模型先就绪而会话延迟返回时不误弹模型不可用', async () => {
+    stubServices();
+    vi.spyOn(promptAgentService, 'getAvailableModels').mockResolvedValue([
+      { id: 'deepseek-chat', name: 'DeepSeek-V3', provider: 'deepseek', providerName: 'DeepSeek', reasoning: false, imageInput: false, contextWindow: 64000, maxTokens: 8192, thinkingLevels: ['off'] },
+    ]);
+    const listGate = Promise.withResolvers<PromptAgentSession[]>();
+    const list = vi.spyOn(promptAgentService, 'listSessions').mockReturnValue(listGate.promise);
+    renderPanel();
+    // 模型先加载完成（发送键进入等待选模型状态），此时会话仍在返回途中
+    await waitFor(() => expect(screen.getByRole('button', { name: '请配置或选择模型服务' })).toBeTruthy());
+    expect(screen.queryByText('模型不可用，请重新选择')).toBeNull();
+    listGate.resolve([mockSession]);
+    const input = screen.getByRole('textbox', { name: '任务要求' }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input.disabled).toBe(false));
+    expect(list).toHaveBeenCalled();
+    expect(screen.queryByText('模型不可用，请重新选择')).toBeNull();
+  });
+
+  it('真正模型失效：会话加载后仍弹出模型不可用提示', async () => {
+    stubServices({ model: 'unavailable-model' });
+    renderPanel();
+    expect(await screen.findByText('模型不可用，请重新选择')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '选择模型' })).toBeTruthy();
+  });
+});

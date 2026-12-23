@@ -6,6 +6,7 @@ import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { ComicStudio } from '../../components/comic/ComicStudio';
 import { promptAgentService } from '../../services/promptAgent';
 import { executeAgentClientOperation, executeAgentCommand, getAgentCommands } from '../../services/agentCommands';
+import { getComicAgentSnapshot, subscribeComicAgentSnapshot } from '../../services/comicAgentContext';
 import * as comicAssets from '../../services/comic/comicAssets';
 import * as comicExporter from '../../services/comic/comicExporter';
 import * as fileDownload from '../../services/fileDownload';
@@ -2287,5 +2288,53 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: '垂直翻转' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '恢复矢量' }));
     expect(screen.getByRole('button', { name: '自定义气泡图' })).toBeTruthy();
+  });
+
+  it('暴露统一漫画快照，get_comic_studio_state 与 read_comic_page 返回 V5 模型、对白方式与选中格', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({ ok: true, book, syncedToServer: true }));
+    renderStudio();
+    const state = await executeAgentCommand('get_comic_studio_state', {}, true) as {
+      v5Model: string;
+      pageNumber: number;
+      pageCount: number;
+      selection: unknown;
+      panels: { count: number };
+      book: { title: string };
+    };
+    const page = await executeAgentCommand('read_comic_page', {}, true) as {
+      v5Model: string;
+      dialogueMode: string;
+      bookTitle: string;
+      pageId: string;
+    };
+    expect(state.v5Model).toBe('nai-diffusion-5-full');
+    expect(state.pageNumber).toBe(1);
+    expect(state.pageCount).toBe(1);
+    expect(state.selection).toBeNull();
+    expect(page.v5Model).toBe('nai-diffusion-5-full');
+    expect(page.dialogueMode).toBe('clean-vector');
+    expect(page.bookTitle).toBe(state.book.title);
+    const snapshot = getComicAgentSnapshot();
+    expect(snapshot).toMatchObject({
+      v5Model: 'nai-diffusion-5-full',
+      dialogueMode: 'clean-vector',
+      pageId: page.pageId,
+      pageNumber: 1,
+      pageCount: 1,
+      panelCount: state.panels.count,
+      selection: null,
+    });
+    expect(snapshot!.panels).toHaveLength(state.panels.count);
+    expect(snapshot!.panels[0]).toMatchObject({ index: 1, hasImage: false, anchorCount: 0 });
+    const listener = vi.fn();
+    const unsubscribe = subscribeComicAgentSnapshot(listener);
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    await waitFor(() => expect(getComicAgentSnapshot()?.selection).toMatchObject({ kind: 'panel', id: snapshot!.panels[0].id }));
+    expect(listener).toHaveBeenCalled();
+    unsubscribe();
+    cleanup();
+    expect(getComicAgentSnapshot()).toBeNull();
   });
 });
