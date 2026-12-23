@@ -93,7 +93,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     return { notify };
   };
 
-  it('switches P02 to P01 with the page strip closed and preserves edits during a rapid round trip', async () => {
+  it('switches P02 to P01 and preserves edits during a rapid round trip', async () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({ ok: true, book, syncedToServer: true }));
     renderStudio();
@@ -111,7 +111,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const second = await read();
     expect(second.pageNumber).toBe(2);
     expect(screen.getByRole('button', { name: '切换到 P02' }).getAttribute('aria-current')).toBe('page');
-    fireEvent.click(screen.getByRole('button', { name: '收起漫画页条' }));
     await letter(second.pageId, '第二页对白');
     expect((await go({ pageNumber: 1 })).result).toMatchObject({ bookId: first.bookId, pageId: first.pageId, pageNumber: 1, pageCount: 2 });
     expect(await read()).toMatchObject({ pageId: first.pageId, texts: [] });
@@ -1133,6 +1132,15 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       }
       expect(within(rail).getAllByRole('button')).toHaveLength(7);
       expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
+      for (const label of ['收起漫画页条', '展开漫画页条', '收起属性面板', '展开属性面板']) {
+        expect(within(header).queryByRole('button', { name: label })).toBeNull();
+      }
+      // 作品与页码面包屑仍可在移动端打开页面弹层
+      fireEvent.click(within(header).getByRole('button', { name: '切换页面与作品' }));
+      expect(screen.getByRole('dialog', { name: '页面与作品' })).toBeTruthy();
+      // 底部悬浮胶囊的「编辑」按钮打开右侧操作台抽屉
+      fireEvent.click(within(rail).getByRole('button', { name: '编辑' }));
+      expect(screen.getByRole('dialog', { name: '编辑' })).toBeTruthy();
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalInnerWidth });
     }
@@ -1271,25 +1279,22 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(negativeToggle.textContent).toContain('3 词');
   });
 
-  it('keeps the page-strip toggle fixed in the toolbar and places add/import icons in the strip header', () => {
+  it('keeps the page strip and inspector permanently visible without panel toggles in the toolbar', () => {
     renderStudio();
     const breadcrumb = screen.getByRole('button', { name: '切换页面与作品' });
     const toolbar = breadcrumb.closest('header') as HTMLElement;
     const strip = screen.getByLabelText('作品组漫画列表');
 
-    // 页条开关固定在顶栏左侧，页条标题行只保留新建/样式/导入三个图标入口
-    const closeToggle = within(toolbar).getByRole('button', { name: '收起漫画页条' });
-    expect(within(strip).queryByRole('button', { name: '收起漫画页条' })).toBeNull();
+    // 顶栏不再提供左右面板折叠按钮，左右面板默认常驻可见
+    for (const label of ['收起漫画页条', '展开漫画页条', '收起属性面板', '展开属性面板']) {
+      expect(within(toolbar).queryByRole('button', { name: label })).toBeNull();
+    }
+    expect(screen.getByRole('tablist', { name: '漫画创作步骤' })).toBeTruthy();
+
+    // 页条标题行只保留新建/样式/导入三个图标入口
     expect(within(strip).getByRole('button', { name: '新建页' })).toBeTruthy();
     expect(within(strip).getByRole('button', { name: '选择新建页样式' })).toBeTruthy();
     expect(within(strip).getByRole('button', { name: '导入插页' })).toBeTruthy();
-
-    fireEvent.click(closeToggle);
-    expect(screen.queryByLabelText('作品组漫画列表')).toBeNull();
-    const openToggle = within(toolbar).getByRole('button', { name: '展开漫画页条' });
-    fireEvent.click(openToggle);
-    expect(screen.getByLabelText('作品组漫画列表')).toBeTruthy();
-    expect(within(toolbar).getByRole('button', { name: '收起漫画页条' })).toBeTruthy();
   });
 
   it('collapses positive prompt by scheme A rules, persists style tab fold state across tab switches, and resets override on page change', () => {

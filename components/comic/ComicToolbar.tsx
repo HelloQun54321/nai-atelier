@@ -5,10 +5,6 @@ import {
   ChevronDown,
   Download,
   Save,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
   Plus,
   Redo2,
   Settings2,
@@ -48,16 +44,12 @@ interface ComicToolbarProps {
   exporting: boolean;
   exportingZip?: boolean;
   zipProgressText?: string;
-  pageStripOpen?: boolean;
-  inspectorOpen: boolean;
-  onTogglePageStrip?: () => void;
   onOpenBookshelf?: () => void;
   onOpenCreateBook?: () => void;
   onOpenBookSpec?: () => void;
   onSelectPage?: (bookId: string, pageId: string) => void;
   onUndo: () => void;
   onRedo: () => void;
-  onToggleInspector: () => void;
   /** 手动保存当前页状态：idle=可保存，saving=保存中，saved=刚保存成功。 */
   saveState?: 'idle' | 'saving' | 'saved';
   onSaveNow?: () => void;
@@ -86,16 +78,12 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   exporting,
   exportingZip = false,
   zipProgressText,
-  pageStripOpen = true,
-  inspectorOpen,
-  onTogglePageStrip,
   onOpenBookshelf,
   onOpenCreateBook,
   onOpenBookSpec,
   onSelectPage,
   onUndo,
   onRedo,
-  onToggleInspector,
   saveState = 'idle',
   onSaveNow,
   onExport,
@@ -157,27 +145,15 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
       observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [canvasAnchorRef, hasCenterSlot, pageStripOpen, inspectorOpen]);
+  }, [canvasAnchorRef, hasCenterSlot]);
 
   const pages = book?.pages || [];
 
   return (
     <WorkspaceToolbar scrollable={false}>
       <div className="relative flex w-full min-w-0 items-center gap-2">
-      {/* 左区：页条收起/展开按钮（固定位置，不随页条状态跳动）+ 文档面包屑 */}
+      {/* 左区：文档面包屑 */}
       <div className="flex min-w-0 items-center gap-1.5">
-        {onTogglePageStrip && (
-          <span className="hidden flex-none md:inline-flex">
-            <IconButton
-              tone="ghost"
-              label={t(pageStripOpen ? '收起漫画页条' : '展开漫画页条')}
-              aria-pressed={pageStripOpen}
-              onClick={onTogglePageStrip}
-            >
-              {pageStripOpen ? <PanelLeftClose /> : <PanelLeftOpen />}
-            </IconButton>
-          </span>
-        )}
         <button
           ref={breadcrumbBtnRef}
           type="button"
@@ -207,7 +183,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
         </div>
       )}
 
-      {/* 右区：撤销 重做 | 导出 | 设置 | 右栏开关 */}
+      {/* 右区：撤销 重做 | 导出 | 设置 */}
       <div className="ml-auto flex flex-none items-center gap-1">
         <IconButton tone="ghost" label={t('撤销')} disabled={!canUndo} onClick={onUndo}>
           <Undo2 />
@@ -263,16 +239,6 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
             </IconButton>
           </span>
         )}
-        <span className="hidden flex-none md:inline-flex">
-          <IconButton
-            tone="ghost"
-            label={inspectorOpen ? t('收起属性面板') : t('展开属性面板')}
-            aria-pressed={inspectorOpen}
-            onClick={onToggleInspector}
-          >
-            {inspectorOpen ? <PanelRightClose /> : <PanelRightOpen />}
-          </IconButton>
-        </span>
       </div>
 
       {activePopover === 'export' && (

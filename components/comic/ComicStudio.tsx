@@ -346,12 +346,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [inspectorTab, setInspectorTab] = useState<ComicInspectorTab>(() => (
     draft.globalBasePrompt.trim() ? 'panel' : 'style'
   ));
-  const [pageStripOpen, setPageStripOpen] = useState(() => (
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
-  ));
-  const [inspectorOpen, setInspectorOpen] = useState(() => (
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
-  ));
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(() => readStoredInspectorWidth());
   const [inspectorResizing, setInspectorResizing] = useState(false);
   const inspectorPaneRef = useRef<HTMLDivElement>(null);
@@ -378,7 +373,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, []);
   const defaultInspectorWidth = viewportWidth >= 1536 ? 400 : viewportWidth >= 1024 ? 360 : 340;
   const effectiveInspectorWidth = inspectorWidth ?? defaultInspectorWidth;
-  const pageStripOccupiedWidth = pageStripOpen && viewportWidth >= 768
+  const pageStripOccupiedWidth = viewportWidth >= 768
     ? (viewportWidth >= 1536 ? COMIC_PAGE_STRIP_WIDE_WIDTH : COMIC_PAGE_STRIP_BASE_WIDTH)
     : 0;
   const [zoom, setZoom] = useState(0.62);
@@ -722,7 +717,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (userZoomedManuallyRef.current) return;
     const frame = window.requestAnimationFrame(() => fitCanvasToViewport());
     return () => window.cancelAnimationFrame(frame);
-  }, [fitCanvasToViewport, inspectorOpen]);
+  }, [fitCanvasToViewport]);
 
   useEffect(() => {
     const host = canvasWrapRef.current;
@@ -2963,7 +2958,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }
         setSelection(panel ? { kind: 'panel', id: panel.id } : null);
         setInspectorTab('panel');
-        setInspectorOpen(true);
+        setMobileInspectorOpen(true);
       });
       return { pageId: draft.id, mode: draftRef.current.creationMode, panelId: panel?.id, updated: Object.keys(patch) };
     },
@@ -3456,7 +3451,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const toolRailNode = (
     <ComicToolRail
       activeTool={activeTool}
-      inspectorOpen={inspectorOpen}
+      inspectorOpen={mobileInspectorOpen}
       draft={draft}
       dialogueMode={draft.dialogueMode}
       customTemplates={customTemplates}
@@ -3468,7 +3463,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
         setActiveTool(tool);
       }}
-      onOpenInspector={() => setInspectorOpen(open => !open)}
+      onOpenInspector={() => setMobileInspectorOpen(open => !open)}
       onOpenTemplateManager={() => setTemplateManagerOpen(true)}
       onApplyTemplate={(tplId, scope) => void handleApplyTemplate(tplId, scope)}
       onSaveCustomTemplate={handleSaveCustomTemplate}
@@ -3494,16 +3489,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           exporting={exporting}
           exportingZip={exportingZip}
           zipProgressText={zipProgressText}
-          pageStripOpen={pageStripOpen}
-          inspectorOpen={inspectorOpen}
-          onTogglePageStrip={() => setPageStripOpen(open => !open)}
           onOpenBookshelf={() => setBookshelfOpen(true)}
           onOpenCreateBook={() => setBookSpecModal({ mode: 'create' })}
           onOpenBookSpec={() => setBookSpecModal({ mode: 'edit', bookId: activeBookId })}
           onSelectPage={handleSelectPage}
           onUndo={handleUndo}
           onRedo={handleRedo}
-          onToggleInspector={() => setInspectorOpen(open => !open)}
           saveState={savingNow ? 'saving' : savedFlash ? 'saved' : 'idle'}
           onSaveNow={() => void handleSaveNow()}
           onExport={() => void handleExport()}
@@ -3531,7 +3522,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
       {/* 轻量化三栏布局：[左侧作品组漫画缩略图条] | [宽敞画布 + 底部悬浮轻工具条] | [右侧三步顺序操作栏] */}
       <div className="workspace-fixed-pane comic-workspace-body flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-        {pageStripOpen && (
+        {!isMobileViewport && (
           <ComicPageStrip
             book={activeBook}
             activePageId={draft.id}
@@ -3590,7 +3581,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onOpenPanelHistoryPicker={panelId => {
               setSelection({ kind: 'panel', id: panelId });
               setInspectorTab('panel');
-              setInspectorOpen(true);
+              setMobileInspectorOpen(true);
               setPanelHistoryRequestToken(v => v + 1);
             }}
             onWheelScalePanelImage={handleWheelScalePanelImage}
@@ -3663,7 +3654,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           </div>
         </div>
 
-        {inspectorOpen && (() => {
+        {(() => {
           const inspectorNode = (
                 <ComicInspector
                   draft={draft}
@@ -3739,11 +3730,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                 />
           );
           if (isMobileViewport) {
-            return typeof document === 'undefined' ? null : createPortal(
+            if (!mobileInspectorOpen || typeof document === 'undefined') return null;
+            return createPortal(
               <MobileBottomSheet
-                open={inspectorOpen}
+                open={mobileInspectorOpen}
                 title={t('编辑')}
-                onClose={() => setInspectorOpen(false)}
+                onClose={() => setMobileInspectorOpen(false)}
               >
                 {/* 抵消 MobileBottomSheet 内容区默认 p-4，让检查器内部的滚动区与底部固定生成栏贴边 */}
                 <div className="-m-4 flex h-[min(72dvh,38rem)] min-h-0 flex-col pb-[env(safe-area-inset-bottom)]">
@@ -3760,7 +3752,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               style={inspectorWidth !== null
                 ? {
                   width: effectiveInspectorWidth,
-                  maxWidth: pageStripOpen ? 'calc(100% - 456px)' : 'calc(100% - 320px)',
+                  maxWidth: 'calc(100% - 456px)',
                 }
                 : { width: effectiveInspectorWidth }}
             >

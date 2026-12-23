@@ -1,4 +1,5 @@
 ## 2026-12-24
+- v1.289.122 移除漫画工坊顶栏左右两个多余面板折叠按钮，桌面端页条与右侧操作台保持常驻展开，手机端保留底栏抽屉与面包屑切页（`components/comic/ComicToolbar.tsx`、`ComicStudio.tsx`）。
 - v1.289.121 修复创作助手重启首次打开误报“模型不可用”及漫画工坊视图上下文错认 V4.5 问题（`components/PromptAgentPanel.tsx`、`components/comic/ComicStudio.tsx`、`services/comicAgentContext.ts`、`services/promptAgentCoordinator.ts`、`scripts/prompt-agent.mjs`、`scripts/agent-tools-system.mjs`、`scripts/agent-tools-creative.mjs`）：
   - **消除启动竞态误报**：`PromptAgentPanel` 仅在当前会话已解析就绪后再校验已选模型是否可用，重启首次打开时不再因模型列表先于会话返回而误弹「模型不可用，请重新选择」。
   - **完整对接漫画工坊 V5 上下文**：新增漫画实时快照通道，同步作品/页码/画布/分镜/选中格/`dialogueMode` 与真实 `v5Model` 到创作助手和 `ui_context`；服务端与知识/文档工具按视图分治，在漫画视图与漫画家模式下彻底隔离后台实验室 V4.5 草稿。
