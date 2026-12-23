@@ -53,7 +53,7 @@ export interface ComicStoryboardInput {
   width?: number;
   height?: number;
   colorMode?: 'color' | 'monochrome';
-  dialogueMode?: 'clean-vector' | 'empty-bubble' | 'ai-text';
+  dialogueMode?: 'clean-vector' | 'ai-bubble' | 'empty-bubble' | 'ai-text';
   castCharacters?: ComicStoryboardCastItem[];
   customAssets?: ComicStoryboardCustomAssetItem[];
   existingGuidePanels?: ComicStoryboardGuidePanelInput[];
@@ -113,7 +113,7 @@ export function buildComicStoryboardUserMessage(input?: ComicStoryboardInput): s
 export function parseComicStoryboardResponse(
   rawText: string,
   options?: {
-    dialogueMode?: 'clean-vector' | 'empty-bubble' | 'ai-text';
+    dialogueMode?: 'clean-vector' | 'ai-bubble' | 'empty-bubble' | 'ai-text';
     existingGuidePanels?: ComicStoryboardInput['existingGuidePanels'];
     preserveExistingLayout?: boolean;
   },

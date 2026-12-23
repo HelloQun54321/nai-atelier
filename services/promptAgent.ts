@@ -255,6 +255,8 @@ export const mergePromptAgentModelCapabilities = (current: PromptAgentCustomMode
   ...(current.thinkingLevelsSource !== 'manual' && discovered.thinkingLevels?.length ? { thinkingLevels: discovered.thinkingLevels, thinkingLevelMap: discovered.thinkingLevelMap, thinkingLevelsSource: discovered.thinkingLevelsSource, thinkingMode: discovered.thinkingMode ?? current.thinkingMode } : {}),
 });
 
+export type PromptAgentMode = 'default' | 'cartoonist';
+
 export interface PromptAgentSession {
   id: string;
   title: string;
@@ -263,11 +265,36 @@ export interface PromptAgentSession {
   provider: string;
   model: string;
   thinkingLevel: PromptAgentThinkingLevel;
+  /** 普通 / 漫画家模式；旧会话缺省按 default 处理。 */
+  agentMode?: PromptAgentMode;
   imageInput: boolean;
   messageCount?: number;
   running?: boolean;
   taskStatus?: 'running' | 'completed' | 'failed' | 'aborted' | 'interrupted';
   context?: PromptAgentCompactionContext;
+}
+
+export interface CreatePromptAgentSessionInput {
+  title?: string;
+  agentMode?: PromptAgentMode;
+  thinkingLevel?: PromptAgentThinkingLevel;
+}
+
+export interface UpdatePromptAgentSessionInput extends Partial<Pick<PromptAgentSession, 'title' | 'provider' | 'model' | 'thinkingLevel' | 'agentMode'>> {
+  promptChange?: Pick<AgentPromptChange, 'id' | 'status' | 'appliedChanges'> & { beforeVersionId?: string; rawAfter?: PromptAgentDraft; selectedAfter?: PromptAgentDraft };
+}
+
+export interface PromptAgentRunPayload {
+  apiKey?: string;
+  sessionId: string;
+  message: string;
+  mode?: 'prompt' | 'retry' | 'resume';
+  images?: Array<{ data: string; mimeType: string }>;
+  characterReferences?: AgentCharacterReference[];
+  draft: PromptAgentDraft;
+  context: { clientSettings?: Record<string, unknown> };
+  /** 请求可覆盖会话当前模式；省略时由服务端读取会话持久化值。 */
+  agentMode?: PromptAgentMode;
 }
 
 export interface PromptAgentUsage {
@@ -620,9 +647,7 @@ export const promptAgentService = {
         method: 'POST', signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          instruction: buildComicStoryboardSystemPrompt({
-            ...(input.customAssets ? { customAssets: input.customAssets } : {}),
-          }),
+          instruction: buildComicStoryboardSystemPrompt(),
           rewrite: true,
           prompt: buildComicStoryboardUserMessage(input),
         }),
@@ -634,7 +659,6 @@ export const promptAgentService = {
           dialogueMode: input.dialogueMode,
           existingGuidePanels: input.existingGuidePanels,
           preserveExistingLayout: input.preserveExistingLayout,
-          ...(input.customAssets ? { customAssets: input.customAssets } : {}),
         }),
         provider: payload.provider,
         model: payload.model,
@@ -838,12 +862,12 @@ export const promptAgentService = {
     if (!response.ok) return readError(response) as never;
     return (await response.json()).items || [];
   },
-  createSession: async (input: { title?: string } = {}): Promise<PromptAgentSession> => {
+  createSession: async (input: CreatePromptAgentSessionInput = {}): Promise<PromptAgentSession> => {
     const response = await fetch('/api/prompt-agent/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
     if (!response.ok) return readError(response) as never;
     return response.json();
   },
-  updateSession: async (sessionId: string, patch: Partial<Pick<PromptAgentSession, 'title' | 'provider' | 'model' | 'thinkingLevel'>> & { promptChange?: Pick<AgentPromptChange, 'id' | 'status' | 'appliedChanges'> & { beforeVersionId?: string; rawAfter?: PromptAgentDraft; selectedAfter?: PromptAgentDraft } }): Promise<PromptAgentSession> => {
+  updateSession: async (sessionId: string, patch: UpdatePromptAgentSessionInput): Promise<PromptAgentSession> => {
     // 本地设置也可能遇到后台暂停，不能让发送与模型入口永久停留在保存状态。
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
@@ -917,7 +941,7 @@ export const promptAgentService = {
     return response.json();
   },
   run: async (
-    input: { sessionId: string; message: string; mode?: 'prompt' | 'retry' | 'resume'; images?: Array<{ data: string; mimeType: string }>; characterReferences?: AgentCharacterReference[]; draft: PromptAgentDraft; context: { clientSettings?: Record<string, unknown> }; apiKey?: string },
+    input: PromptAgentRunPayload,
     onEvent: (event: PromptAgentEvent) => void,
     signal?: AbortSignal,
   ) => {

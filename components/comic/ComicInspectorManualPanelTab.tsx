@@ -23,7 +23,6 @@ import {
   clampAnchorCoord,
   getPanelBoundingBox,
 } from '../../services/comic/comicGeometry';
-import type { ComicCustomAsset } from '../../services/comic/comicAssets';
 import {
   COMIC_ANCHOR_HARD_LIMIT,
   COMIC_ANCHOR_SOFT_LIMIT,
@@ -62,7 +61,6 @@ interface ComicInspectorManualPanelTabProps {
   activePanel?: ComicPanel;
   selection?: ComicSelection;
   allCharacterChains: PromptChain[];
-  customAssets?: ComicCustomAsset[];
   promptTidyOption?: PromptTidyOptions;
   copyPrompt: (value: string, label: string) => void;
   onSelect: (selection: ComicSelection) => void;
@@ -74,7 +72,9 @@ interface ComicInspectorManualPanelTabProps {
   onOpenHistoryPicker: () => void;
   onTogglePanelOverlay?: (panelId: string) => void;
   onTogglePanelBorderless?: (panelId: string) => void;
-  onConvertSingleAnchorBubbleToVector: (target: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
+  onBeginPanelSliderEdit?: () => void;
+  onCommitPanelSliderEdit?: (panelId: string) => void;
+  onConvertSingleAnchorBubbleToVector: (target: { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }
 
 const ANCHOR_ADD_BUTTON_CLASS = 'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-40 dark:text-gray-300 dark:hover:bg-gray-800';
@@ -85,7 +85,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   activePanel,
   selection,
   allCharacterChains,
-  customAssets = [],
   promptTidyOption,
   copyPrompt,
   onSelect,
@@ -97,6 +96,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onOpenHistoryPicker,
   onTogglePanelOverlay,
   onTogglePanelBorderless,
+  onBeginPanelSliderEdit,
+  onCommitPanelSliderEdit,
   onConvertSingleAnchorBubbleToVector,
 }) => {
   const personalLibrary = usePromptLibrary();
@@ -164,22 +165,19 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     ).slice(0, 60);
   }, [allCharacterChains, charQuery]);
 
-  const customBubbleAssets = useMemo(
-    () => customAssets.filter(item => item.kind === 'bubble'),
-    [customAssets],
-  );
-
   const addAnchorToPanel = (panel: ComicPanel, kind: ComicAnchorKind, seed?: { label?: string; prompt?: string; negativePrompt?: string; sourceCharacterId?: string }) => {
     if (panel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT) return;
     const countOfKind = panel.anchors.filter(a => a.kind === kind).length + 1;
+    const bubbleCount = panel.anchors.filter(a => a.kind === 'bubble').length;
     const next: ComicAnchor = {
       id: createUuid(),
       kind,
       label: seed?.label || `${ANCHOR_META[kind].label} ${countOfKind}`,
       prompt: seed?.prompt || '',
       negativePrompt: seed?.negativePrompt || '',
-      x: 0.5,
-      y: 0.5,
+      // 气泡定位点默认落在画格上半区安全区，多泡左右错开
+      x: kind === 'bubble' ? (bubbleCount % 2 === 0 ? 0.25 : 0.75) : 0.5,
+      y: kind === 'bubble' ? (bubbleCount % 2 === 0 ? 0.18 : 0.22) : 0.5,
       enabled: true,
       ...(kind === 'bubble' ? { bubbleShape: 'soft' as ComicBubbleShape, bubbleText: '', bubbleWritingMode: 'vertical' as const } : {}),
       ...(seed?.sourceCharacterId ? { sourceCharacterId: seed.sourceCharacterId } : {}),
@@ -193,7 +191,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     }
   };
 
-  const anchorWarningLevel = activePanel ? evaluateAnchorGuard(activePanel.anchors).level : 'ok';
+  const anchorWarningLevel = activePanel ? evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode).level : 'ok';
   useEffect(() => {
     const severity = anchorWarningLevel === 'hard-exceeded' ? 2 : anchorWarningLevel === 'soft-warning' ? 1 : 0;
     if (severity > lastAnchorWarningSeverityRef.current) {
@@ -208,23 +206,32 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   }, [alertDialog, anchorWarningLevel]);
 
   if (!activePanel) {
+    if (draft.panels.length === 0) {
+      return (
+        <EmptyState
+          title={t('当前页面还没有分镜格')}
+          className="flex-1"
+          action={(
+            <ToolbarButton tone="primary" onClick={onQuickAddPanel}>
+              <Plus aria-hidden="true" />
+              <span>{t('新建分镜格')}</span>
+            </ToolbarButton>
+          )}
+        />
+      );
+    }
     return (
       <EmptyState
-        title={t('当前页面还没有分镜格')}
+        title={t('请点选画格或顶部格号条')}
         className="flex-1"
-        action={(
-          <ToolbarButton tone="primary" onClick={onQuickAddPanel}>
-            <Plus aria-hidden="true" />
-            <span>{t('新建分镜格')}</span>
-          </ToolbarButton>
-        )}
       />
     );
   }
+  const activePanelNumber = Math.max(1, draft.panels.findIndex(panel => panel.id === activePanel.id) + 1);
 
   const bounds = getPanelBoundingBox(activePanel.points, draft.width, draft.height);
   const panelRatio = Math.max(0.35, Math.min(2.8, bounds.width / Math.max(1, bounds.height)));
-  const guard = evaluateAnchorGuard(activePanel.anchors);
+  const guard = evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode);
   const selectedAnchor = activePanel.anchors.find(a => a.id === selectedAnchorId) || activePanel.anchors[0];
   const canUndoClear = Boolean(clearedPromptBackup && clearedPromptBackup.panelId === activePanel.id);
 
@@ -245,14 +252,9 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
         {/* 1. 当前格（不折叠） */}
         <ComicInspectorSection
           titleSlot={(
-            <input
-              type="text"
-              aria-label={t('分镜格名称')}
-              value={activePanel.name}
-              onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, name: e.target.value }), false)}
-              onBlur={() => onUpdatePanel(activePanel.id, p => p, true)}
-              className="-ml-1.5 h-8 min-w-0 flex-1 rounded-md bg-transparent px-1.5 text-sm font-bold text-gray-900 hover:bg-gray-100 focus:bg-white focus:outline-none focus:ring-1 focus:ring-indigo-300 dark:text-gray-100 dark:hover:bg-gray-800 dark:focus:bg-gray-950"
-            />
+            <span className="truncate text-sm font-bold text-gray-900 dark:text-gray-100">
+              {t('第 {0} 格', [activePanelNumber])}
+            </span>
           )}
           actions={(
             <>
@@ -306,7 +308,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 min={50}
                 max={400}
                 value={Math.round((activePanel.image.scale || 1) * 100)}
+                onPointerDown={() => onBeginPanelSliderEdit?.()}
+                onFocus={() => onBeginPanelSliderEdit?.()}
                 onChange={e => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, scale: Number(e.target.value) / 100 } }) : p, false)}
+                onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
+                onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
                 className="min-w-0 flex-1 accent-indigo-600"
               />
               <span className="w-9 flex-none text-right font-mono text-micro tabular-nums text-gray-500">
@@ -442,7 +448,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('场景')}</span>
               </button>
-              {draft.dialogueMode !== 'clean-vector' && (
+              {draft.dialogueMode === 'ai-bubble' && (
                 <button
                   type="button"
                   aria-label={t('添加气泡定位')}
@@ -622,8 +628,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   {selectedAnchor.kind === 'bubble' && (
                     <BubbleAnchorEditor
                       anchor={selectedAnchor}
-                      dialogueMode={draft.dialogueMode}
-                      customBubbleAssets={customBubbleAssets}
                       onChangeText={text => onUpdatePanel(activePanel.id, p => ({
                         ...p,
                         anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, bubbleText: text } : a),
@@ -632,14 +636,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                         ...p,
                         anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, bubbleShape: shape, customAssetId: undefined } : a),
                       }), true)}
-                      onChangeCustomAssetId={customAssetId => onUpdatePanel(activePanel.id, p => ({
-                        ...p,
-                        anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, customAssetId } : a),
-                      }), true)}
-                      onChangeAiPromptTags={aiPromptTags => onUpdatePanel(activePanel.id, p => ({
-                        ...p,
-                        anchors: p.anchors.map(a => a.id === selectedAnchor.id ? { ...a, aiPromptTags } : a),
-                      }), false)}
                       onConvert={() => onConvertSingleAnchorBubbleToVector({ kind: 'panel-anchor', panelId: activePanel.id, anchorId: selectedAnchor.id })}
                     />
                   )}
@@ -666,7 +662,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               onClick={() => { onTogglePanelOverlay(activePanel.id); setPanelMenuOpen(false); }}
             >
               <Layers aria-hidden="true" />
-              <span>{activePanel.inset ? t('取消画中画') : t('画中画')}</span>
+              <span>{activePanel.inset ? t('取消叠框') : t('叠框')}</span>
             </button>
           )}
           {onTogglePanelBorderless && (
@@ -713,7 +709,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   min={-45}
                   max={45}
                   value={activePanel.rotation}
+                  onPointerDown={() => onBeginPanelSliderEdit?.()}
+                  onFocus={() => onBeginPanelSliderEdit?.()}
                   onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, rotation: Number(e.target.value) }), false)}
+                  onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
+                  onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
                   className="block w-full min-w-0 accent-indigo-600"
                 />
               </label>
@@ -728,7 +728,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   min={0}
                   max={12}
                   value={activePanel.borderWidth}
+                  onPointerDown={() => onBeginPanelSliderEdit?.()}
+                  onFocus={() => onBeginPanelSliderEdit?.()}
                   onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderWidth: Number(e.target.value) }), false)}
+                  onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
+                  onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
                   className="block w-full min-w-0 accent-indigo-600"
                 />
               </label>

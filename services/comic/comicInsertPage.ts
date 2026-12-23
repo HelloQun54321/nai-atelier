@@ -1,5 +1,5 @@
 import { createUuid } from '../id';
-import { createInitialComicDraft, rectToPolygon } from './comicGeometry';
+import { createInitialComicDraft, normalizeComicDialogueMode, rectToPolygon } from './comicGeometry';
 import { syncComicLayerStack } from './comicLayers';
 import type { ComicPageDraft } from './comicTypes';
 
@@ -91,25 +91,23 @@ export const computeInsertPageDrawRect = (
   };
 };
 
-const loadImage = (url: string): Promise<HTMLImageElement> => new Promise((resolve, reject) => {
+const loadImage = (url: string): Promise<HTMLImageElement> => {
+  const { promise, resolve, reject } = Promise.withResolvers<HTMLImageElement>();
   const img = new Image();
   img.crossOrigin = 'anonymous';
   img.onload = () => resolve(img);
   img.onerror = () => reject(new Error('读取待插入图片失败'));
   img.src = url;
-});
+  return promise;
+};
 
-/**
- * 将调整好定位、缩放与旋转的图片按当前漫画话标准分辨率渲染为统一尺寸的 PNG 文件。
- * 保留透明通道（当选择透明底时），高画质重采样。
- */
-export const renderInsertPageToPngFile = async (
+const renderInsertPageCanvas = async (
   imageUrl: string,
   targetWidth: number,
   targetHeight: number,
   transform: ComicInsertPageTransform,
-  title: string,
-): Promise<{ file: File; width: number; height: number }> => {
+): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> => {
+  if (typeof document === 'undefined') throw new Error('浏览器画布初始化失败');
   const width = Math.max(64, Math.round(targetWidth));
   const height = Math.max(64, Math.round(targetHeight));
   const img = await loadImage(imageUrl);
@@ -147,6 +145,53 @@ export const renderInsertPageToPngFile = async (
   ctx.drawImage(img, -rect.drawWidth / 2, -rect.drawHeight / 2, rect.drawWidth, rect.drawHeight);
   ctx.restore();
 
+  return { canvas, width, height };
+};
+
+/**
+ * 将调整好定位、缩放与旋转的图片按当前漫画话标准分辨率渲染为压缩 WebP dataURL。
+ * 优先导出透明 image/webp（quality 0.85）；不支持 WebP 或测试环境自动回退 PNG。
+ */
+export const renderInsertPageToWebpDataUrl = async (
+  imageUrl: string,
+  targetWidth: number,
+  targetHeight: number,
+  transform: ComicInsertPageTransform,
+): Promise<{ dataUrl: string; width: number; height: number; mimeType: 'image/webp' | 'image/png' }> => {
+  const { canvas, width, height } = await renderInsertPageCanvas(imageUrl, targetWidth, targetHeight, transform);
+  try {
+    let dataUrl = '';
+    try {
+      dataUrl = canvas.toDataURL('image/webp', 0.85);
+    } catch {
+      dataUrl = '';
+    }
+    let mimeType: 'image/webp' | 'image/png' = 'image/webp';
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/png');
+      mimeType = 'image/png';
+    }
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) throw new Error('导出插入页图片失败');
+    return { dataUrl, width, height, mimeType };
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+};
+
+/**
+ * 将调整好定位、缩放与旋转的图片按当前漫画话标准分辨率渲染为统一尺寸的 PNG 文件。
+ * 保留透明通道（当选择透明底时），高画质重采样。
+ */
+export const renderInsertPageToPngFile = async (
+  imageUrl: string,
+  targetWidth: number,
+  targetHeight: number,
+  transform: ComicInsertPageTransform,
+  title: string,
+): Promise<{ file: File; width: number; height: number }> => {
+  const { canvas, width, height } = await renderInsertPageCanvas(imageUrl, targetWidth, targetHeight, transform);
+
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(result => {
       if (result) resolve(result);
@@ -156,6 +201,8 @@ export const renderInsertPageToPngFile = async (
 
   const safeName = (title || 'insert-page').replace(/[\\/:*?"<>|]+/g, '_').trim().slice(0, 48) || 'insert-page';
   const file = new File([blob], `${safeName}.png`, { type: 'image/png' });
+  canvas.width = 0;
+  canvas.height = 0;
   return { file, width, height };
 };
 
@@ -190,8 +237,7 @@ export const createInsertedComicPageDraft = (
     backgroundColor: bgColor === 'transparent' ? '#ffffff' : bgColor,
     gutterPx: refPage.gutterPx,
     creationMode: 'manual',
-    dialogueMode: refPage.dialogueMode,
-    colorMode: refPage.colorMode,
+    dialogueMode: normalizeComicDialogueMode(refPage.dialogueMode),
     v5Model: refPage.v5Model,
     styleChainId: refPage.styleChainId,
     globalBasePrompt: refPage.globalBasePrompt,

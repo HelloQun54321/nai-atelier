@@ -47,14 +47,11 @@ function point(page: ComicPageDraft, p: ComicPoint) {
 }
 
 function panelFor(page: ComicPageDraft, origin: ComicPoint) {
-  const polygons = page.creationMode === 'ai-page'
-    ? [...page.aiPage.guidePanels].sort((a, b) => Number(!!b.inset) - Number(!!a.inset))
-      .map(panel => (panel.points?.length ? panel.points : corners(panel)).map(p => point(page, p)))
-    : [...page.panels].sort((a, b) => b.zIndex - a.zIndex).map(panel => {
-      const points = panel.points.map(p => point(page, p));
-      const { cx: x, cy: y } = getPanelBoundingBox(points, 1, 1);
-      return points.map(p => rotatePointAround(p, { x, y }, panel.rotation));
-    });
+  const polygons = [...page.panels].sort((a, b) => b.zIndex - a.zIndex).map(panel => {
+    const points = panel.points.map(p => point(page, p));
+    const { cx: x, cy: y } = getPanelBoundingBox(points, 1, 1);
+    return points.map(p => rotatePointAround(p, { x, y }, panel.rotation));
+  });
   if (!polygons.length) return corners({ x: 0, y: 0, width: page.width, height: page.height });
   return polygons.find(poly => pointInPolygon(origin, poly));
 }

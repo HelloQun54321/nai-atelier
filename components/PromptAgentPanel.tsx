@@ -31,7 +31,7 @@ import { hasExposedModalOutside, isTopmostModal } from './useModalA11y';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PromptAgentDraft, PromptAgentGenerationResult, PromptChain } from '../types';
-import { PromptAgentModel, PromptAgentSession, PromptAgentThinkingLevel, PromptAgentUsage, PromptAgentVisionUsage, agentRuntimeWarning, displayModelName, promptAgentService } from '../services/promptAgent';
+import { PromptAgentModel, PromptAgentMode, PromptAgentSession, PromptAgentThinkingLevel, PromptAgentUsage, PromptAgentVisionUsage, agentRuntimeWarning, displayModelName, promptAgentService } from '../services/promptAgent';
 import { vibeService } from '../services/vibeService';
 import { useMobileHistoryLayer } from './MobileUI';
 import { useConfirmDialog } from './ConfirmDialog';
@@ -308,6 +308,9 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const changeModelMenu = useCallback((open: boolean) => { setShowModelMenu(open); if (open) setShowMoreMenu(false); }, []);
   const [busySessionAction, setBusySessionAction] = useState(false);
+  const [pendingAgentMode, setPendingAgentMode] = useState<PromptAgentMode>('default');
+  const [agentModeSaving, setAgentModeSaving] = useState(false);
+  const agentModeSavingRef = useRef(false);
   const [editingSessionId, setEditingSessionId] = useState('');
   const [sessionMenuId, setSessionMenuId] = useState('');
   const [editingTitle, setEditingTitle] = useState('');
@@ -625,7 +628,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       setSessionsLoaded(true);
       setSessionsLoadError('');
       setSessionsLoading(false);
-      const items = await promptAgentCoordinator.ensureSession(listed);
+      const items = await promptAgentCoordinator.ensureSession(listed, pendingAgentMode);
       setSessions(items);
       setActiveSessionId(promptAgentCoordinator.selectedSessionId());
     } catch (error) {
@@ -1134,7 +1137,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     const controller = new AbortController();
     try {
       const imageDisplay = getMobileImageDisplayPreferences();
-      await promptAgentCoordinator.run({ apiKey: props.apiKey, sessionId: activeSessionId, message: prompt, mode: effectiveMode, images: effectiveMode === 'prompt' ? imageAttachments.map(({ data, mimeType }) => ({ data, mimeType })) : [], characterReferences: effectiveMode === 'prompt' ? activeReferences : [], draft: props.draft, context: { clientSettings: {
+      await promptAgentCoordinator.run({ apiKey: props.apiKey, sessionId: activeSessionId, message: prompt, mode: effectiveMode, agentMode: currentAgentMode, images: effectiveMode === 'prompt' ? imageAttachments.map(({ data, mimeType }) => ({ data, mimeType })) : [], characterReferences: effectiveMode === 'prompt' ? activeReferences : [], draft: props.draft, context: { clientSettings: {
         language: getLanguage(),
         currentPage: (() => { const view = getAgentActiveView(); return { view, title: getAgentViewLabel(view), capturedAt: Date.now() }; })(),
         themeMode: localStorage.getItem('nai_theme') || 'system', safeMode: localStorage.getItem('nai_safe_mode') === 'true', safeModeStartup: readSafeModeStartupPreference(),
@@ -1265,7 +1268,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     if (running || compacting) return;
     setBusySessionAction(true);
     try {
-      const created = await promptAgentService.createSession();
+      const created = await promptAgentService.createSession({ agentMode: pendingAgentMode });
       promptAgentCoordinator.selectSession(created);
       await refreshSessions();
       setMessages([]);
@@ -1307,6 +1310,24 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     if (!activeSession || running || compacting) return;
     const updated = await promptAgentService.updateSession(activeSession.id, { thinkingLevel });
     setSessions(previous => previous.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+  };
+
+  const currentAgentMode: PromptAgentMode = activeSession?.agentMode === 'cartoonist' ? 'cartoonist' : activeSession ? 'default' : pendingAgentMode;
+  const updateSessionAgentMode = async (mode: PromptAgentMode) => {
+    if (agentModeSavingRef.current || running || compacting) return;
+    setPendingAgentMode(mode);
+    if (!activeSession) return;
+    if (currentAgentMode === mode) return;
+    agentModeSavingRef.current = true;
+    setAgentModeSaving(true);
+    try {
+      const updated = await promptAgentService.updateSession(activeSession.id, { agentMode: mode });
+      setSessions(previous => previous.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+      promptAgentCoordinator.selectSession(updated);
+    } catch (error) {
+      setPendingAgentMode(currentAgentMode);
+      setMessages(previous => [...previous, { id: createUuid(), role: 'error', text: error instanceof Error ? error.message : '切换助手模式失败' }]);
+    } finally { agentModeSavingRef.current = false; setAgentModeSaving(false); }
   };
 
   const availableThinkingLevels = activeModel?.thinkingLevels?.length
@@ -1613,6 +1634,30 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <label title={!sessionReady ? t("请配置或选择模型服务") : attachmentsFull ? t("附件已满，先移除再添加") : t("添加图片或文字文件")} aria-disabled={!sessionReady || running || attachmentBusy || attachmentsFull} className={'flex h-9 w-9 flex-none items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 ' + (sessionReady && !running && !attachmentsFull ? 'cursor-pointer hover:bg-gray-200/60 dark:hover:bg-gray-800' : 'cursor-not-allowed opacity-35')}><ImagePlus className="h-[18px] w-[18px]" /><input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif,image/svg+xml,application/pdf,text/*,.md,.json,.csv,.log,.yaml,.yml,.docx,.xlsx,.pptx" multiple hidden aria-label={t("选择图片或文字文件")} onChange={event => { void addAttachments(event.target.files); event.currentTarget.value = ''; }} disabled={!sessionReady || running || attachmentBusy || attachmentsFull} /></label>
             <AgentPermissionSelect disabled={running || compacting} />
+            <div role="group" aria-label={t('助手模式')} className="flex h-9 flex-none items-center rounded-lg bg-gray-100 p-0.5 dark:bg-gray-800/80">
+              {(['default', 'cartoonist'] as const).map(mode => {
+                const selectedMode = currentAgentMode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={selectedMode}
+                    title={mode === 'cartoonist' ? t('漫画家模式') : t('普通模式')}
+                    disabled={running || compacting || agentModeSaving || !sessionsLoaded}
+                    onClick={() => void updateSessionAgentMode(mode)}
+                    className={`h-8 rounded-md px-2.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      selectedMode
+                        ? mode === 'cartoonist'
+                          ? 'bg-indigo-600 text-white shadow-sm dark:bg-indigo-500'
+                          : 'bg-white text-gray-900 shadow-sm dark:bg-gray-700 dark:text-gray-100'
+                        : 'text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200'
+                    }`}
+                  >
+                    {mode === 'cartoonist' ? t('漫画家') : t('普通')}
+                  </button>
+                );
+              })}
+            </div>
             <AgentModelControl key={activeSessionId} models={models} activeModel={activeModel} thinkingLevels={availableThinkingLevels} thinkingLevel={selectedThinkingLevel} contextUsage={getAgentContextUsage(messages, activeModel, activeSession?.context)} open={showModelMenu} disabled={!props.open || running || compacting || !activeSessionId || !activeSession} onOpenChange={changeModelMenu} onModelChange={updateSessionModel} onThinkingChange={updateThinkingLevel} onBusyChange={setModelChanging} onConfigure={openAgentSettings} />
             {(running || compactRequestPending) && <button type="button" onClick={() => void stopTask()} className="agent-composer-action flex items-center justify-center rounded-full" aria-label={t("停止")} title={t("停止任务；已完成的修改不会撤销")}><Square className="h-3.5 w-3.5 fill-current" /></button>}
             {!running && !compactRequestPending && <button type="button" onClick={() => void run()} disabled={!sessionReady || compacting || modelChanging || attachmentBusy || (!input.trim() && !attachments.length)} className="agent-composer-action flex items-center justify-center rounded-full disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-400 dark:disabled:bg-gray-800 dark:disabled:text-gray-600" aria-label={!sessionReady ? modelsLoaded ? t("请配置或选择模型服务") : t("正在加载对话") : editingMessageId ? t("重新发送") : t("执行")} title={t("发送 · Enter；换行 · Shift+Enter")}><ArrowUp className="h-[18px] w-[18px]" /></button>}

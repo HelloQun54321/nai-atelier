@@ -80,6 +80,52 @@ const syntheticAgentStream = (round, { input = 20000, output = 100 } = {}) => ne
   usage: { prompt_tokens: input, completion_tokens: output, total_tokens: input + output },
 }) + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
 
+test('漫画家模式：会话创建/更新持久化、旧会话回落默认，普通模式不注入漫画家专属规则', () => isolated(async service => {
+  await service.saveCustomProvider({ ...customInput(), apiKey: 'synthetic', select: true });
+  const created = await service.createSession({ agentMode: 'cartoonist' });
+  assert.equal(created.agentMode, 'cartoonist');
+  assert.equal((await service.listSessions()).find(item => item.id === created.id).agentMode, 'cartoonist');
+  const reloaded = new PromptAgentService({ lanSecret: 'synthetic', configFile: service.isolatedRoot });
+  await reloaded.init();
+  assert.equal((await reloaded.listSessions()).find(item => item.id === created.id).agentMode, 'cartoonist');
+
+  await assert.rejects(() => service.updateSession(created.id, { agentMode: 'painter' }), /无效的助手模式/);
+  const updated = await service.updateSession(created.id, { agentMode: 'default' });
+  assert.equal(updated.agentMode, 'default');
+
+  // 旧会话没有 agentMode 时自动回落 default；更新其他字段保留回落值。
+  const legacy = await service.readSession(created.id);
+  delete legacy.meta.agentMode;
+  await service.writeSession(created.id, legacy);
+  assert.equal((await service.listSessions()).find(item => item.id === created.id).agentMode, 'default');
+  assert.equal((await service.updateSession(created.id, { title: '旧会话' })).agentMode, 'default');
+
+  const cartoonistPrompt = buildSystemPrompt('zh-CN', 'standard', true, UNRESTRICTED_RULES, 'cartoonist');
+  assert.match(cartoonistPrompt, /\[漫画家模式规则制约\]/);
+  assert.match(cartoonistPrompt, /先规划后落盘/);
+  assert.match(cartoonistPrompt, /严禁写 comic、4koma、manga page、speech bubble/);
+  assert.match(cartoonistPrompt, /y ∈ \[0\.15, 0\.35\]/);
+  assert.match(cartoonistPrompt, /≤15 字/);
+  const normalPrompt = buildSystemPrompt('zh-CN', 'standard', true, UNRESTRICTED_RULES);
+  assert.doesNotMatch(normalPrompt, /漫画家模式规则制约|严禁写 comic|y ∈ \[0\.15, 0\.35\]/);
+
+  // 会话持久化模式实际进入模型系统提示；普通模式不注入。
+  await service.updateSession(created.id, { agentMode: 'cartoonist' });
+  const previous = globalThis.fetch, requests = [];
+  globalThis.fetch = async (_url, options) => {
+    requests.push(JSON.parse(options.body));
+    return syntheticAgentStream({ text: 'synthetic result' });
+  };
+  try {
+    await service.run({ sessionId: created.id, message: '画一页漫画', draft: { params: {} } }, () => {});
+    assert.match(requests[0].messages[0].content, /\[漫画家模式规则制约\]/);
+    assert.match(requests[0].messages[0].content, /manage_comic_studio/);
+    await service.updateSession(created.id, { agentMode: 'default' });
+    await service.run({ sessionId: created.id, message: '普通对话', draft: { params: {} } }, () => {});
+    assert.doesNotMatch(requests[1].messages[0].content, /\[漫画家模式规则制约\]/);
+  } finally { globalThis.fetch = previous; }
+}));
+
 test('破限模式默认开启，严格校验开关，与权限原子保存且失败不覆盖最后成功配置', () => isolated(async service => {
   const original = service.publicConfig();
   assert.equal(original.creativeDirect, true);

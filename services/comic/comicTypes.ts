@@ -6,11 +6,14 @@ export type ComicV5ModelId =
   | 'nai-diffusion-5-full-medium'
   | 'nai-diffusion-5-curated';
 
+/** 历史色彩模式字段，仅用于向后兼容读取旧草稿，不再参与提示词黑白强制改写。 */
 export type ComicColorMode = 'color' | 'monochrome';
 
-export type ComicCreationMode = 'manual' | 'ai-page';
+/** 单画布分格模式（历史 `ai-page` 在反序列化时统一迁移为 `manual`）。 */
+export type ComicCreationMode = 'manual';
 
-export type ComicDialogueMode = 'clean-vector' | 'empty-bubble' | 'ai-text';
+/** 2 档气泡方式：默认 clean-vector（后期矢量加气泡），ai-bubble 由 AI 直出气泡。 */
+export type ComicDialogueMode = 'clean-vector' | 'ai-bubble';
 
 export type ComicReadingDirection = 'rtl' | 'ltr';
 
@@ -26,7 +29,8 @@ export interface ComicBookSpec {
   width: number;
   height: number;
   creationMode: ComicCreationMode;
-  colorMode: ComicColorMode;
+  /** 历史字段，仅用于向后兼容读取。 */
+  colorMode?: ComicColorMode;
   dialogueMode: ComicDialogueMode;
   readingDirection: ComicReadingDirection;
   marginX: number;
@@ -84,16 +88,14 @@ export interface ComicStudioPreferences {
 
 export type ComicTool =
   | 'select'
-  | 'hand'
-  | 'zoom'
   | 'draw-panel'
   | 'slice'
-  | 'frame-image'
   | 'bubble'
   | 'text'
-  | 'sticker'
+  | 'frame-image'
   | 'brush'
-  | 'eraser';
+  | 'eraser'
+  | 'eyedropper';
 
 export interface ComicPoint {
   /** 相对页面宽度的归一化坐标（0..1）。 */
@@ -129,20 +131,6 @@ export type ComicBubbleShape =
 export type ComicFontFamily = string;
 
 export type ComicExtensionMeta = Record<string, unknown>;
-
-/**
- * 漫画自定义素材与元素的 AI 识别元数据（全部字段可选，100% 兼容旧草稿）。
- */
-export interface ComicAssetAiMetadata {
-  /** 英文生图特征词（编译进 V5 提示词时优先使用）。 */
-  aiPromptTags?: string;
-  /** 给分镜 AI 阅读的简洁用途或外观说明。 */
-  aiDescription?: string;
-  /** 可选自由标签（用于搜索、归类与兜底英文线索提取）。 */
-  tags?: string[];
-  /** 前向兼容扩展元数据（未知键在加载/保存时原样保留）。 */
-  meta?: ComicExtensionMeta;
-}
 
 export interface ComicAnchor {
   id: string;
@@ -502,7 +490,8 @@ export interface ComicPageDraft {
   readingDirection?: ComicReadingDirection;
   creationMode: ComicCreationMode;
   dialogueMode: ComicDialogueMode;
-  colorMode: ComicColorMode;
+  /** 历史字段，仅用于向后兼容读取。 */
+  colorMode?: ComicColorMode;
   v5Model: ComicV5ModelId;
   styleChainId?: string;
   globalBasePrompt: string;

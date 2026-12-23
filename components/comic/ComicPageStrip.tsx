@@ -16,11 +16,9 @@ import {
   resolveComicTextWeight,
 } from '../../services/comic/comicArtwork';
 import { resolveBubbleTextBox } from '../../services/comic/comicAssets';
-import { planComicAiZones } from '../../services/comic/comicAiPageEngine';
 import { getPanelBoundingBox } from '../../services/comic/comicGeometry';
 import { resolveEffectiveLayerProps, syncComicLayerStack } from '../../services/comic/comicLayers';
-import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
-import type { ComicBubbleShape, ComicNewPageOptions, ComicPageDraft } from '../../services/comic/comicTypes';
+import type { ComicNewPageOptions, ComicPageDraft } from '../../services/comic/comicTypes';
 import { ImageLightbox } from '../ImageLightbox';
 import { PressRevealSurface } from '../PressRevealSurface';
 import { blendModeToCss, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
@@ -37,11 +35,8 @@ interface ComicPageStripProps {
   onOpenBookshelf: () => void;
 }
 
-/** 提取某页可直接在大图查看器里展示的已生成原图（AI 整页优先，其次首个已出图分镜）。 */
+/** 提取某页可直接在大图查看器里展示的已生成原图（首个已出图分镜）。 */
 function resolvePagePreviewUrl(page: ComicPageDraft): string | undefined {
-  if (page.creationMode === 'ai-page' && page.aiPage.generatedPageImage?.url) {
-    return page.aiPage.generatedPageImage.url;
-  }
   return page.panels.find(panel => panel.image?.url)?.image?.url;
 }
 
@@ -49,23 +44,17 @@ const PANEL_INSET_COLOR = '#d97706';
 
 /**
  * 左侧页条与顶栏页面弹层共用的整页缩略图：
- * 按真实图层栈顺序、显隐、不透明度与混合模式渲染分格/底图、手绘、图片层、气泡与台词、文字、
- * 贴纸、AI 引导格（含叠框白边）、破格前景块与 AI 气泡锚点，与主画布/导出保持同一套几何与字体模型。
+ * 按真实图层栈顺序、显隐、不透明度与混合模式渲染分格/底图、手绘、图片层、气泡与台词、文字与贴纸，
+ * 与主画布/导出保持同一套几何与字体模型。
  */
 export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ page }) => {
   const syncedPage = useMemo(() => syncComicLayerStack(page), [page]);
   const pageW = page.width;
   const pageH = page.height;
-  const isAiPage = page.creationMode === 'ai-page';
-  const aiPage = page.aiPage;
   const isMonoThumb = page.colorMode === 'monochrome';
-  const isFlashbackThumb = isAiPage
-    ? aiPage.gutterStyle === 'black-flashback'
-    : page.backgroundColor?.toLowerCase() === '#0f172a';
-  const isDarkThumbSurface = isAiPage && isFlashbackThumb;
-  const thumbBg = isAiPage && isFlashbackThumb && !aiPage.generatedPageImage?.url
-    ? '#08080a'
-    : page.backgroundColor || '#ffffff';
+  const isFlashbackThumb = page.backgroundColor?.toLowerCase() === '#0f172a';
+  const isDarkThumbSurface = isFlashbackThumb;
+  const thumbBg = page.backgroundColor || '#ffffff';
   const halftoneId = `comic-thumb-halftone-${page.id}`;
   const halftoneSize = Math.max(24, pageW * 0.02);
   const halftoneFill = isDarkThumbSurface ? '#e5e7eb' : '#475569';
@@ -88,31 +77,6 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
     [syncedPage.imageLayers],
   );
 
-  const hasAiGenerated = Boolean(aiPage.generatedPageImage?.url)
-    || Boolean(aiPage.zoneImages?.['0']?.url || aiPage.zoneImages?.['1']?.url);
-  const showAiGuides = isAiPage && (aiPage.showGuideOverlay || !aiPage.generatedPageImage?.url);
-  const showAiAnchorBubbles = isAiPage && (aiPage.showGuideOverlay || !aiPage.generatedPageImage?.url);
-  const aiZonePlan = useMemo(
-    () => (isAiPage && !aiPage.generatedPageImage?.url
-      && (aiPage.zoneImages?.['0']?.url || aiPage.zoneImages?.['1']?.url)
-      ? planComicAiZones(page)
-      : null),
-    [isAiPage, aiPage, page],
-  );
-  const orderedGuidePanels = useMemo(
-    () => (isAiPage
-      ? [
-        ...aiPage.guidePanels.filter(gp => !gp.inset),
-        ...aiPage.guidePanels.filter(gp => gp.inset),
-      ]
-      : []),
-    [isAiPage, aiPage.guidePanels],
-  );
-  const aiBubbleAnchors = useMemo(
-    () => (showAiAnchorBubbles ? aiPage.anchors.filter(anchor => anchor.enabled && anchor.kind === 'bubble') : []),
-    [showAiAnchorBubbles, aiPage.anchors],
-  );
-
   return (
     <svg
       viewBox={`0 0 ${pageW} ${pageH}`}
@@ -126,7 +90,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
             <circle cx={halftoneSize * 0.25} cy={halftoneSize * 0.25} r={halftoneSize * 0.11} fill={halftoneFill} fillOpacity={halftoneOpacity} />
           </pattern>
         )}
-        {!isAiPage && sortedPanels.map(panel => (
+        {sortedPanels.map(panel => (
           <clipPath key={panel.id} id={`comic-strip-clip-${page.id}-${panel.id}`}>
             <polygon points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')} />
           </clipPath>
@@ -147,141 +111,6 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
         };
 
         if (layerNode.kind === 'panels') {
-          if (isAiPage) {
-            const displayBaseUrl = aiPage.generatedPageImage?.url;
-            const isFlashbackGuide = aiPage.gutterStyle === 'black-flashback';
-            return (
-              <g key={layerNode.id} style={layerStyle}>
-                {displayBaseUrl ? (
-                  <image
-                    href={displayBaseUrl}
-                    x={0}
-                    y={0}
-                    width={pageW}
-                    height={pageH}
-                    preserveAspectRatio="xMidYMid slice"
-                  />
-                ) : (
-                  aiZonePlan?.zones.map(zone => {
-                    const savedZone = aiPage.zoneImages?.[String(zone.zoneIndex) as '0' | '1'];
-                    if (!savedZone?.url) return null;
-                    return (
-                      <image
-                        key={zone.zoneIndex}
-                        href={savedZone.url}
-                        x={zone.rect.x * pageW}
-                        y={zone.rect.y * pageH}
-                        width={zone.rect.width * pageW}
-                        height={zone.rect.height * pageH}
-                        preserveAspectRatio="xMidYMid slice"
-                      />
-                    );
-                  })
-                )}
-                {showAiGuides && (
-                  <g>
-                    {orderedGuidePanels.map(gp => {
-                      const poly = getGuidePanelPolygon(gp);
-                      const bounds = getPanelBoundingBox(poly, pageW, pageH);
-                      const pointsAttr = poly.map(pt => `${(pt.x * pageW).toFixed(1)},${(pt.y * pageH).toFixed(1)}`).join(' ');
-                      const baseFill = hasAiGenerated
-                        ? 'rgba(99, 102, 241, 0.06)'
-                        : (gp.fillColor?.trim() || (isFlashbackGuide ? '#3f4552' : '#eef1f6'));
-                      const strokeColor = gp.inset
-                        ? PANEL_INSET_COLOR
-                        : isMonoThumb
-                          ? (isFlashbackGuide ? '#e5e7eb' : '#4b5563')
-                          : (isFlashbackGuide ? '#e2e8f0' : 'var(--color-indigo-500, #6366f1)');
-                      const strokeWidth = aiPage.layoutLockMode !== 'txt2img' && !gp.borderless ? 4 : 2.5;
-                      return (
-                        <g key={gp.id}>
-                          {gp.inset && !hasAiGenerated && (
-                            <polygon
-                              points={pointsAttr}
-                              fill="none"
-                              stroke="#ffffff"
-                              strokeWidth={14}
-                              strokeLinejoin="miter"
-                            />
-                          )}
-                          <polygon
-                            points={pointsAttr}
-                            fill={baseFill}
-                            stroke={strokeColor}
-                            strokeOpacity={hasAiGenerated ? 0.72 : (gp.borderless ? 0.55 : 0.78)}
-                            strokeWidth={Math.max(strokeWidth, 4)}
-                            strokeDasharray={gp.borderless ? '8 6' : (aiPage.layoutLockMode !== 'txt2img' && !hasAiGenerated ? undefined : '10 6')}
-                          />
-                          {isMonoThumb && !hasAiGenerated && (
-                            <polygon
-                              points={pointsAttr}
-                              fill={`url(#${halftoneId})`}
-                              stroke="none"
-                              data-halftone-thumb="guide"
-                            />
-                          )}
-                          {gp.speedlines && !hasAiGenerated && (
-                            <g opacity={0.35} stroke={isFlashbackGuide ? '#e5e7eb' : '#475569'} strokeWidth={1.4}>
-                              {Array.from({ length: 16 }).map((_, rayIdx) => {
-                                const ang = (rayIdx / 16) * Math.PI * 2;
-                                const r1 = Math.min(bounds.width, bounds.height) * 0.22;
-                                const r2 = Math.min(bounds.width, bounds.height) * 0.46;
-                                return (
-                                  <line
-                                    key={rayIdx}
-                                    x1={bounds.cx + Math.cos(ang) * r1}
-                                    y1={bounds.cy + Math.sin(ang) * r1}
-                                    x2={bounds.cx + Math.cos(ang) * r2}
-                                    y2={bounds.cy + Math.sin(ang) * r2}
-                                  />
-                                );
-                              })}
-                            </g>
-                          )}
-                        </g>
-                      );
-                    })}
-                    {(aiPage.breakoutZones || []).map((bz, idx) => {
-                      const bx = bz.x * pageW;
-                      const by = bz.y * pageH;
-                      const bw = bz.width * pageW;
-                      const bh = bz.height * pageH;
-                      return (
-                        <g key={`breakout-thumb-${bz.id}`}>
-                          <rect
-                            x={bx}
-                            y={by}
-                            width={bw}
-                            height={bh}
-                            rx={16}
-                            fill={hasAiGenerated ? 'rgba(244, 63, 94, 0.08)' : (bz.tintColor?.trim() || 'rgba(182, 185, 192, 0.85)')}
-                            stroke="#ffffff"
-                            strokeWidth={12}
-                            strokeLinejoin="round"
-                          />
-                          <rect
-                            x={bx}
-                            y={by}
-                            width={bw}
-                            height={bh}
-                            rx={16}
-                            fill="none"
-                            stroke="#f43f5e"
-                            strokeWidth={2.5}
-                            strokeDasharray="10 5"
-                          />
-                          <rect x={bx + 10} y={by + 10} width={108} height={26} rx={6} fill="rgba(225, 29, 72, 0.92)" />
-                          <text x={bx + 64} y={by + 23} textAnchor="middle" dominantBaseline="central" fontSize={14} fontWeight={700} fill="#ffffff">
-                            {t('破格前景')} {idx + 1}
-                          </text>
-                        </g>
-                      );
-                    })}
-                  </g>
-                )}
-              </g>
-            );
-          }
           return (
             <g key={layerNode.id} style={layerStyle}>
               {sortedPanels.map(panel => {
@@ -601,57 +430,6 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
         return null;
       })}
 
-      {showAiAnchorBubbles && aiBubbleAnchors.map(anchor => {
-        const cx = anchor.x * pageW;
-        const cy = anchor.y * pageH;
-        const rx = ((anchor.bubbleWidth ?? 0.24) * pageW) / 2;
-        const ry = ((anchor.bubbleHeight ?? 0.14) * pageH) / 2;
-        const shape = (anchor.bubbleShape || 'soft') as ComicBubbleShape;
-        const writingMode = anchor.bubbleWritingMode || 'vertical';
-        const model = buildComicBubbleRenderModel(cx, cy, rx, ry, shape, `ai-anchor-${anchor.id}`);
-        const textVal = anchor.bubbleText?.trim() || '';
-        const fittedSize = computeAutoFitFontSize(
-          textVal || t('台词'),
-          anchor.bubbleFontSize ?? 20,
-          rx * 1.5,
-          ry * 1.5,
-          writingMode,
-        );
-        return (
-          <g key={`thumb-ai-bubble-${anchor.id}`} opacity={0.88}>
-            <path
-              d={model.bodyPath}
-              fill="rgba(255, 251, 235, 0.94)"
-              stroke={PANEL_INSET_COLOR}
-              strokeWidth={2.5}
-              strokeDasharray="8 5"
-              strokeLinejoin="round"
-            />
-            <foreignObject x={cx - rx * 0.78} y={cy - ry * 0.78} width={rx * 1.56} height={ry * 1.56}>
-              <div
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  textAlign: 'center',
-                  color: textVal ? '#111827' : '#78350f',
-                  fontSize: `${fittedSize}px`,
-                  fontWeight: 700,
-                  lineHeight: 1.22,
-                  writingMode: writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
-                  wordBreak: 'break-word',
-                  overflow: 'hidden',
-                  userSelect: 'none',
-                }}
-              >
-                {textVal || t('台词')}
-              </div>
-            </foreignObject>
-          </g>
-        );
-      })}
     </svg>
   );
 });

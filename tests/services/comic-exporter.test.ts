@@ -438,7 +438,7 @@ describe('comicLayoutTemplateRenderer 自定义气泡与未知形状兼容', () 
   it('未知 shape 字符串安全回退，透明底自定义气泡仍纳入硬锁列表并支持 alpha 轮廓绘制', () => {
     const page = createInitialComicDraft();
     page.title = 'infill-compat';
-    page.dialogueMode = 'empty-bubble';
+    page.dialogueMode = 'clean-vector';
     page.aiPage.carveBubbleHoles = true;
     page.aiPage.anchors = [];
     page.bubbles = [

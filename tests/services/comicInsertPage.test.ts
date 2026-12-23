@@ -7,6 +7,7 @@ import {
   createDefaultInsertTransform,
   createInsertedComicPageDraft,
   insertPagesIntoList,
+  renderInsertPageToWebpDataUrl,
 } from '../../services/comic/comicInsertPage';
 
 describe('comicInsertPage geometry and page insertion', () => {
@@ -74,6 +75,9 @@ describe('comicInsertPage geometry and page insertion', () => {
     expect(inserted.width).toBe(1024);
     expect(inserted.height).toBe(1536);
     expect(inserted.creationMode).toBe('manual');
+    expect(inserted.dialogueMode).toBe('clean-vector');
+    expect('colorMode' in inserted).toBe(false);
+    expect(inserted.backgroundColor).toBe('#ffffff');
     expect(inserted.panels).toHaveLength(1);
     expect(inserted.panels[0].borderWidth).toBe(0);
     expect(inserted.panels[0].bleed).toBe(true);
@@ -83,5 +87,84 @@ describe('comicInsertPage geometry and page insertion', () => {
     expect(insertPagesIntoList([p1, p2], [inserted], 'start', 'p1').map(p => p.id)).toEqual([inserted.id, 'p1', 'p2']);
     expect(insertPagesIntoList([p1, p2], [inserted], 'after-current', 'p1').map(p => p.id)).toEqual(['p1', inserted.id, 'p2']);
     expect(insertPagesIntoList([p1, p2], [inserted], 'end', 'p1').map(p => p.id)).toEqual(['p1', 'p2', inserted.id]);
+
+    const legacyRef = { ...p1, dialogueMode: 'ai-text' as never };
+    const migrated = createInsertedComicPageDraft(legacyRef, {
+      title: '旧模式插入页',
+      imageUrl: '/x.png',
+      width: 1024,
+      height: 1536,
+    });
+    expect(migrated.dialogueMode).toBe('ai-bubble');
+  });
+
+  it('exports insert page as compressed WebP dataURL and falls back to PNG when WebP is unsupported', async () => {
+    const globalRecord = globalThis as unknown as Record<string, unknown>;
+    const originalDocument = globalRecord.document;
+    const originalImage = globalRecord.Image;
+    let webpSupported = true;
+    let lastSize = { width: 0, height: 0 };
+
+    class FakeImage {
+      crossOrigin = '';
+      naturalWidth = 1600;
+      naturalHeight = 800;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+
+    const fakeDocument = {
+      createElement: (tagName: string) => {
+        if (tagName.toLowerCase() !== 'canvas') throw new Error(`Unexpected tag: ${tagName}`);
+        const ctx = {
+          fillStyle: '',
+          imageSmoothingEnabled: true,
+          imageSmoothingQuality: 'high',
+          clearRect: () => {},
+          fillRect: () => {},
+          save: () => {},
+          restore: () => {},
+          translate: () => {},
+          rotate: () => {},
+          drawImage: () => {},
+        };
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext: () => ctx,
+          toDataURL: (mime: string) => {
+            lastSize = { width: canvas.width, height: canvas.height };
+            if (mime === 'image/webp' && webpSupported) return 'data:image/webp;base64,AAA';
+            return 'data:image/png;base64,BBB';
+          },
+        };
+        return canvas;
+      },
+    };
+
+    try {
+      globalRecord.document = fakeDocument;
+      globalRecord.Image = FakeImage;
+      const transform = createDefaultInsertTransform('contain', 'transparent');
+      const webp = await renderInsertPageToWebpDataUrl('/x.png', 800, 600, transform);
+      expect(webp.mimeType).toBe('image/webp');
+      expect(webp.dataUrl).toBe('data:image/webp;base64,AAA');
+      expect(webp.width).toBe(800);
+      expect(webp.height).toBe(600);
+      expect(lastSize).toEqual({ width: 800, height: 600 });
+
+      webpSupported = false;
+      const png = await renderInsertPageToWebpDataUrl('/x.png', 800, 600, transform);
+      expect(png.mimeType).toBe('image/png');
+      expect(png.dataUrl).toBe('data:image/png;base64,BBB');
+    } finally {
+      if (originalDocument === undefined) delete globalRecord.document;
+      else globalRecord.document = originalDocument;
+      if (originalImage === undefined) delete globalRecord.Image;
+      else globalRecord.Image = originalImage;
+    }
   });
 });

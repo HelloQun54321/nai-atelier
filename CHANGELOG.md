@@ -1,3 +1,11 @@
+## 2026-12-24
+- v1.289.119 漫画模式工作台瘦身、统一分格画布与气泡/后期能力升级（`components/comic/ComicStudio.tsx`、`ComicCanvas.tsx`、`ComicInspector*.tsx`、`services/comic/comicPromptBuilder.ts`、`comicPromptShared.ts`、`comicStoryboardAgent.mjs`、`components/PromptAgentPanel.tsx`）：
+  - **统一分格画布**：分镜统一为单一格子画布（多格分镜 / 单满页格），历史 AI 整页草稿自动迁移，移除 AI 整页模式、后端素材库与独立贴纸/图片图层入口。
+  - **工作台瘦身**：右侧收敛为「设定 / 分镜 / 后期」，取消选格悬浮条，底部统一为实验室同款单生成按钮。
+  - **2 档气泡方式与实测配方**：气泡方式简化为「后期加气泡（默认）/ AI 出气泡」，新建作品可选；AI 出气泡支持 12 款黑描边白底框形、画格上半区坐标约束、抗裂格配方与按说话角色自动定向尾巴，直出文字走 `Text:` 末尾协议。
+  - **后期极简涂抹遮字与吸色**：提供白/黑涂抹笔刷、橡皮与画布吸管取色（`Alt` 点击）；单个气泡可本地选图压缩为自定义底图，无需后端素材库。
+  - **创作助手「漫画家」模式**：新增漫画家模式切换，聚焦漫画工坊并自动启用漫画工具组。
+
 ## 2026-12-23
 - v1.289.118 修复漫画操作台底部圆角与间距（`components/comic/ComicInspector.tsx`、`ComicInspectorShared.tsx`、`components/themeDetails.css`）：
   - **底部圆角**：操作台根节点裁切到面板圆角，底部生成栏改为透明继承面板材质，不再用不透明矩形盖住底部圆角。

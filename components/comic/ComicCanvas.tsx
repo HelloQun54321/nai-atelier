@@ -9,6 +9,7 @@ import {
   rectToPolygon,
   resolvePanelEdgeResizeCursor,
   rotatePointAround,
+  toPanelLocalPoint,
 } from '../../services/comic/comicGeometry';
 import { resolveDraftGutters, resolveDraftMargins } from '../../services/comic/comicPreferences';
 import {
@@ -44,16 +45,10 @@ import {
   resolveEffectiveLayerProps,
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
-import type { ComicAiZonePlan } from '../../services/comic/comicAiPageEngine';
-import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
-import type { ComicBubbleCandidate } from '../../services/comic/comicBubbleDetector';
-import { clampInpaintRect, type ComicInpaintDraft, type ComicInpaintRect } from '../../services/comic/comicInpaintEngine';
 import type {
-  ComicAnchor,
   ComicBlendMode,
   ComicBubbleItem,
   ComicBubbleShape,
-  ComicImageLayerItem,
   ComicPageDraft,
   ComicPanel,
   ComicPoint,
@@ -62,7 +57,7 @@ import type {
   ComicTool,
 } from '../../services/comic/comicTypes';
 import { blendModeToCss, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
-import { ComicBubbleFloatingBar, ComicPanelFloatingBar } from './ComicCanvasFloatingToolbars';
+import { ComicBubbleFloatingBar } from './ComicCanvasFloatingToolbars';
 import { ComicCanvasContextMenu } from './ComicCanvasContextMenu';
 
 /** 移除多边形中位于相邻两边同一直线上的冗余中间顶点（如 L 形台阶拉平后合并为干净矩形）。 */
@@ -102,10 +97,6 @@ const simplifyCollinearPoints = (points: ComicPoint[], pageW: number, pageH: num
 
 interface ComicCanvasProps {
   draft: ComicPageDraft;
-  aiZonePlan?: ComicAiZonePlan;
-  inpaintDraft?: ComicInpaintDraft | null;
-  bubbleCandidates?: ComicBubbleCandidate[] | null;
-  comparingOriginalAiImage?: boolean;
   activeTool: ComicTool;
   drawPanelAsOverlay?: boolean;
   constrainToMargins?: boolean;
@@ -118,8 +109,6 @@ interface ComicCanvasProps {
   brushSize: number;
   brushOpacity: number;
   generatingPanelId?: string | null;
-  generatingAiPage?: boolean;
-  generatingAiZoneIndex?: 0 | 1 | null;
   livePreviewImage?: string | null;
   canUndo?: boolean;
   canRedo?: boolean;
@@ -127,6 +116,7 @@ interface ComicCanvasProps {
   onRedo?: () => void;
   onSelectTool?: (tool: ComicTool) => void;
   onSelect: (selection: ComicSelection) => void;
+  onColorSampled?: (color: string) => void;
   onZoomChange: (nextZoom: number) => void;
   onZoomFit: () => void;
   onToggleSnap: () => void;
@@ -134,7 +124,6 @@ interface ComicCanvasProps {
   onBatchUpdatePanels?: (updates: Array<{ id: string; points: ComicPoint[] }>, commit?: boolean) => void;
   onBeginPanelDrag?: () => void;
   onCommitPanelEdit?: (panelId: string) => void;
-  onCommitGuidePanelEdit?: (guideId: string) => void;
   onTogglePanelOverlay?: (panelId: string) => void;
   onTogglePanelBorderless?: (panelId: string) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
@@ -142,20 +131,7 @@ interface ComicCanvasProps {
   onDeletePanel?: (panelId: string) => void;
   onUploadImageToPanel?: (panelId: string, file: File) => void;
   onOpenPanelHistoryPicker?: (panelId: string) => void;
-  onMoveAiAnchor?: (anchorId: string, x: number, y: number, commit?: boolean) => void;
-  onUpdateAiAnchor?: (anchorId: string, updater: (anchor: ComicAnchor) => ComicAnchor, commit?: boolean) => void;
-  onDeleteAiAnchor?: (anchorId: string) => void;
-  onConvertAnchorBubbleToVector?: (source: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
-  onUpdateGuidePanel?: (guideId: string, patch: { x: number; y: number; width: number; height: number }, commit?: boolean) => void;
-  onUpdateGuidePanelPoints?: (guideId: string, points: ComicPoint[], commit?: boolean) => void;
-  onToggleGuidePanelFlag?: (guideId: string, flag: 'inset' | 'borderless' | 'bleed') => void;
-  onDuplicateGuidePanel?: (guideId: string) => void;
-  onDeleteGuidePanel?: (guideId: string) => void;
-  onUpdateBreakoutZone?: (zoneId: string, patch: { x: number; y: number; width: number; height: number }, commit?: boolean) => void;
-  onToggleBubbleCandidate?: (candidateId: string) => void;
   onWheelScalePanelImage?: (panelId: string, delta: number) => void;
-  onChangeInpaintRect?: (rect: ComicInpaintRect) => void;
-  onMoveInpaintAnchor?: (anchorId: string, x: number, y: number) => void;
   onAddPanel: (points: ComicPoint[], asOverlay?: boolean) => void;
   onSliceAtLine: (start: ComicPoint, end: ComicPoint, gutterOverridePx?: number) => void;
   onDuplicateSelection?: () => void;
@@ -163,7 +139,6 @@ interface ComicCanvasProps {
   onCommitStroke: (stroke: ComicStroke, drawingLayerId?: string) => void;
   onAddBubbleAt: (point: ComicPoint) => void;
   onAddTextAt: (point: ComicPoint) => void;
-  onAddStickerAt: (point: ComicPoint) => void;
   onUpdateBubble?: (id: string, updater: (item: ComicBubbleItem) => ComicBubbleItem, commit?: boolean) => void;
   onDuplicateBubble?: (id: string) => void;
   onDeleteBubble?: (id: string) => void;
@@ -173,9 +148,7 @@ interface ComicCanvasProps {
   onMoveBubbleTail: (id: string, tailX: number, tailY: number, commit?: boolean) => void;
   onMoveText: (id: string, x: number, y: number, commit?: boolean) => void;
   onEditFreeText: (id: string, text: string, commit?: boolean) => void;
-  onMoveSticker: (id: string, x: number, y: number, commit?: boolean) => void;
-  onResizeSticker: (id: string, width: number, height: number, commit?: boolean) => void;
-  onUpdateImageLayer?: (id: string, updater: (item: ComicImageLayerItem) => ComicImageLayerItem, commit?: boolean) => void;
+  onConvertAnchorBubbleToVector?: (source: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }
 
 type ResizeHandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -190,19 +163,6 @@ type DragAction =
   | { kind: 'gesture-panel'; panelId: string; origPoints: ComicPoint[]; origRotation: number; startCenter: ComicPoint; startAngle: number }
   | { kind: 'move-anchor'; panelId: string; anchorId: string }
   | { kind: 'resize-panel-anchor-bubble'; panelId: string; anchorId: string; cx: number; cy: number }
-  | { kind: 'move-ai-anchor'; anchorId: string }
-  | { kind: 'resize-ai-anchor-bubble'; anchorId: string; cx: number; cy: number }
-  | { kind: 'move-guide-panel'; guideId: string; startPoint: ComicPoint; origPoints: ComicPoint[] }
-  | { kind: 'guide-vertex'; guideId: string; vertexIndex: number; startPoint: ComicPoint; origPoints: ComicPoint[] }
-  | { kind: 'guide-edge'; guideId: string; edgeIndex: number; startPoint: ComicPoint; origPoints: ComicPoint[] }
-  | { kind: 'rotate-guide-panel'; guideId: string; cx: number; cy: number; startAngle: number; baseOrientation: number; origPoints: ComicPoint[] }
-  | { kind: 'gesture-guide-panel'; guideId: string; origPoints: ComicPoint[]; baseOrientation: number; startCenter: ComicPoint; startAngle: number }
-  | { kind: 'move-breakout'; zoneId: string; dx: number; dy: number; width: number; height: number }
-  | { kind: 'resize-breakout'; zoneId: string; origX: number; origY: number }
-  | { kind: 'draw-inpaint'; startPoint: ComicPoint; currentPoint: ComicPoint }
-  | { kind: 'move-inpaint'; dx: number; dy: number; width: number; height: number }
-  | { kind: 'resize-inpaint'; origX: number; origY: number }
-  | { kind: 'move-inpaint-anchor'; anchorId: string }
   | { kind: 'draw-panel'; startPoint: ComicPoint; currentPoint: ComicPoint }
   | { kind: 'slice'; startPoint: ComicPoint; currentPoint: ComicPoint }
   | { kind: 'move-bubble'; id: string; dx: number; dy: number; origX: number; origY: number; origRotation: number }
@@ -211,26 +171,16 @@ type DragAction =
   | { kind: 'gesture-bubble'; id: string; origX: number; origY: number; origRotation: number; startCenter: ComicPoint; startAngle: number }
   | { kind: 'move-bubble-tail'; id: string }
   | { kind: 'move-text'; id: string; dx: number; dy: number }
-  | { kind: 'move-sticker'; id: string; dx: number; dy: number }
-  | { kind: 'resize-sticker'; id: string; origX: number; origY: number }
-  | { kind: 'move-image-layer'; id: string; dx: number; dy: number }
-  | { kind: 'resize-image-layer'; id: string; handle: ResizeHandleDir; startPoint: ComicPoint; origX: number; origY: number; origW: number; origH: number }
-  | { kind: 'rotate-image-layer'; id: string; cx: number; cy: number; startAngle: number; origRotation: number }
   | { kind: 'stroke'; drawingLayerId: string; stroke: ComicStroke };
 
 type InlineEditState =
   | { kind: 'bubble'; id: string; value: string; openedAt?: number }
   | { kind: 'text'; id: string; value: string; openedAt?: number }
-  | { kind: 'ai-anchor-bubble'; anchorId: string; value: string; openedAt?: number }
   | { kind: 'panel-anchor-bubble'; panelId: string; anchorId: string; value: string; openedAt?: number }
   | null;
 
 export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   draft,
-  aiZonePlan,
-  inpaintDraft,
-  bubbleCandidates,
-  comparingOriginalAiImage,
   activeTool,
   drawPanelAsOverlay = false,
   constrainToMargins = true,
@@ -243,8 +193,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   brushSize,
   brushOpacity,
   generatingPanelId,
-  generatingAiPage,
-  generatingAiZoneIndex,
   livePreviewImage,
   canUndo,
   canRedo,
@@ -252,6 +200,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onRedo,
   onSelectTool,
   onSelect,
+  onColorSampled,
   onZoomChange,
   onZoomFit,
   onToggleSnap: _onToggleSnap,
@@ -259,7 +208,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onBatchUpdatePanels,
   onBeginPanelDrag,
   onCommitPanelEdit,
-  onCommitGuidePanelEdit,
   onTogglePanelOverlay,
   onTogglePanelBorderless,
   onBringPanelOrder,
@@ -267,20 +215,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onDeletePanel,
   onUploadImageToPanel,
   onOpenPanelHistoryPicker,
-  onMoveAiAnchor,
-  onUpdateAiAnchor,
-  onDeleteAiAnchor,
-  onConvertAnchorBubbleToVector,
-  onUpdateGuidePanel,
-  onUpdateGuidePanelPoints,
-  onToggleGuidePanelFlag,
-  onDuplicateGuidePanel,
-  onDeleteGuidePanel,
-  onUpdateBreakoutZone,
-  onToggleBubbleCandidate,
   onWheelScalePanelImage,
-  onChangeInpaintRect,
-  onMoveInpaintAnchor,
   onAddPanel,
   onSliceAtLine,
   onDuplicateSelection,
@@ -288,7 +223,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onCommitStroke,
   onAddBubbleAt,
   onAddTextAt,
-  onAddStickerAt,
   onUpdateBubble,
   onDuplicateBubble,
   onDeleteBubble,
@@ -298,21 +232,17 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onMoveBubbleTail,
   onMoveText,
   onEditFreeText,
-  onMoveSticker,
-  onResizeSticker,
-  onUpdateImageLayer,
+  onConvertAnchorBubbleToVector,
 }) => {
   useLanguage();
-  // 黑白网点漫编辑态：仅空分镜/未生成引导格叠加网点纸纹理，不进入导出像素
+  // 黑白网点漫编辑态（仅兼容旧数据）：仅空分镜叠加网点纸纹理，不进入导出像素
   const isMonochrome = draft.colorMode === 'monochrome';
-  const isDarkPageBase = draft.creationMode === 'ai-page'
-    ? draft.aiPage.gutterStyle === 'black-flashback'
-    : draft.backgroundColor?.toLowerCase() === '#0f172a';
-  // 逐格黑底的空格底面仍为浅色，只有 AI 整页黑底的引导格表面才是深灰
-  const isDarkPanelSurface = draft.creationMode === 'ai-page' && isDarkPageBase;
+  const isDarkPageBase = (draft.backgroundColor || '').toLowerCase() === '#0f172a';
+  const isDarkPanelSurface = isDarkPageBase;
   const scrollRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const inlineTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const sampledImageCacheRef = useRef<Map<string, Promise<HTMLImageElement>>>(new Map());
   const lastTapRef = useRef<{ key: string; time: number; x: number; y: number } | null>(null);
   const touchPointsRef = useRef<Map<number, ComicPoint>>(new Map());
   const panelUploadInputRef = useRef<HTMLInputElement>(null);
@@ -330,7 +260,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const [inlineEdit, setInlineEdit] = useState<InlineEditState>(null);
-  const [visibleRect, setVisibleRect] = useState<{ minX: number; maxX: number; minY: number; maxY: number } | null>(null);
 
   useEffect(() => {
     setCutHover(null);
@@ -394,42 +323,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const invZ = 1 / Math.max(0.25, zoom);
   const handleSize = 8 * invZ;
   const rotHandleR = 7 * invZ;
-
-  // 追踪画布滚动视口相对于画纸的可视边界，防止选格悬浮条在窄屏/缩小时溢出视口或误翻遮挡邻格
-  useEffect(() => {
-    const scroller = scrollRef.current;
-    const stage = stageRef.current;
-    if (!scroller || !stage) return;
-    const updateRange = () => {
-      const sRect = scroller.getBoundingClientRect();
-      const pRect = stage.getBoundingClientRect();
-      if (sRect.width <= 0 || pRect.width <= 0) return;
-      const nextMinX = Math.round(sRect.left - pRect.left);
-      const nextMaxX = Math.round(sRect.right - pRect.left);
-      const nextMinY = Math.round(sRect.top - pRect.top);
-      const nextMaxY = Math.round(sRect.bottom - pRect.top);
-      setVisibleRect(prev => (
-        prev
-        && prev.minX === nextMinX
-        && prev.maxX === nextMaxX
-        && prev.minY === nextMinY
-        && prev.maxY === nextMaxY
-          ? prev
-          : { minX: nextMinX, maxX: nextMaxX, minY: nextMinY, maxY: nextMaxY }
-      ));
-    };
-    updateRange();
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateRange) : null;
-    ro?.observe(scroller);
-    ro?.observe(stage);
-    scroller.addEventListener('scroll', updateRange, { passive: true });
-    window.addEventListener('resize', updateRange);
-    return () => {
-      ro?.disconnect();
-      scroller.removeEventListener('scroll', updateRange);
-      window.removeEventListener('resize', updateRange);
-    };
-  }, [displayW, displayH, zoom]);
 
   const sortedPanels = useMemo(
     () => [...draft.panels].sort((a, b) => a.zIndex - b.zIndex),
@@ -496,14 +389,78 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     };
   };
 
+  /** 画布实时像素吸色：命中该点最顶层有图分镜格，按与画布一致的 coverScale + offset + scale 取 RGB hex。 */
+  const sampleCanvasColorAt = async (nx: number, ny: number): Promise<string> => {
+    const safeNx = Math.max(0, Math.min(1, nx));
+    const safeNy = Math.max(0, Math.min(1, ny));
+    const pt = { x: safeNx, y: safeNy };
+    let hitPanel: ComicPanel | undefined;
+    for (let i = sortedPanels.length - 1; i >= 0; i -= 1) {
+      const panel = sortedPanels[i];
+      if (panel.image?.url && hitTestPanel(pt, panel, pageW, pageH)) {
+        hitPanel = panel;
+        break;
+      }
+    }
+    const imageUrl = hitPanel?.image?.url;
+    if (!hitPanel || !imageUrl) return hitPanel?.backgroundColor || syncedDraft.backgroundColor || '#ffffff';
+    try {
+      const bounds = getPanelBoundingBox(hitPanel.points, pageW, pageH);
+      const localPt = toPanelLocalPoint(pt, hitPanel, pageW, pageH);
+      const imgW = hitPanel.image?.width || bounds.width;
+      const imgH = hitPanel.image?.height || bounds.height;
+      const coverScale = Math.max(bounds.width / Math.max(1, imgW), bounds.height / Math.max(1, imgH))
+        * (hitPanel.image?.scale || 1);
+      const drawW = Math.max(1e-4, imgW * coverScale);
+      const drawH = Math.max(1e-4, imgH * coverScale);
+      const drawX = bounds.cx - drawW / 2 + (hitPanel.image?.offsetX || 0) * bounds.width;
+      const drawY = bounds.cy - drawH / 2 + (hitPanel.image?.offsetY || 0) * bounds.height;
+      const u = (localPt.x * pageW - drawX) / drawW;
+      const v = (localPt.y * pageH - drawY) / drawH;
+      if (u < 0 || u > 1 || v < 0 || v > 1) return '#ffffff';
+
+      const cache = sampledImageCacheRef.current;
+      let pending = cache.get(imageUrl);
+      if (!pending) {
+        const { promise, resolve, reject } = Promise.withResolvers<HTMLImageElement>();
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = () => {
+          cache.delete(imageUrl);
+          reject(new Error('image load failed'));
+        };
+        img.src = imageUrl;
+        pending = promise;
+        cache.set(imageUrl, pending);
+      }
+      const img = await pending;
+      const naturalW = img.naturalWidth || 0;
+      const naturalH = img.naturalHeight || 0;
+      if (naturalW <= 0 || naturalH <= 0) return '#ffffff';
+      const sx = Math.min(naturalW - 1, Math.max(0, Math.floor(u * naturalW)));
+      const sy = Math.min(naturalH - 1, Math.max(0, Math.floor(v * naturalH)));
+      const canvas = document.createElement('canvas');
+      canvas.width = 1;
+      canvas.height = 1;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return '#ffffff';
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.drawImage(img, -sx, -sy, naturalW, naturalH);
+      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+      return `#${[r, g, b].map(value => value.toString(16).padStart(2, '0')).join('')}`;
+    } catch {
+      return '#ffffff';
+    }
+  };
+
   const commitInlineEdit = () => {
     if (!inlineEdit) return;
     if (inlineEdit.kind === 'bubble') {
       onEditBubbleText(inlineEdit.id, inlineEdit.value, true);
     } else if (inlineEdit.kind === 'text') {
       onEditFreeText(inlineEdit.id, inlineEdit.value, true);
-    } else if (inlineEdit.kind === 'ai-anchor-bubble') {
-      onUpdateAiAnchor?.(inlineEdit.anchorId, cur => ({ ...cur, bubbleText: inlineEdit.value }), true);
     } else if (inlineEdit.kind === 'panel-anchor-bubble') {
       onUpdatePanel(inlineEdit.panelId, panel => ({
         ...panel,
@@ -521,28 +478,17 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     return panel.points.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
   };
 
-  const editableCutPanels = useMemo(() => {
-    if (draft.creationMode === 'ai-page') {
-      const ordered = [
-        ...draft.aiPage.guidePanels.filter(gp => gp.inset),
-        ...draft.aiPage.guidePanels.filter(gp => !gp.inset),
-      ];
-      return ordered.map(gp => ({
-        id: gp.id,
-        points: getGuidePanelPolygon(gp),
-        rotation: 0,
-      }));
-    }
-    return [...sortedPanels]
+  const editableCutPanels = useMemo(() => (
+    [...sortedPanels]
       .reverse()
       .filter(panel => !panel.locked)
       .map(panel => ({
         id: panel.id,
         points: getEffectiveManualPoly(panel),
         rotation: panel.rotation,
-      }));
+      }))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.aiPage.guidePanels, draft.creationMode, pageH, pageW, sortedPanels]);
+  ), [pageH, pageW, sortedPanels]);
 
   const resolveCutDrag = (
     origin: ComicPoint,
@@ -585,7 +531,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     !constrainToMargins || panel?.bleed || panel?.inset ? fullPageBounds : resolvedMargins.bounds
   );
 
-  const isPanningMode = spacePressed || activeTool === 'hand';
+  const isPanningMode = spacePressed;
 
   const handleViewportPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (isPanningMode || event.button === 1) {
@@ -602,11 +548,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         startScrollTop: scroller.scrollTop,
       });
       return;
-    }
-    if (activeTool === 'zoom' && event.button === 0) {
-      event.preventDefault();
-      const delta = event.altKey ? -0.15 : 0.15;
-      onZoomChange(Math.max(0.25, Math.min(3, Number((zoom + delta).toFixed(2)))));
     }
   };
 
@@ -643,24 +584,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             });
             return;
           }
-        } else if (drag.kind === 'move-guide-panel' || drag.kind === 'rotate-guide-panel') {
-          const gp = draft.aiPage.guidePanels.find(g => g.id === drag.guideId);
-          if (gp) {
-            const poly = getGuidePanelPolygon(gp);
-            const orientation = (Math.atan2((poly[1].y - poly[0].y) * pageH, (poly[1].x - poly[0].x) * pageW) * 180) / Math.PI;
-            event.preventDefault();
-            stageRef.current?.setPointerCapture?.(event.pointerId);
-            setSnapGuides([]);
-            setDrag({
-              kind: 'gesture-guide-panel',
-              guideId: gp.id,
-              origPoints: poly,
-              baseOrientation: orientation,
-              startCenter: center,
-              startAngle: angle,
-            });
-            return;
-          }
         } else if (drag.kind === 'move-bubble' || drag.kind === 'rotate-bubble') {
           const bubble = draft.bubbles.find(item => item.id === drag.id);
           if (bubble) {
@@ -681,15 +604,19 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       }
     }
 
-    if (isPanningMode || activeTool === 'zoom' || event.button === 1) return;
+    if (isPanningMode || event.button === 1) return;
     if (event.button !== 0) return;
     if (inlineEdit) commitInlineEdit();
     const pt = toNormalizedPoint(event.clientX, event.clientY);
 
-    // AI 整页局部重绘模式：直接在画布上框选新的局部重绘矩形
-    if (draft.creationMode === 'ai-page' && inpaintDraft && activeTool === 'select') {
-      event.currentTarget.setPointerCapture?.(event.pointerId);
-      setDrag({ kind: 'draw-inpaint', startPoint: pt, currentPoint: pt });
+    // 吸管取色：吸完自动切回画笔；brush 下按住 Alt 点击即时吸色且不进入撤销栈
+    if (activeTool === 'eyedropper' || (activeTool === 'brush' && event.altKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+      void sampleCanvasColorAt(pt.x, pt.y).then(color => {
+        onColorSampled?.(color);
+        if (activeTool === 'eyedropper') onSelectTool?.('brush');
+      });
       return;
     }
 
@@ -715,9 +642,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     if (activeTool === 'draw-panel') {
       if (panelsLayerProps.locked) return;
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      const siblingPolys = draft.creationMode === 'ai-page'
-        ? draft.aiPage.guidePanels.filter(g => !g.inset).map(getGuidePanelPolygon)
-        : draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
+      const siblingPolys = draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
       const snapped = snapSmartNewPanelPoint({
         point: pt,
         siblingPolygons: siblingPolys,
@@ -748,9 +673,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         ? editableCutPanels.find(item => item.id === near.panelId)
         : editableCutPanels.find(item => pointInPolygon(pt, item.points));
       if (hitPanel) {
-        onSelect(draft.creationMode === 'ai-page'
-          ? { kind: 'guide-panel', id: hitPanel.id }
-          : { kind: 'panel', id: hitPanel.id });
+        onSelect({ kind: 'panel', id: hitPanel.id });
       }
       const startPoint = near?.point || pt;
       setCutHover(near);
@@ -768,36 +691,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       return;
     }
 
-    if (activeTool === 'sticker') {
-      onAddStickerAt(pt);
-      return;
-    }
-
-    if (draft.creationMode === 'ai-page' && panelsLayerProps.visible && !inpaintDraft) {
-      const orderedGuides = [
-        ...draft.aiPage.guidePanels.filter(gp => gp.inset),
-        ...draft.aiPage.guidePanels.filter(gp => !gp.inset),
-      ];
-      for (const gp of orderedGuides) {
-        const poly = getGuidePanelPolygon(gp);
-        if (pointInPolygon(pt, poly)) {
-          onSelect({ kind: 'guide-panel', id: gp.id });
-          if (!panelsLayerProps.locked && activeTool === 'select') {
-            event.currentTarget.setPointerCapture?.(event.pointerId);
-            onBeginPanelDrag?.();
-            setDrag({
-              kind: 'move-guide-panel',
-              guideId: gp.id,
-              startPoint: pt,
-              origPoints: poly.map(p => ({ ...p })),
-            });
-          }
-          return;
-        }
-      }
-    }
-
-    if (draft.creationMode === 'manual' && panelsLayerProps.visible) {
+    if (panelsLayerProps.visible) {
       for (let i = sortedPanels.length - 1; i >= 0; i--) {
         const panel = sortedPanels[i];
         if (hitTestPanel(pt, panel, pageW, pageH)) {
@@ -858,9 +752,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     }
 
     if (drag.kind === 'draw-panel') {
-      const siblingPolys = draft.creationMode === 'ai-page'
-        ? draft.aiPage.guidePanels.filter(g => !g.inset).map(getGuidePanelPolygon)
-        : draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
+      const siblingPolys = draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
       const snapped = snapSmartNewPanelPoint({
         point: pt,
         siblingPolygons: siblingPolys,
@@ -900,23 +792,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         points: nextPts,
         rotation: Number(snapped.angle.toFixed(1)),
       }), false);
-      return;
-    }
-
-    if (drag.kind === 'gesture-guide-panel' && touchPointsRef.current.size >= 2) {
-      const [a, b] = [...touchPointsRef.current.values()];
-      const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const angle = (Math.atan2((b.y - a.y) * pageH, (b.x - a.x) * pageW) * 180) / Math.PI;
-      const dx = center.x - drag.startCenter.x;
-      const dy = center.y - drag.startCenter.y;
-      const siblings = draft.aiPage.guidePanels.filter(g => g.id !== drag.guideId).map(getGuidePanelPolygon);
-      const snapped = snapComicPanelAngle(drag.baseOrientation + (angle - drag.startAngle), siblings, pageW, pageH, false, draft.snapEnabled);
-      const rotated = rotateNormalizedPolygonPoints(drag.origPoints, snapped.angle - drag.baseOrientation, { x: dx, y: dy }, pageW, pageH);
-      if (rotated) {
-        const box = getPanelBoundingBox(rotated, pageW, pageH);
-        setRotationBadge({ cx: box.cx, cy: box.cy, angle: snapped.angle });
-        onUpdateGuidePanelPoints?.(drag.guideId, rotated, false);
-      }
       return;
     }
 
@@ -1049,152 +924,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       return;
     }
 
-    if (drag.kind === 'move-ai-anchor') {
-      onMoveAiAnchor?.(drag.anchorId, clampAnchorCoord(pt.x), clampAnchorCoord(pt.y), false);
-      return;
-    }
-
-    if (drag.kind === 'move-guide-panel' || drag.kind === 'guide-vertex' || drag.kind === 'guide-edge') {
-      const thresholdPx = (event.pointerType === 'touch' ? 10 : 7) / Math.max(0.25, zoom);
-      const snapEnabled = !event.altKey && draft.snapEnabled;
-      const targetGuide = draft.aiPage.guidePanels.find(g => g.id === drag.guideId);
-      const guideBounds = !constrainToMargins || targetGuide?.bleed || targetGuide?.inset ? fullPageBounds : resolvedMargins.bounds;
-      const siblings = draft.aiPage.guidePanels.filter(g => g.id !== drag.guideId).map(getGuidePanelPolygon);
-      const rawDelta = { x: pt.x - drag.startPoint.x, y: pt.y - drag.startPoint.y };
-      const snapKind = drag.kind === 'move-guide-panel' ? 'move' : drag.kind === 'guide-vertex' ? 'vertex' : 'edge';
-      const idx = drag.kind === 'guide-vertex' ? drag.vertexIndex : drag.kind === 'guide-edge' ? drag.edgeIndex : 0;
-      const snapped = snapComicPanelDrag({
-        points: drag.origPoints,
-        kind: snapKind,
-        index: idx,
-        deltaNorm: rawDelta,
-        siblingPolygons: siblings,
-        pageW,
-        pageH,
-        bounds: guideBounds,
-        marginGuides: resolvedMargins.bounds,
-        thresholdPx,
-        shift: event.shiftKey,
-        enabled: snapEnabled,
-      });
-      let nextPts: ComicPoint[] | null = null;
-      if (drag.kind === 'move-guide-panel') {
-        nextPts = moveNormalizedPolygon(drag.origPoints, snapped.delta, pageW, pageH);
-      } else if (drag.kind === 'guide-vertex') {
-        nextPts = moveNormalizedPolygonVertex(
-          drag.origPoints,
-          drag.vertexIndex,
-          { x: drag.origPoints[drag.vertexIndex].x + snapped.delta.x, y: drag.origPoints[drag.vertexIndex].y + snapped.delta.y },
-          pageW,
-          pageH,
-          undefined,
-          !allowFreeVertexEdit,
-        );
-      } else {
-        nextPts = moveNormalizedPolygonEdge(
-          drag.origPoints,
-          drag.edgeIndex,
-          snapped.delta,
-          pageW,
-          pageH,
-          undefined,
-          !allowFreeVertexEdit,
-        );
-      }
-      if (nextPts) nextPts = simplifyCollinearPoints(nextPts, pageW, pageH);
-      if (nextPts) {
-        setSnapGuides(snapped.guides);
-        if (onUpdateGuidePanelPoints) {
-          onUpdateGuidePanelPoints(drag.guideId, nextPts, false);
-        } else {
-          const b = getPanelBoundingBox(nextPts, 1, 1);
-          onUpdateGuidePanel?.(drag.guideId, { x: b.minX, y: b.minY, width: b.width, height: b.height }, false);
-        }
-      } else {
-        setSnapGuides([]);
-      }
-      return;
-    }
-
-    if (drag.kind === 'rotate-guide-panel') {
-      const curAngle = (Math.atan2((pt.y - drag.cy) * pageH, (pt.x - drag.cx) * pageW) * 180) / Math.PI;
-      const siblings = draft.aiPage.guidePanels.filter(g => g.id !== drag.guideId).map(getGuidePanelPolygon);
-      const rawOrientation = drag.baseOrientation + (curAngle - drag.startAngle);
-      const snapped = snapComicPanelAngle(rawOrientation, siblings, pageW, pageH, event.shiftKey, !event.altKey && draft.snapEnabled);
-      const rotated = rotateNormalizedPolygonPoints(drag.origPoints, snapped.angle - drag.baseOrientation, { x: 0, y: 0 }, pageW, pageH);
-      if (rotated) {
-        setRotationBadge({ cx: drag.cx * pageW, cy: drag.cy * pageH, angle: snapped.angle });
-        onUpdateGuidePanelPoints?.(drag.guideId, rotated, false);
-      }
-      return;
-    }
-
-    if (drag.kind === 'move-breakout') {
-      const x = Math.max(0.01, Math.min(0.99 - drag.width, pt.x - drag.dx));
-      const y = Math.max(0.01, Math.min(0.99 - drag.height, pt.y - drag.dy));
-      onUpdateBreakoutZone?.(drag.zoneId, {
-        x: Math.round(x * 1000) / 1000,
-        y: Math.round(y * 1000) / 1000,
-        width: drag.width,
-        height: drag.height,
-      }, false);
-      return;
-    }
-
-    if (drag.kind === 'resize-breakout') {
-      const width = Math.max(0.1, Math.min(0.99 - drag.origX, pt.x - drag.origX));
-      const height = Math.max(0.1, Math.min(0.99 - drag.origY, pt.y - drag.origY));
-      onUpdateBreakoutZone?.(drag.zoneId, {
-        x: drag.origX,
-        y: drag.origY,
-        width: Math.round(width * 1000) / 1000,
-        height: Math.round(height * 1000) / 1000,
-      }, false);
-      return;
-    }
-
-    if (drag.kind === 'draw-inpaint') {
-      const next = {
-        x: Math.min(drag.startPoint.x, pt.x),
-        y: Math.min(drag.startPoint.y, pt.y),
-        width: Math.abs(pt.x - drag.startPoint.x),
-        height: Math.abs(pt.y - drag.startPoint.y),
-      };
-      setDrag({ ...drag, currentPoint: pt });
-      if (next.width > 0.04 && next.height > 0.04) {
-        onChangeInpaintRect?.(clampInpaintRect(next));
-      }
-      return;
-    }
-
-    if (drag.kind === 'move-inpaint') {
-      onChangeInpaintRect?.(clampInpaintRect({
-        x: pt.x - drag.dx,
-        y: pt.y - drag.dy,
-        width: drag.width,
-        height: drag.height,
-      }));
-      return;
-    }
-
-    if (drag.kind === 'resize-inpaint') {
-      onChangeInpaintRect?.(clampInpaintRect({
-        x: drag.origX,
-        y: drag.origY,
-        width: Math.max(0.08, pt.x - drag.origX),
-        height: Math.max(0.08, pt.y - drag.origY),
-      }));
-      return;
-    }
-
-    if (drag.kind === 'move-inpaint-anchor' && inpaintDraft) {
-      const r = inpaintDraft.rect;
-      const nx = clampAnchorCoord((pt.x - r.x) / Math.max(0.01, r.width));
-      const ny = clampAnchorCoord((pt.y - r.y) / Math.max(0.01, r.height));
-      onMoveInpaintAnchor?.(drag.anchorId, nx, ny);
-      return;
-    }
-
     if (drag.kind === 'move-panel') {
       const targetPanel = draft.panels.find(p => p.id === drag.panelId);
       const panelBounds = boundsForPanel(targetPanel);
@@ -1279,16 +1008,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       onMoveBubbleTail(drag.id, Math.min(0.99, Math.max(0.01, pt.x)), Math.min(0.99, Math.max(0.01, pt.y)), false);
       return;
     }
-    if (drag.kind === 'resize-ai-anchor-bubble') {
-      const nextW = Math.min(0.85, Math.max(0.1, Math.abs(pt.x - drag.cx) * 2));
-      const nextH = Math.min(0.6, Math.max(0.07, Math.abs(pt.y - drag.cy) * 2));
-      onUpdateAiAnchor?.(drag.anchorId, cur => ({
-        ...cur,
-        bubbleWidth: Number(nextW.toFixed(3)),
-        bubbleHeight: Number(nextH.toFixed(3)),
-      }), false);
-      return;
-    }
     if (drag.kind === 'resize-panel-anchor-bubble') {
       const nextW = Math.min(0.85, Math.max(0.1, Math.abs(pt.x - drag.cx) * 2));
       const nextH = Math.min(0.6, Math.max(0.07, Math.abs(pt.y - drag.cy) * 2));
@@ -1302,64 +1021,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       }), false);
       return;
     }
-    if (drag.kind === 'move-image-layer') {
-      onUpdateImageLayer?.(drag.id, cur => ({
-        ...cur,
-        x: Math.min(0.98, Math.max(0.02, pt.x - drag.dx)),
-        y: Math.min(0.98, Math.max(0.02, pt.y - drag.dy)),
-      }), false);
-      return;
-    }
-    if (drag.kind === 'resize-image-layer') {
-      const targetImg = imageLayerMap.get(drag.id);
-      const h = drag.handle;
-      const dx = pt.x - drag.startPoint.x;
-      const dy = pt.y - drag.startPoint.y;
-      let nextW = drag.origW;
-      let nextH = drag.origH;
-      if (h.includes('e')) nextW = Math.min(1.5, Math.max(0.04, drag.origW + dx * 2));
-      if (h.includes('w')) nextW = Math.min(1.5, Math.max(0.04, drag.origW - dx * 2));
-      if (h.includes('s')) nextH = Math.min(1.5, Math.max(0.04, drag.origH + dy * 2));
-      if (h.includes('n')) nextH = Math.min(1.5, Math.max(0.04, drag.origH - dy * 2));
-
-      const isCorner = h.length === 2;
-      const keepAspect = isCorner && ((targetImg?.lockAspect !== false) !== event.shiftKey);
-      if (keepAspect && drag.origH > 0 && drag.origW > 0) {
-        const scaleW = nextW / drag.origW;
-        const scaleH = nextH / drag.origH;
-        const uniform = Math.abs(scaleW - 1) >= Math.abs(scaleH - 1) ? scaleW : scaleH;
-        nextW = Math.min(1.5, Math.max(0.04, drag.origW * uniform));
-        nextH = Math.min(1.5, Math.max(0.04, drag.origH * uniform));
-      }
-      onUpdateImageLayer?.(drag.id, cur => ({
-        ...cur,
-        width: Number(nextW.toFixed(3)),
-        height: Number(nextH.toFixed(3)),
-      }), false);
-      return;
-    }
-    if (drag.kind === 'rotate-image-layer') {
-      const angle = (Math.atan2((pt.y - drag.cy) * pageH, (pt.x - drag.cx) * pageW) * 180) / Math.PI;
-      let nextRot = drag.origRotation + (angle - drag.startAngle);
-      if (!event.altKey && Math.abs(nextRot % 15) < 2.5) nextRot = Math.round(nextRot / 15) * 15;
-      while (nextRot > 180) nextRot -= 360;
-      while (nextRot < -180) nextRot += 360;
-      nextRot = Math.round(nextRot);
-      setRotationBadge({ cx: drag.cx * pageW, cy: drag.cy * pageH, angle: nextRot });
-      onUpdateImageLayer?.(drag.id, cur => ({ ...cur, rotation: nextRot }), false);
-      return;
-    }
     if (drag.kind === 'move-text') {
       onMoveText(drag.id, Math.min(0.98, Math.max(0.02, pt.x - drag.dx)), Math.min(0.98, Math.max(0.02, pt.y - drag.dy)), false);
-      return;
-    }
-    if (drag.kind === 'move-sticker') {
-      onMoveSticker(drag.id, Math.min(0.98, Math.max(0.02, pt.x - drag.dx)), Math.min(0.98, Math.max(0.02, pt.y - drag.dy)), false);
-      return;
-    }
-    if (drag.kind === 'resize-sticker') {
-      const side = Math.min(0.9, Math.max(0.06, Math.max(Math.abs(pt.x - drag.origX), Math.abs(pt.y - drag.origY)) * 2));
-      onResizeSticker(drag.id, Number(side.toFixed(3)), Number(side.toFixed(3)), false);
     }
   };
 
@@ -1368,20 +1031,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     const activeDrag = activeDragRef.current;
     if (event?.pointerType === 'touch') {
       touchPointsRef.current.delete(event.pointerId);
-      if (touchPointsRef.current.size === 1 && activeDrag && (activeDrag.kind === 'gesture-panel' || activeDrag.kind === 'gesture-guide-panel' || activeDrag.kind === 'gesture-bubble')) {
+      if (touchPointsRef.current.size === 1 && activeDrag && (activeDrag.kind === 'gesture-panel' || activeDrag.kind === 'gesture-bubble')) {
         const [, remaining] = [...touchPointsRef.current.entries()][0];
         if (activeDrag.kind === 'gesture-panel') {
           const panel = draft.panels.find(p => p.id === activeDrag.panelId);
           if (panel) {
             setRotationBadge(null);
             setDrag({ kind: 'move-panel', panelId: panel.id, startPoint: remaining, origPoints: panel.points.map(p => ({ ...p })), origRotation: panel.rotation });
-            return;
-          }
-        } else if (activeDrag.kind === 'gesture-guide-panel') {
-          const gp = draft.aiPage.guidePanels.find(g => g.id === activeDrag.guideId);
-          if (gp) {
-            setRotationBadge(null);
-            setDrag({ kind: 'move-guide-panel', guideId: gp.id, startPoint: remaining, origPoints: getGuidePanelPolygon(gp) });
             return;
           }
         }
@@ -1402,9 +1058,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         onAddPanel(rectToPolygon(minX, minY, w, h), drawPanelAsOverlay);
       } else if (!drawPanelAsOverlay) {
         // 单击空白区一键填满安全空闲矩形（自动避让现有格并留标准格缝）
-        const siblingPolys = draft.creationMode === 'ai-page'
-          ? draft.aiPage.guidePanels.filter(g => !g.inset).map(getGuidePanelPolygon)
-          : draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
+        const siblingPolys = draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
         const filled = findEmptyRectAtPoint({
           point: drag.startPoint,
           siblingPolygons: siblingPolys,
@@ -1448,36 +1102,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       || drag.kind === 'resize-panel-anchor-bubble'
     ) {
       onUpdatePanel(drag.panelId, panel => panel, true);
-    } else if (drag.kind === 'move-ai-anchor') {
-      const anchor = draft.aiPage.anchors.find(item => item.id === drag.anchorId);
-      if (anchor) onMoveAiAnchor?.(anchor.id, anchor.x, anchor.y, true);
-    } else if (drag.kind === 'resize-ai-anchor-bubble') {
-      onUpdateAiAnchor?.(drag.anchorId, cur => cur, true);
-    } else if (drag.kind === 'move-guide-panel' || drag.kind === 'guide-vertex' || drag.kind === 'guide-edge') {
-      if (onCommitGuidePanelEdit) {
-        onCommitGuidePanelEdit(drag.guideId);
-      } else {
-        const gp = draft.aiPage.guidePanels.find(item => item.id === drag.guideId);
-        if (gp) {
-          if (onUpdateGuidePanelPoints) {
-            onUpdateGuidePanelPoints(gp.id, getGuidePanelPolygon(gp), true);
-          } else {
-            onUpdateGuidePanel?.(gp.id, { x: gp.x, y: gp.y, width: gp.width, height: gp.height }, true);
-          }
-        }
-      }
-    } else if (drag.kind === 'rotate-guide-panel' || drag.kind === 'gesture-guide-panel') {
-      const gp = draft.aiPage.guidePanels.find(item => item.id === drag.guideId);
-      if (gp) {
-        if (onUpdateGuidePanelPoints) {
-          onUpdateGuidePanelPoints(gp.id, getGuidePanelPolygon(gp), true);
-        } else {
-          onUpdateGuidePanel?.(gp.id, { x: gp.x, y: gp.y, width: gp.width, height: gp.height }, true);
-        }
-      }
-    } else if (drag.kind === 'move-breakout' || drag.kind === 'resize-breakout') {
-      const bz = (draft.aiPage.breakoutZones || []).find(item => item.id === drag.zoneId);
-      if (bz) onUpdateBreakoutZone?.(bz.id, { x: bz.x, y: bz.y, width: bz.width, height: bz.height }, true);
     } else if (drag.kind === 'move-bubble' || drag.kind === 'gesture-bubble') {
       const b = draft.bubbles.find(item => item.id === drag.id);
       if (b) onMoveBubble(b.id, b.x, b.y, true);
@@ -1489,17 +1113,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     } else if (drag.kind === 'move-bubble-tail') {
       const b = draft.bubbles.find(item => item.id === drag.id);
       if (b) onMoveBubbleTail(b.id, b.tailX, b.tailY, true);
-    } else if (drag.kind === 'move-image-layer' || drag.kind === 'resize-image-layer' || drag.kind === 'rotate-image-layer') {
-      onUpdateImageLayer?.(drag.id, cur => cur, true);
     } else if (drag.kind === 'move-text') {
       const txt = draft.texts.find(item => item.id === drag.id);
       if (txt) onMoveText(txt.id, txt.x, txt.y, true);
-    } else if (drag.kind === 'move-sticker') {
-      const st = draft.stickers.find(item => item.id === drag.id);
-      if (st) onMoveSticker(st.id, st.x, st.y, true);
-    } else if (drag.kind === 'resize-sticker') {
-      const st = draft.stickers.find(item => item.id === drag.id);
-      if (st) onResizeSticker(st.id, st.width, st.height, true);
     }
     setDrag(null);
     setSnapGuide({});
@@ -1512,10 +1128,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     : selection?.kind === 'panel-anchor'
       ? draft.panels.find(p => p.id === selection.panelId)
       : undefined;
-
-  const selectedGuidePanel = draft.creationMode === 'ai-page' && selection?.kind === 'guide-panel'
-    ? draft.aiPage.guidePanels.find(gp => gp.id === selection.id)
-    : undefined;
 
   // 预览 = 执行唯一事实源：仅对真正通过严格有限线段贯穿判定的画格高亮与渲染切缝
   const sliceEvaluations = useMemo(() => {
@@ -1537,25 +1149,19 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
   const cursorClass = isPanningMode
     ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab')
-    : activeTool === 'zoom'
-      ? 'cursor-zoom-in'
-      : activeTool === 'frame-image'
-        ? 'cursor-move'
-        : activeTool === 'slice' || activeTool === 'draw-panel' || activeTool === 'brush' || activeTool === 'eraser'
-          ? 'cursor-crosshair'
-          : activeTool === 'bubble' || activeTool === 'text' || activeTool === 'sticker'
+    : activeTool === 'frame-image'
+      ? 'cursor-move'
+      : activeTool === 'slice' || activeTool === 'draw-panel' || activeTool === 'brush' || activeTool === 'eraser'
+        ? 'cursor-crosshair'
+        : activeTool === 'eyedropper'
+          ? 'cursor-cell'
+          : activeTool === 'bubble' || activeTool === 'text'
             ? 'cursor-copy'
             : 'cursor-default';
 
-  const hasRenderedImages = draft.creationMode === 'ai-page'
-    ? Boolean(
-      draft.aiPage.generatedPageImage?.url
-      || draft.aiPage.zoneImages?.['0']?.url
-      || draft.aiPage.zoneImages?.['1']?.url
-      || (syncedDraft.imageLayers?.length ?? 0) > 0
-      || livePreviewImage,
-    )
-    : (draft.panels.some(p => Boolean(p.image?.url)) || (syncedDraft.imageLayers?.length ?? 0) > 0 || Boolean(livePreviewImage));
+  const hasRenderedImages = draft.panels.some(p => Boolean(p.image?.url))
+    || (syncedDraft.imageLayers?.length ?? 0) > 0
+    || Boolean(livePreviewImage);
 
   const drawingMap = useMemo(() => new Map((syncedDraft.drawingLayers || []).map(d => [d.id, d])), [syncedDraft.drawingLayers]);
   const bubbleMap = useMemo(() => new Map(draft.bubbles.map(b => [b.id, b])), [draft.bubbles]);
@@ -1583,24 +1189,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         };
       }
     }
-    if (selection?.kind === 'ai-anchor' && draft.creationMode === 'ai-page') {
-      const a = draft.aiPage.anchors.find(item => item.id === selection.id && item.kind === 'bubble');
-      if (a) {
-        return {
-          mode: 'ai-anchor' as const,
-          id: a.id,
-          x: a.x,
-          y: a.y,
-          width: a.bubbleWidth ?? 0.24,
-          height: a.bubbleHeight ?? 0.14,
-          shape: (a.bubbleShape || 'soft') as ComicBubbleShape,
-          writingMode: a.bubbleWritingMode || 'vertical',
-          hasTail: true,
-          fontSize: a.bubbleFontSize ?? 20,
-        };
-      }
-    }
-    if (selection?.kind === 'panel-anchor' && draft.creationMode === 'manual') {
+    if (selection?.kind === 'panel-anchor') {
       const p = draft.panels.find(item => item.id === selection.panelId);
       const a = p?.anchors.find(item => item.id === selection.id && item.kind === 'bubble');
       if (p && a) {
@@ -1621,7 +1210,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       }
     }
     return null;
-  }, [bubbleMap, draft.aiPage.anchors, draft.creationMode, draft.panels, selection]);
+  }, [bubbleMap, draft.panels, selection]);
 
   // 所见即所得原地编辑目标定位（支持正式矢量气泡、自由文字、AI/手动气泡锚点）
   const inlineEditTarget = useMemo(() => {
@@ -1662,26 +1251,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         transparent: false,
       };
     }
-    if (inlineEdit.kind === 'ai-anchor-bubble') {
-      const a = draft.aiPage.anchors.find(item => item.id === inlineEdit.anchorId);
-      if (!a) return null;
-      const w = a.bubbleWidth ?? 0.24;
-      const h = a.bubbleHeight ?? 0.14;
-      const writingMode = a.bubbleWritingMode || 'vertical';
-      const fontSize = computeAutoFitFontSize(inlineEdit.value || a.bubbleText || '', a.bubbleFontSize ?? 20, w * pageW * 0.68, h * pageH * 0.66, writingMode);
-      return {
-        x: a.x,
-        y: a.y,
-        width: w * 0.72,
-        height: h * 0.68,
-        fontFamily: resolveComicFont('comic-sans').cssFamily,
-        fontSize: Math.max(11, Math.round(fontSize * zoom)),
-        color: '#111827',
-        writingMode,
-        rotation: 0,
-        transparent: true,
-      };
-    }
     if (inlineEdit.kind === 'panel-anchor-bubble') {
       const p = draft.panels.find(item => item.id === inlineEdit.panelId);
       const a = p?.anchors.find(item => item.id === inlineEdit.anchorId);
@@ -1705,7 +1274,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       };
     }
     return null;
-  }, [bubbleMap, draft.aiPage.anchors, draft.panels, inlineEdit, pageH, pageW, textMap, zoom]);
+  }, [bubbleMap, draft.panels, inlineEdit, pageH, pageW, textMap, zoom]);
 
   return (
     <div
@@ -1723,7 +1292,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         onPointerMove={handleViewportPointerMove}
         onPointerUp={e => finishDrag(e)}
         onPointerCancel={e => finishDrag(e)}
-        className={`relative min-h-0 flex-1 overflow-auto ${isPanningMode ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab') : activeTool === 'zoom' ? 'cursor-zoom-in' : ''}`}
+        className={`relative min-h-0 flex-1 overflow-auto ${isPanningMode ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
       >
         <div className="flex h-max min-h-full w-max min-w-full items-center justify-center px-6 pt-5 pb-20 md:px-8 md:py-6">
           <div
@@ -1745,19 +1314,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               event.preventDefault();
               event.stopPropagation();
               const pt = toNormalizedPoint(event.clientX, event.clientY);
-              if (draft.creationMode === 'ai-page' && !inpaintDraft) {
-                const ordered = [
-                  ...draft.aiPage.guidePanels.filter(g => g.inset),
-                  ...draft.aiPage.guidePanels.filter(g => !g.inset),
-                ];
-                const hit = ordered.find(g => pointInPolygon(pt, getGuidePanelPolygon(g)));
-                if (hit) onSelect({ kind: 'guide-panel', id: hit.id });
-              } else if (draft.creationMode === 'manual') {
-                for (let i = sortedPanels.length - 1; i >= 0; i--) {
-                  if (hitTestPanel(pt, sortedPanels[i], pageW, pageH)) {
-                    onSelect({ kind: 'panel', id: sortedPanels[i].id });
-                    break;
-                  }
+              for (let i = sortedPanels.length - 1; i >= 0; i--) {
+                if (hitTestPanel(pt, sortedPanels[i], pageW, pageH)) {
+                  onSelect({ kind: 'panel', id: sortedPanels[i].id });
+                  break;
                 }
               }
               const maxX = typeof window !== 'undefined' ? window.innerWidth - 220 : event.clientX;
@@ -1770,9 +1330,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             style={{
               width: displayW,
               height: displayH,
-              backgroundColor: draft.creationMode === 'ai-page' && isDarkPageBase && !draft.aiPage.generatedPageImage?.url
-                ? '#08080a'
-                : draft.backgroundColor || '#ffffff',
+              backgroundColor: draft.backgroundColor || '#ffffff',
             }}
             className={`relative flex-none touch-none select-none overflow-visible rounded-sm shadow-xl ring-1 ring-black/5 dark:ring-white/10 ${cursorClass}`}
           >
@@ -1821,333 +1379,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 };
 
                 if (layerNode.kind === 'panels') {
-                  if (draft.creationMode === 'ai-page') {
-                    const aiPage = draft.aiPage;
-                    const displayBaseUrl = comparingOriginalAiImage && aiPage.originalGeneratedPageImage?.url
-                      ? aiPage.originalGeneratedPageImage.url
-                      : aiPage.generatedPageImage?.url;
-                    const hasGenerated = Boolean(displayBaseUrl) || Boolean(aiPage.zoneImages?.['0']?.url || aiPage.zoneImages?.['1']?.url);
-                    const showGuides = aiPage.showGuideOverlay || !displayBaseUrl;
-                    const activeZoneRect = aiZonePlan?.zones[generatingAiZoneIndex ?? 0]?.rect || { x: 0, y: 0, width: 1, height: 1 };
-                    return (
-                      <g key={layerNode.id} clipPath="url(#comic-page-bounds)" style={layerStyle}>
-                        {displayBaseUrl ? (
-                          <image
-                            href={displayBaseUrl}
-                            x={0}
-                            y={0}
-                            width={pageW}
-                            height={pageH}
-                            preserveAspectRatio="xMidYMid slice"
-                          />
-                        ) : (
-                          // 双区生成若只完成了其中一区，直接展示已保存的那半页成图，绝不丢失进度
-                          aiZonePlan?.zones.map(zone => {
-                            const savedZone = aiPage.zoneImages?.[String(zone.zoneIndex) as '0' | '1'];
-                            if (!savedZone?.url) return null;
-                            return (
-                              <image
-                                key={zone.zoneIndex}
-                                href={savedZone.url}
-                                x={zone.rect.x * pageW}
-                                y={zone.rect.y * pageH}
-                                width={zone.rect.width * pageW}
-                                height={zone.rect.height * pageH}
-                                preserveAspectRatio="xMidYMid slice"
-                              />
-                            );
-                          })
-                        )}
-                        {generatingAiPage && livePreviewImage && (
-                          <image
-                            href={livePreviewImage}
-                            x={activeZoneRect.x * pageW}
-                            y={activeZoneRect.y * pageH}
-                            width={activeZoneRect.width * pageW}
-                            height={activeZoneRect.height * pageH}
-                            preserveAspectRatio="xMidYMid slice"
-                          />
-                        )}
-                        {generatingAiPage && (
-                          <rect
-                            x={activeZoneRect.x * pageW + 2}
-                            y={activeZoneRect.y * pageH + 2}
-                            width={Math.max(4, activeZoneRect.width * pageW - 4)}
-                            height={Math.max(4, activeZoneRect.height * pageH - 4)}
-                            fill="rgba(79,70,229,0.08)"
-                            stroke="var(--color-indigo-500, #6366f1)"
-                            strokeWidth={4}
-                            strokeDasharray="12 8"
-                          />
-                        )}
-                        {showGuides && (
-                          <g>
-                            {(() => {
-                              const isFlashback = aiPage.gutterStyle === 'black-flashback';
-                              const orderedGuides = [
-                                ...aiPage.guidePanels.map((gp, idx) => ({ gp, idx })).filter(item => !item.gp.inset),
-                                ...aiPage.guidePanels.map((gp, idx) => ({ gp, idx })).filter(item => item.gp.inset),
-                              ];
-                              return (
-                                <>
-                                  {!hasGenerated && isFlashback && (
-                                    <rect x={0} y={0} width={pageW} height={pageH} fill="#08080a" />
-                                  )}
-                                  {orderedGuides.map(({ gp, idx }) => {
-                                    const poly = getGuidePanelPolygon(gp);
-                                    const b = getPanelBoundingBox(poly, pageW, pageH);
-                                    const badgePos = placeComicPanelBadgePx(poly, pageW, pageH, 24, 20) || { x: b.minX + 6, y: b.minY + 6, scale: 1 };
-                                    const pointsAttr = poly.map(pt => `${(pt.x * pageW).toFixed(1)},${(pt.y * pageH).toFixed(1)}`).join(' ');
-                                    const isSliceHit = sliceTargetIds.has(gp.id);
-                                    const isGuideSel = selection?.kind === 'guide-panel' && selection.id === gp.id;
-                                    const baseFill = hasGenerated
-                                      ? (isGuideSel ? 'rgba(99, 102, 241, 0.14)' : 'rgba(99, 102, 241, 0.06)')
-                                      : (gp.fillColor?.trim() || (isFlashback ? '#3f4552' : '#eef1f6'));
-                                    const strokeColor = isSliceHit
-                                      ? '#ef4444'
-                                      : isGuideSel
-                                        ? 'var(--color-indigo-500, #6366f1)'
-                                        : gp.inset
-                                          ? '#d97706'
-                                          : isMonochrome
-                                            ? (isFlashback ? '#e5e7eb' : '#4b5563')
-                                            : (isFlashback ? '#e2e8f0' : 'var(--color-indigo-500, #6366f1)');
-                                    return (
-                                      <g key={gp.id}>
-                                        {gp.inset && !hasGenerated && (
-                                          <polygon
-                                            points={pointsAttr}
-                                            fill="none"
-                                            stroke="#ffffff"
-                                            strokeWidth={14}
-                                            strokeLinejoin="miter"
-                                          />
-                                        )}
-                                        <polygon
-                                          points={pointsAttr}
-                                          fill={baseFill}
-                                          stroke={strokeColor}
-                                          strokeOpacity={isSliceHit || isGuideSel ? 1 : (hasGenerated ? 0.72 : (gp.borderless ? 0.55 : 0.78))}
-                                          strokeWidth={isSliceHit ? 2 : isGuideSel ? 1.5 : (aiPage.layoutLockMode !== 'txt2img' && !gp.borderless ? 4 : 2.5)}
-                                          vectorEffect={isSliceHit || isGuideSel ? 'non-scaling-stroke' : undefined}
-                                          strokeDasharray={!isSliceHit && gp.borderless ? '8 6' : (aiPage.layoutLockMode !== 'txt2img' && !hasGenerated ? undefined : '10 6')}
-                                        />
-                                        {isMonochrome && !hasGenerated && (
-                                          <polygon
-                                            points={pointsAttr}
-                                            fill="url(#comic-halftone-dots)"
-                                            stroke="none"
-                                            pointerEvents="none"
-                                            data-halftone-overlay="guide"
-                                          />
-                                        )}
-                                        {gp.speedlines && !hasGenerated && (
-                                          <g opacity={0.35} stroke="#475569" strokeWidth={1.4}>
-                                            {Array.from({ length: 16 }).map((_, rayIdx) => {
-                                              const ang = (rayIdx / 16) * Math.PI * 2;
-                                              const r1 = Math.min(b.width, b.height) * 0.22;
-                                              const r2 = Math.min(b.width, b.height) * 0.46;
-                                              return (
-                                                <line
-                                                  key={rayIdx}
-                                                  x1={b.cx + Math.cos(ang) * r1}
-                                                  y1={b.cy + Math.sin(ang) * r1}
-                                                  x2={b.cx + Math.cos(ang) * r2}
-                                                  y2={b.cy + Math.sin(ang) * r2}
-                                                />
-                                              );
-                                            })}
-                                          </g>
-                                        )}
-                                        {!hasGenerated && (
-                                          <>
-                                            {(gp.bleed || gp.inset || gp.borderless || gp.speedlines) && (
-                                              <text
-                                                x={badgePos.x + 28 * badgePos.scale}
-                                                y={badgePos.y + 10 * badgePos.scale}
-                                                dominantBaseline="central"
-                                                fontSize={12}
-                                                fontWeight={600}
-                                                fill={isFlashback ? '#cbd5e1' : '#64748b'}
-                                              >
-                                                {[
-                                                  gp.bleed ? t('出血') : '',
-                                                  gp.inset ? t('画中画') : '',
-                                                  gp.borderless ? t('无框') : '',
-                                                  gp.speedlines ? t('速度线') : '',
-                                                ].filter(Boolean).join(' · ')}
-                                              </text>
-                                            )}
-                                            {gp.summary && (
-                                              <foreignObject x={b.minX + 14} y={badgePos.y + 26 * badgePos.scale} width={Math.max(40, b.width - 28)} height={Math.max(24, b.height - 48)}>
-                                                <div
-                                                  style={{
-                                                    color: isFlashback ? '#cbd5e1' : '#64748b',
-                                                    fontSize: '13px',
-                                                    lineHeight: 1.4,
-                                                    fontWeight: 500,
-                                                    overflow: 'hidden',
-                                                    userSelect: 'none',
-                                                  }}
-                                                >
-                                                  {gp.summary}
-                                                </div>
-                                              </foreignObject>
-                                            )}
-                                          </>
-                                        )}
-                                      </g>
-                                    );
-                                  })}
-                                  {(aiPage.breakoutZones || []).map((bz, idx) => {
-                                    const bx = bz.x * pageW;
-                                    const by = bz.y * pageH;
-                                    const bw = bz.width * pageW;
-                                    const bh = bz.height * pageH;
-                                    const isSel = selection?.kind === 'breakout-zone' && selection.id === bz.id;
-                                    return (
-                                      <g key={`breakout-svg-${bz.id}`}>
-                                        <rect
-                                          x={bx}
-                                          y={by}
-                                          width={bw}
-                                          height={bh}
-                                          rx={16}
-                                          fill={hasGenerated ? 'rgba(244, 63, 94, 0.08)' : (bz.tintColor?.trim() || 'rgba(182, 185, 192, 0.85)')}
-                                          stroke="#ffffff"
-                                          strokeWidth={12}
-                                          strokeLinejoin="round"
-                                        />
-                                        <rect
-                                          x={bx}
-                                          y={by}
-                                          width={bw}
-                                          height={bh}
-                                          rx={16}
-                                          fill="none"
-                                          stroke={isSel ? '#e11d48' : '#f43f5e'}
-                                          strokeWidth={isSel ? 3.5 : 2.5}
-                                          strokeDasharray="10 5"
-                                        />
-                                        <rect x={bx + 10} y={by + 10} width={108} height={26} rx={6} fill="rgba(225, 29, 72, 0.92)" />
-                                        <text x={bx + 64} y={by + 23} textAnchor="middle" dominantBaseline="central" fontSize={14} fontWeight={700} fill="#ffffff">
-                                          {t('破格前景')} {idx + 1}
-                                        </text>
-                                      </g>
-                                    );
-                                  })}
-                                </>
-                              );
-                            })()}
-                            {/* 自动/手动双区拆分可视分割线：让用户在生图前一眼看到免费双区的拼接缝 */}
-                            {aiZonePlan && aiZonePlan.zones.length === 2 && (
-                              aiZonePlan.effectiveSplit === 'dual-vertical' ? (
-                                <g>
-                                  <line
-                                    x1={0}
-                                    y1={aiZonePlan.splitRatio * pageH}
-                                    x2={pageW}
-                                    y2={aiZonePlan.splitRatio * pageH}
-                                    stroke="#f43f5e"
-                                    strokeWidth={3}
-                                    strokeDasharray="12 7"
-                                  />
-                                  <rect
-                                    x={pageW - 186}
-                                    y={Math.max(6, aiZonePlan.splitRatio * pageH - 28)}
-                                    width={176}
-                                    height={22}
-                                    rx={6}
-                                    fill="rgba(244, 63, 94, 0.9)"
-                                  />
-                                  <text
-                                    x={pageW - 98}
-                                    y={Math.max(17, aiZonePlan.splitRatio * pageH - 17)}
-                                    textAnchor="middle"
-                                    dominantBaseline="central"
-                                    fontSize={11}
-                                    fontWeight={700}
-                                    fill="#ffffff"
-                                  >
-                                    {`上半页 · ${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height}`}
-                                  </text>
-                                  <rect
-                                    x={pageW - 186}
-                                    y={Math.min(pageH - 28, aiZonePlan.splitRatio * pageH + 6)}
-                                    width={176}
-                                    height={22}
-                                    rx={6}
-                                    fill="rgba(244, 63, 94, 0.9)"
-                                  />
-                                  <text
-                                    x={pageW - 98}
-                                    y={Math.min(pageH - 17, aiZonePlan.splitRatio * pageH + 17)}
-                                    textAnchor="middle"
-                                    dominantBaseline="central"
-                                    fontSize={11}
-                                    fontWeight={700}
-                                    fill="#ffffff"
-                                  >
-                                    {`下半页 · ${aiZonePlan.zones[1].resolution.width}×${aiZonePlan.zones[1].resolution.height}`}
-                                  </text>
-                                </g>
-                              ) : (
-                                <g>
-                                  <line
-                                    x1={aiZonePlan.splitRatio * pageW}
-                                    y1={0}
-                                    x2={aiZonePlan.splitRatio * pageW}
-                                    y2={pageH}
-                                    stroke="#f43f5e"
-                                    strokeWidth={3}
-                                    strokeDasharray="12 7"
-                                  />
-                                  <rect
-                                    x={Math.max(6, aiZonePlan.splitRatio * pageW - 166)}
-                                    y={10}
-                                    width={158}
-                                    height={22}
-                                    rx={6}
-                                    fill="rgba(244, 63, 94, 0.9)"
-                                  />
-                                  <text
-                                    x={Math.max(85, aiZonePlan.splitRatio * pageW - 87)}
-                                    y={21}
-                                    textAnchor="middle"
-                                    dominantBaseline="central"
-                                    fontSize={11}
-                                    fontWeight={700}
-                                    fill="#ffffff"
-                                  >
-                                    {`左半页 · ${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height}`}
-                                  </text>
-                                  <rect
-                                    x={Math.min(pageW - 164, aiZonePlan.splitRatio * pageW + 8)}
-                                    y={10}
-                                    width={158}
-                                    height={22}
-                                    rx={6}
-                                    fill="rgba(244, 63, 94, 0.9)"
-                                  />
-                                  <text
-                                    x={Math.min(pageW - 85, aiZonePlan.splitRatio * pageW + 87)}
-                                    y={21}
-                                    textAnchor="middle"
-                                    dominantBaseline="central"
-                                    fontSize={11}
-                                    fontWeight={700}
-                                    fill="#ffffff"
-                                  >
-                                    {`右半页 · ${aiZonePlan.zones[1].resolution.width}×${aiZonePlan.zones[1].resolution.height}`}
-                                  </text>
-                                </g>
-                              )
-                            )}
-                          </g>
-                        )}
-                      </g>
-                    );
-                  }
+                  
                   return (
                     <g key={layerNode.id} style={layerStyle}>
                       {sortedPanels.map(panel => {
@@ -2251,25 +1483,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 }
 
                 if (layerNode.kind === 'image' && layerNode.refId) {
+                  // 旧独立图片图层仅做只读容错渲染，不再提供画布交互编辑入口
                   const imgLayer = imageLayerMap.get(layerNode.refId);
                   if (!imgLayer) return null;
-                  const selected = selection?.kind === 'image' && selection.id === imgLayer.id;
                   const cx = imgLayer.x * pageW;
                   const cy = imgLayer.y * pageH;
                   const w = imgLayer.width * pageW;
                   const h = imgLayer.height * pageH;
-                  const hw = w / 2;
-                  const hh = h / 2;
-                  const imgResizeHandles: Array<{ dir: ResizeHandleDir; hx: number; hy: number; cursor: string }> = [
-                    { dir: 'nw', hx: cx - hw, hy: cy - hh, cursor: 'cursor-nwse-resize' },
-                    { dir: 'n', hx: cx, hy: cy - hh, cursor: 'cursor-ns-resize' },
-                    { dir: 'ne', hx: cx + hw, hy: cy - hh, cursor: 'cursor-nesw-resize' },
-                    { dir: 'e', hx: cx + hw, hy: cy, cursor: 'cursor-ew-resize' },
-                    { dir: 'se', hx: cx + hw, hy: cy + hh, cursor: 'cursor-nwse-resize' },
-                    { dir: 's', hx: cx, hy: cy + hh, cursor: 'cursor-ns-resize' },
-                    { dir: 'sw', hx: cx - hw, hy: cy + hh, cursor: 'cursor-nesw-resize' },
-                    { dir: 'w', hx: cx - hw, hy: cy, cursor: 'cursor-ew-resize' },
-                  ];
                   const flipTransform = (imgLayer.flipX || imgLayer.flipY)
                     ? `translate(${cx} ${cy}) scale(${imgLayer.flipX ? -1 : 1} ${imgLayer.flipY ? -1 : 1}) translate(${-cx} ${-cy})`
                     : undefined;
@@ -2278,95 +1498,18 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       key={layerNode.id}
                       style={layerStyle}
                       transform={imgLayer.rotation ? `rotate(${imgLayer.rotation} ${cx} ${cy})` : undefined}
-                      className={eff.locked ? 'pointer-events-none' : 'pointer-events-auto cursor-move'}
-                      onPointerDown={event => {
-                        if (isPanningMode || activeTool !== 'select' || eff.locked) return;
-                        event.stopPropagation();
-                        const pt = toNormalizedPoint(event.clientX, event.clientY);
-                        onSelect({ kind: 'image', id: imgLayer.id });
-                        stageRef.current?.setPointerCapture?.(event.pointerId);
-                        setDrag({ kind: 'move-image-layer', id: imgLayer.id, dx: pt.x - imgLayer.x, dy: pt.y - imgLayer.y });
-                      }}
+                      className="pointer-events-none"
                     >
                       <g transform={flipTransform}>
                         <image
                           href={imgLayer.url}
-                          x={cx - hw}
-                          y={cy - hh}
+                          x={cx - w / 2}
+                          y={cy - h / 2}
                           width={w}
                           height={h}
                           preserveAspectRatio="none"
                         />
                       </g>
-                      {selected && !eff.locked && (
-                        <>
-                          <rect
-                            x={cx - hw}
-                            y={cy - hh}
-                            width={w}
-                            height={h}
-                            fill="none"
-                            stroke="var(--color-indigo-500, #6366f1)"
-                            strokeWidth={1.5}
-                            vectorEffect="non-scaling-stroke"
-                          />
-                          <line x1={cx} y1={cy - hh} x2={cx} y2={cy - hh - 24 * invZ} stroke="var(--color-indigo-500, #6366f1)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-                          <circle
-                            cx={cx}
-                            cy={cy - hh - 24 * invZ}
-                            r={rotHandleR}
-                            fill="#ffffff"
-                            stroke="var(--color-indigo-500, #6366f1)"
-                            strokeWidth={1.5}
-                            vectorEffect="non-scaling-stroke"
-                            className="cursor-grab"
-                            onPointerDown={event => {
-                              event.stopPropagation();
-                              const pt = toNormalizedPoint(event.clientX, event.clientY);
-                              const startAngle = (Math.atan2((pt.y - imgLayer.y) * pageH, (pt.x - imgLayer.x) * pageW) * 180) / Math.PI;
-                              stageRef.current?.setPointerCapture?.(event.pointerId);
-                              setDrag({
-                                kind: 'rotate-image-layer',
-                                id: imgLayer.id,
-                                cx: imgLayer.x,
-                                cy: imgLayer.y,
-                                startAngle,
-                                origRotation: imgLayer.rotation || 0,
-                              });
-                            }}
-                          />
-                          {imgResizeHandles.map(handle => (
-                            <rect
-                              key={handle.dir}
-                              x={handle.hx - handleSize / 2}
-                              y={handle.hy - handleSize / 2}
-                              width={handleSize}
-                              height={handleSize}
-                              rx={2 * invZ}
-                              fill="#ffffff"
-                              stroke="var(--color-indigo-500, #6366f1)"
-                              strokeWidth={1.5}
-                              vectorEffect="non-scaling-stroke"
-                              className={handle.cursor}
-                              onPointerDown={event => {
-                                event.stopPropagation();
-                                const pt = toNormalizedPoint(event.clientX, event.clientY);
-                                stageRef.current?.setPointerCapture?.(event.pointerId);
-                                setDrag({
-                                  kind: 'resize-image-layer',
-                                  id: imgLayer.id,
-                                  handle: handle.dir,
-                                  startPoint: pt,
-                                  origX: imgLayer.x,
-                                  origY: imgLayer.y,
-                                  origW: imgLayer.width,
-                                  origH: imgLayer.height,
-                                });
-                              }}
-                            />
-                          ))}
-                        </>
-                      )}
                     </g>
                   );
                 }
@@ -2745,164 +1888,17 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 }
 
                 if (layerNode.kind === 'sticker' && layerNode.refId) {
+                  // 旧贴纸仅做只读容错渲染，不再提供画布交互编辑入口
                   const sticker = stickerMap.get(layerNode.refId);
                   if (!sticker) return null;
-                  const selected = selection?.kind === 'sticker' && selection.id === sticker.id;
-                  const cx = sticker.x * pageW;
-                  const cy = sticker.y * pageH;
-                  const w = sticker.width * pageW;
-                  const h = sticker.height * pageH;
                   return (
-                    <g
-                      key={layerNode.id}
-                      style={layerStyle}
-                      className={eff.locked ? 'pointer-events-none' : 'pointer-events-auto cursor-move'}
-                      onPointerDown={event => {
-                        if (isPanningMode || activeTool !== 'select' || eff.locked) return;
-                        event.stopPropagation();
-                        const pt = toNormalizedPoint(event.clientX, event.clientY);
-                        onSelect({ kind: 'sticker', id: sticker.id });
-                        stageRef.current?.setPointerCapture?.(event.pointerId);
-                        setDrag({ kind: 'move-sticker', id: sticker.id, dx: pt.x - sticker.x, dy: pt.y - sticker.y });
-                      }}
-                    >
+                    <g key={layerNode.id} style={layerStyle} className="pointer-events-none">
                       {renderStickerSvg(sticker, pageW, pageH)}
-                      {selected && !eff.locked && (
-                        <>
-                          <rect
-                            x={cx - w / 2}
-                            y={cy - h / 2}
-                            width={w}
-                            height={h}
-                            fill="none"
-                            stroke="var(--color-indigo-500, #6366f1)"
-                            strokeWidth={1.5}
-                            vectorEffect="non-scaling-stroke"
-                            strokeDasharray="6 4"
-                          />
-                          <rect
-                            x={cx + w / 2 - handleSize / 2}
-                            y={cy + h / 2 - handleSize / 2}
-                            width={handleSize}
-                            height={handleSize}
-                            rx={2 * invZ}
-                            fill="#ffffff"
-                            stroke="var(--color-indigo-500, #6366f1)"
-                            strokeWidth={1.5}
-                            vectorEffect="non-scaling-stroke"
-                            className="cursor-nwse-resize"
-                            onPointerDown={event => {
-                              event.stopPropagation();
-                              stageRef.current?.setPointerCapture?.(event.pointerId);
-                              setDrag({ kind: 'resize-sticker', id: sticker.id, origX: sticker.x, origY: sticker.y });
-                            }}
-                          />
-                        </>
-                      )}
                     </g>
                   );
                 }
                 return null;
               })}
-
-              {/* 可视化空间气泡锚点（直接在漫画画布显示真实半透明 FramePlanner2 气泡，单击选框、双击改字，彻底取代盲点橙色圆点） */}
-              {draft.creationMode === 'ai-page' && !inpaintDraft && (draft.aiPage.showGuideOverlay || !draft.aiPage.generatedPageImage?.url) && (
-                <g>
-                  {draft.aiPage.anchors.filter(a => a.enabled && a.kind === 'bubble').map(anchor => {
-                    const cx = anchor.x * pageW;
-                    const cy = anchor.y * pageH;
-                    const rx = ((anchor.bubbleWidth ?? 0.24) * pageW) / 2;
-                    const ry = ((anchor.bubbleHeight ?? 0.14) * pageH) / 2;
-                    const shape = (anchor.bubbleShape || 'soft') as ComicBubbleShape;
-                    const writingMode = anchor.bubbleWritingMode || 'vertical';
-                    const isSelected = selection?.kind === 'ai-anchor' && selection.id === anchor.id;
-                    const isEditing = inlineEdit?.kind === 'ai-anchor-bubble' && inlineEdit.anchorId === anchor.id;
-                    const model = buildComicBubbleRenderModel(cx, cy, rx, ry, shape, `ai-anchor-${anchor.id}`);
-                    const textVal = anchor.bubbleText?.trim() || '';
-                    const fittedSize = computeAutoFitFontSize(textVal || '双击输入台词', anchor.bubbleFontSize ?? 20, rx * 1.5, ry * 1.5, writingMode);
-                    return (
-                      <g
-                        key={`vis-ai-bubble-${anchor.id}`}
-                        opacity={0.88}
-                        className="pointer-events-auto cursor-move"
-                        onDoubleClick={event => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          onSelect({ kind: 'ai-anchor', id: anchor.id });
-                          openInlineEdit({ kind: 'ai-anchor-bubble', anchorId: anchor.id, value: anchor.bubbleText || '' });
-                        }}
-                        onPointerDown={event => {
-                          if (isPanningMode || activeTool !== 'select') return;
-                          event.stopPropagation();
-                          onSelect({ kind: 'ai-anchor', id: anchor.id });
-                          if (event.detail >= 2 || checkDoubleTap(`ai-anchor:${anchor.id}`, event.clientX, event.clientY)) {
-                            event.preventDefault();
-                            openInlineEdit({ kind: 'ai-anchor-bubble', anchorId: anchor.id, value: anchor.bubbleText || '' });
-                            return;
-                          }
-                          setDrag({ kind: 'move-ai-anchor', anchorId: anchor.id });
-                        }}
-                      >
-                        <path
-                          d={model.bodyPath}
-                          fill="rgba(255, 251, 235, 0.94)"
-                          stroke={isSelected ? 'var(--color-indigo-500, #6366f1)' : '#d97706'}
-                          strokeWidth={isSelected ? 3.5 : 2.5}
-                          strokeDasharray="8 5"
-                          strokeLinejoin="round"
-                        />
-                        {!isEditing && (
-                          <foreignObject x={cx - rx * 0.78} y={cy - ry * 0.78} width={rx * 1.56} height={ry * 1.56}>
-                            <div
-                              style={{
-                                width: '100%',
-                                height: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                textAlign: 'center',
-                                color: textVal ? '#111827' : '#78350f',
-                                fontSize: `${fittedSize}px`,
-                                fontWeight: 700,
-                                lineHeight: 1.22,
-                                writingMode: writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
-                                wordBreak: 'break-word',
-                                overflow: 'hidden',
-                                userSelect: 'none',
-                              }}
-                            >
-                              {textVal || t('台词')}
-                            </div>
-                          </foreignObject>
-                        )}
-                        <rect x={cx - rx} y={cy - ry - 26} width={76} height={24} rx={5} fill={isSelected ? 'var(--color-indigo-500, #6366f1)' : '#d97706'} />
-                        <text x={cx - rx + 38} y={cy - ry - 14} textAnchor="middle" dominantBaseline="central" fontSize={13} fontWeight={700} fill="#ffffff">
-                          {t('AI 气泡')}
-                        </text>
-                        {isSelected && (
-                          <rect
-                            x={cx + rx - handleSize / 2}
-                            y={cy + ry - handleSize / 2}
-                            width={handleSize}
-                            height={handleSize}
-                            rx={2 * invZ}
-                            fill="#ffffff"
-                            stroke="var(--color-indigo-500, #6366f1)"
-                            strokeWidth={1.5}
-                            vectorEffect="non-scaling-stroke"
-                            className="cursor-nwse-resize"
-                            onPointerDown={event => {
-                              event.stopPropagation();
-                              stageRef.current?.setPointerCapture?.(event.pointerId);
-                              setDrag({ kind: 'resize-ai-anchor-bubble', anchorId: anchor.id, cx: anchor.x, cy: anchor.y });
-                            }}
-                          />
-                        )}
-                      </g>
-                    );
-                  })}
-                </g>
-              )}
 
               {draft.creationMode === 'manual' && selectedPanel && (
                 <g>
@@ -3165,9 +2161,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             </svg>
 
             {/* 编辑态 UI 叠加层：仅存在于画布 DOM，不进入导出 PNG；每格只保留左上角单一编号徽标与空格图标 */}
-            {panelsLayerProps.visible && !inpaintDraft && (
+            {panelsLayerProps.visible && (
               <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-                {draft.creationMode === 'manual' && sortedPanels.map((panel, panelOrderIdx) => {
+                {sortedPanels.map((panel, panelOrderIdx) => {
                   const isSelected = selection?.kind === 'panel' && selection.id === panel.id;
                   const isGeneratingThis = generatingPanelId === panel.id;
                   const hasImage = Boolean((isGeneratingThis && livePreviewImage) || panel.image?.url);
@@ -3210,332 +2206,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                     </React.Fragment>
                   );
                 })}
-                {draft.creationMode === 'ai-page'
-                  && (draft.aiPage.showGuideOverlay || !draft.aiPage.generatedPageImage?.url)
-                  && !(bubbleCandidates && bubbleCandidates.length > 0)
-                  && draft.aiPage.guidePanels.map((gp, idx) => {
-                    const hasGenerated = Boolean(draft.aiPage.generatedPageImage?.url) || Boolean(draft.aiPage.zoneImages?.['0']?.url || draft.aiPage.zoneImages?.['1']?.url);
-                    const isGuideSel = selection?.kind === 'guide-panel' && selection.id === gp.id;
-                    const poly = getGuidePanelPolygon(gp);
-                    const bounds = getPanelBoundingBox(poly, 1, 1);
-                    const badgePx = placeComicPanelBadgePx(poly, displayW, displayH, 20, 20);
-                    const polyPx = poly.map(p => ({ x: p.x * displayW, y: p.y * displayH }));
-                    const topLeftClear = isPointStrictlyInsidePolygonPx(polyPx, { x: bounds.minX * displayW + 16, y: bounds.minY * displayH + 16 });
-                    const badgeStyle: React.CSSProperties = topLeftClear
-                      ? { left: `calc(${bounds.minX * 100}% + 6px)`, top: `calc(${bounds.minY * 100}% + 6px)` }
-                      : { left: `${(badgePx?.x ?? bounds.minX * displayW + 6)}px`, top: `${(badgePx?.y ?? bounds.minY * displayH + 6)}px` };
-                    return (
-                      <React.Fragment key={`guide-ui-${gp.id}`}>
-                        <span
-                          aria-hidden="true"
-                          style={badgeStyle}
-                          className={`absolute flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-micro leading-none font-bold tabular-nums ${
-                            isGuideSel
-                              ? 'bg-indigo-600 text-white ring-0'
-                              : isMonochrome
-                                ? 'bg-gray-100 text-gray-700 ring-1 ring-gray-300 dark:bg-gray-800/90 dark:text-gray-200 dark:ring-gray-600'
-                                : 'bg-white/90 text-gray-500 ring-1 ring-gray-200 dark:bg-gray-900/90 dark:text-gray-400 dark:ring-gray-700'
-                          }`}
-                        >
-                          {idx + 1}
-                        </span>
-                        {!hasGenerated && !gp.summary && (
-                          <span
-                            aria-hidden="true"
-                            style={{
-                              left: `${bounds.cx * 100}%`,
-                              top: `${bounds.cy * 100}%`,
-                              transform: 'translate(-50%, -50%)',
-                            }}
-                            className={`absolute ${isMonochrome ? 'text-gray-400 dark:text-gray-500' : 'text-gray-300 dark:text-gray-600'}`}
-                          >
-                            <ImageIcon className="h-6 w-6" strokeWidth={1.5} />
-                          </span>
-                        )}
-                      </React.Fragment>
-                    );
-                  })}
               </div>
             )}
 
-            {draft.creationMode === 'ai-page' && inpaintDraft && (
-              <div className="pointer-events-none absolute inset-0 z-25 overflow-hidden">
-                {/* 暗化未选中区，聚焦高亮红框重绘区 */}
-                <div
-                  style={{
-                    left: `${inpaintDraft.rect.x * 100}%`,
-                    top: `${inpaintDraft.rect.y * 100}%`,
-                    width: `${inpaintDraft.rect.width * 100}%`,
-                    height: `${inpaintDraft.rect.height * 100}%`,
-                    boxShadow: '0 0 0 9999px rgba(15, 23, 42, 0.45)',
-                  }}
-                  onPointerDown={event => {
-                    if (isPanningMode || activeTool !== 'select') return;
-                    event.stopPropagation();
-                    const pt = toNormalizedPoint(event.clientX, event.clientY);
-                    stageRef.current?.setPointerCapture?.(event.pointerId);
-                    setDrag({
-                      kind: 'move-inpaint',
-                      dx: pt.x - inpaintDraft.rect.x,
-                      dy: pt.y - inpaintDraft.rect.y,
-                      width: inpaintDraft.rect.width,
-                      height: inpaintDraft.rect.height,
-                    });
-                  }}
-                  className="pointer-events-auto absolute cursor-move border-2 border-dashed border-rose-500 bg-rose-500/5"
-                >
-                  <span className="pointer-events-none absolute -top-6 left-0 rounded bg-rose-600 px-1.5 py-0.5 text-micro font-bold text-white shadow">
-                    {t('局部重绘区')}
-                  </span>
 
-                  {/* 重绘区内部空间锚点 */}
-                  {inpaintDraft.anchors.filter(a => a.enabled).map((anchor, idx) => {
-                    const dotClass = anchor.kind === 'character' ? 'bg-blue-600'
-                      : anchor.kind === 'scene' ? 'bg-emerald-600'
-                        : anchor.kind === 'bubble' ? 'bg-amber-600'
-                          : 'bg-purple-600';
-                    return (
-                      <button
-                        key={anchor.id}
-                        type="button"
-                        aria-label={t('重绘定位点 {0}', [anchor.label])}
-                        title={`${anchor.label} (${anchor.x.toFixed(2)}, ${anchor.y.toFixed(2)})`}
-                        onPointerDown={event => {
-                          event.stopPropagation();
-                          stageRef.current?.setPointerCapture?.(event.pointerId);
-                          setDrag({ kind: 'move-inpaint-anchor', anchorId: anchor.id });
-                        }}
-                        style={{ left: `${anchor.x * 100}%`, top: `${anchor.y * 100}%` }}
-                        className={`pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white text-micro font-bold text-white shadow-md hover:scale-110 ${dotClass}`}
-                      >
-                        {idx + 1}
-                      </button>
-                    );
-                  })}
-
-                  {/* 右下角尺寸缩放把手 */}
-                  <button
-                    type="button"
-                    aria-label={t('调整重绘区域大小')}
-                    onPointerDown={event => {
-                      event.stopPropagation();
-                      stageRef.current?.setPointerCapture?.(event.pointerId);
-                      setDrag({ kind: 'resize-inpaint', origX: inpaintDraft.rect.x, origY: inpaintDraft.rect.y });
-                    }}
-                    className="pointer-events-auto absolute -right-2 -bottom-2 h-4 w-4 cursor-nwse-resize rounded-sm border-2 border-white bg-rose-600 shadow"
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* 可视化气泡候选校对叠层：点击框可直接勾选/取消，彻底杜绝黑白漫误检乱塞占位字 */}
-            {draft.creationMode === 'ai-page' && bubbleCandidates && bubbleCandidates.length > 0 && (
-              <div className="pointer-events-none absolute inset-0 z-25">
-                {bubbleCandidates.map((cand, idx) => (
-                  <button
-                    key={cand.id}
-                    type="button"
-                    aria-label={t('气泡候选 {0}', [idx + 1])}
-                    aria-pressed={cand.selected}
-                    onClick={event => {
-                      event.stopPropagation();
-                      onToggleBubbleCandidate?.(cand.id);
-                    }}
-                    style={{
-                      left: `${(cand.x - cand.width / 2) * 100}%`,
-                      top: `${(cand.y - cand.height / 2) * 100}%`,
-                      width: `${cand.width * 100}%`,
-                      height: `${cand.height * 100}%`,
-                    }}
-                    className={`pointer-events-auto absolute flex items-start justify-start rounded-lg border-2 p-1 text-left transition ${cand.selected ? 'border-emerald-500 bg-emerald-500/15 shadow-sm' : 'border-dashed border-gray-400/80 bg-gray-500/10 opacity-65 hover:opacity-100'}`}
-                  >
-                    <span className={`rounded px-1 py-0.5 text-micro font-bold text-white shadow ${cand.selected ? 'bg-emerald-600' : 'bg-gray-600'}`}>
-                      {cand.selected ? '✓ ' : ''}{idx + 1}{cand.text ? ` · ${cand.text.slice(0, 6)}` : ''}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {draft.creationMode === 'ai-page' && !inpaintDraft && !(bubbleCandidates && bubbleCandidates.length > 0) && (draft.aiPage.showGuideOverlay || !draft.aiPage.generatedPageImage?.url) && (
-              <div className="pointer-events-none absolute inset-0 z-20">
-                {/* 统一引导格四边中点拖边手柄 + 顶点斜角手柄 + 顶部旋转柄 */}
-                {activeTool === 'select' && selectedGuidePanel && !panelsLayerProps.locked && (() => {
-                  const gpPoly = getGuidePanelPolygon(selectedGuidePanel);
-                  const normBounds = getPanelBoundingBox(gpPoly, 1, 1);
-                  const accentBorder = selectedGuidePanel.inset ? 'border-amber-500' : 'border-indigo-500';
-                  const accentRot = selectedGuidePanel.inset ? 'border-amber-500 bg-white text-amber-600' : 'border-indigo-500 bg-white text-indigo-500';
-                  return (
-                    <>
-                      {gpPoly.map((vertex, idx) => {
-                        const next = gpPoly[(idx + 1) % gpPoly.length];
-                        const mid = { x: (vertex.x + next.x) / 2, y: (vertex.y + next.y) / 2 };
-                        const edgeCursor = resolvePanelEdgeResizeCursor(vertex, next, pageW / pageH);
-                        return (
-                          <button
-                            key={`gp-edge-${idx}`}
-                            type="button"
-                            aria-label={t('拖动第 {0} 条分镜格边调大小', [idx + 1])}
-                            title={t('拖动整条边调整宽窄')}
-                            onPointerDown={event => {
-                              event.stopPropagation();
-                              const pt = toNormalizedPoint(event.clientX, event.clientY);
-                              stageRef.current?.setPointerCapture?.(event.pointerId);
-                              onBeginPanelDrag?.();
-                              setDrag({
-                                kind: 'guide-edge',
-                                guideId: selectedGuidePanel.id,
-                                edgeIndex: idx,
-                                startPoint: pt,
-                                origPoints: gpPoly.map(p => ({ ...p })),
-                              });
-                            }}
-                            style={{ left: `${mid.x * 100}%`, top: `${mid.y * 100}%` }}
-                            className={`group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center bg-transparent ${edgeCursor}`}
-                          >
-                            <span className={`h-2 w-2 rounded-[2px] border ${accentBorder} bg-white transition group-hover:scale-125`} />
-                          </button>
-                        );
-                      })}
-                      {gpPoly.map((vertex, idx) => (
-                        <button
-                          key={`gp-vertex-${idx}`}
-                          type="button"
-                          aria-label={t('拖动第 {0} 个分镜格顶点', [idx + 1])}
-                          title={t('拖动调整分镜格斜角顶点（Alt 临时关闭吸附）')}
-                          onPointerDown={event => {
-                            event.stopPropagation();
-                            const pt = toNormalizedPoint(event.clientX, event.clientY);
-                            stageRef.current?.setPointerCapture?.(event.pointerId);
-                            onBeginPanelDrag?.();
-                            setDrag({
-                              kind: 'guide-vertex',
-                              guideId: selectedGuidePanel.id,
-                              vertexIndex: idx,
-                              startPoint: pt,
-                              origPoints: gpPoly.map(p => ({ ...p })),
-                            });
-                          }}
-                          style={{ left: `${vertex.x * 100}%`, top: `${vertex.y * 100}%` }}
-                          className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center bg-transparent"
-                        >
-                          <span className={`h-2 w-2 rounded-[2px] border ${accentBorder} bg-white transition group-hover:scale-125`} />
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        aria-label={t('旋转分镜格')}
-                        title={t('拖动旋转分镜格（Shift 按 15° 吸附）')}
-                        onPointerDown={event => {
-                          event.stopPropagation();
-                          const pt = toNormalizedPoint(event.clientX, event.clientY);
-                          const startAngle = (Math.atan2((pt.y - normBounds.cy) * pageH, (pt.x - normBounds.cx) * pageW) * 180) / Math.PI;
-                          const orientation = (Math.atan2((gpPoly[1].y - gpPoly[0].y) * pageH, (gpPoly[1].x - gpPoly[0].x) * pageW) * 180) / Math.PI;
-                          stageRef.current?.setPointerCapture?.(event.pointerId);
-                          setDrag({
-                            kind: 'rotate-guide-panel',
-                            guideId: selectedGuidePanel.id,
-                            cx: normBounds.cx,
-                            cy: normBounds.cy,
-                            startAngle,
-                            baseOrientation: orientation,
-                            origPoints: gpPoly.map(p => ({ ...p })),
-                          });
-                        }}
-                        style={{ left: `${normBounds.cx * 100}%`, top: `${Math.max(0.015, normBounds.minY - 26 / pageH) * 100}%` }}
-                        className="group pointer-events-auto absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full bg-transparent"
-                      >
-                        <span className={`flex h-3.5 w-3.5 items-center justify-center rounded-full border transition group-hover:scale-110 ${accentRot}`}>
-                          <RotateCw className="h-2.5 w-2.5" aria-hidden="true" />
-                        </span>
-                      </button>
-                    </>
-                  );
-                })()}
-
-                {/* 破格前景块画布拖拽与右下角缩放把手 */}
-                {activeTool === 'select' && onUpdateBreakoutZone && (draft.aiPage.breakoutZones || []).map((bz, idx) => (
-                  <div
-                    key={`breakout-ctrl-${bz.id}`}
-                    style={{
-                      left: `${bz.x * 100}%`,
-                      top: `${bz.y * 100}%`,
-                      width: `${bz.width * 100}%`,
-                      height: `${bz.height * 100}%`,
-                    }}
-                    className="pointer-events-none absolute"
-                  >
-                    <button
-                      type="button"
-                      aria-label={t('移动破格前景块 {0}', [bz.label || `#${idx + 1}`])}
-                      title={t('拖拽移动破格前景块位置')}
-                      onPointerDown={event => {
-                        if (isPanningMode) return;
-                        event.stopPropagation();
-                        onSelect({ kind: 'breakout-zone', id: bz.id });
-                        const pt = toNormalizedPoint(event.clientX, event.clientY);
-                        stageRef.current?.setPointerCapture?.(event.pointerId);
-                        setDrag({
-                          kind: 'move-breakout',
-                          zoneId: bz.id,
-                          dx: pt.x - bz.x,
-                          dy: pt.y - bz.y,
-                          width: bz.width,
-                          height: bz.height,
-                        });
-                      }}
-                      className="pointer-events-auto absolute top-1.5 left-1.5 h-6 w-24 cursor-move rounded bg-transparent hover:bg-rose-500/20"
-                    />
-                    <button
-                      type="button"
-                      aria-label={t('调整破格前景块 {0} 大小', [bz.label || `#${idx + 1}`])}
-                      title={t('拖拽调整破格前景块宽高')}
-                      onPointerDown={event => {
-                        if (isPanningMode) return;
-                        event.stopPropagation();
-                        onSelect({ kind: 'breakout-zone', id: bz.id });
-                        stageRef.current?.setPointerCapture?.(event.pointerId);
-                        setDrag({ kind: 'resize-breakout', zoneId: bz.id, origX: bz.x, origY: bz.y });
-                      }}
-                      className="pointer-events-auto absolute -right-1.5 -bottom-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border-2 border-white bg-rose-500 shadow hover:scale-125"
-                    />
-                  </div>
-                ))}
-
-                {draft.aiPage.anchors.map((anchor, idx) => {
-                  // 气泡锚点已直接在 SVG 画布上渲染为所见即所得的真实漫画气泡，不再退化为无可视化圆点
-                  if (anchor.kind === 'bubble') return null;
-                  const isSelected = selection?.kind === 'ai-anchor' && selection.id === anchor.id;
-                  const dotClass = anchor.kind === 'character' ? 'bg-blue-600'
-                    : anchor.kind === 'scene' ? 'bg-emerald-600'
-                      : 'bg-purple-600';
-                  return (
-                    <button
-                      key={anchor.id}
-                      type="button"
-                      aria-label={t('整页定位点 {0}', [anchor.label])}
-                      title={`${anchor.label} (${anchor.x.toFixed(2)}, ${anchor.y.toFixed(2)})`}
-                      onPointerDown={event => {
-                        if (isPanningMode || activeTool !== 'select') return;
-                        event.stopPropagation();
-                        onSelect({ kind: 'ai-anchor', id: anchor.id });
-                        stageRef.current?.setPointerCapture?.(event.pointerId);
-                        setDrag({ kind: 'move-ai-anchor', anchorId: anchor.id });
-                      }}
-                      style={{ left: `${anchor.x * 100}%`, top: `${anchor.y * 100}%` }}
-                      className={`pointer-events-auto absolute flex -translate-x-1/2 -translate-y-1/2 cursor-grab items-center gap-1 rounded-xl border border-gray-200 bg-white/95 py-0.5 pl-0.5 pr-2 text-meta font-semibold text-gray-800 shadow-md transition hover:scale-105 dark:border-gray-700 dark:bg-gray-900/95 dark:text-gray-100 ${isSelected ? 'ring-2 ring-indigo-500 scale-105' : ''} ${anchor.enabled ? '' : 'opacity-45'}`}
-                    >
-                      <span className={`flex h-5 w-5 flex-none items-center justify-center rounded-full text-micro font-bold text-white ${dotClass}`}>
-                        {idx + 1}
-                      </span>
-                      <span className="max-w-24 truncate">{anchor.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-
-            {draft.creationMode === 'manual' && activeTool === 'select' && selectedPanel && !selectedPanel.locked && !panelsLayerProps.locked && (() => {
+            {activeTool === 'select' && selectedPanel && !selectedPanel.locked && !panelsLayerProps.locked && (() => {
               const normBounds = getPanelBoundingBox(selectedPanel.points, 1, 1);
               const aspect = pageW / pageH;
               const center = { x: normBounds.cx, y: normBounds.cy };
@@ -3683,38 +2358,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               );
             })()}
 
-            {/* 选格极简悬浮快捷条（手动格：上传/历史选图/叠框/移图/清图；AI 引导格：叠框/无框/出血/复制/删除） */}
-            {activeTool === 'select' && !drag && !inlineEdit && !activeFloatingBubble && (() => {
-              const targetManual = draft.creationMode === 'manual' && selection?.kind === 'panel' && selectedPanel && !selectedPanel.locked && !panelsLayerProps.locked ? selectedPanel : null;
-              const targetGuide = draft.creationMode === 'ai-page' && !inpaintDraft && !(bubbleCandidates && bubbleCandidates.length > 0) && (draft.aiPage.showGuideOverlay || !draft.aiPage.generatedPageImage?.url) && selectedGuidePanel && !panelsLayerProps.locked ? selectedGuidePanel : null;
-              const siblingPolys = targetManual
-                ? draft.panels.filter(p => p.id !== targetManual.id).map(getEffectiveManualPoly)
-                : targetGuide
-                  ? draft.aiPage.guidePanels.filter(g => g.id !== targetGuide.id).map(getGuidePanelPolygon)
-                  : [];
-              return (
-                <ComicPanelFloatingBar
-                  targetManual={targetManual}
-                  targetGuide={targetGuide}
-                  siblingPolys={siblingPolys}
-                  canvasSize={{ width: displayW, height: displayH }}
-                  visibleXRange={visibleRect}
-                  getEffectiveManualPoly={getEffectiveManualPoly}
-                  onTriggerPanelUpload={panelId => {
-                    panelUploadTargetRef.current = panelId;
-                    panelUploadInputRef.current?.click();
-                  }}
-                  onOpenPanelHistoryPicker={onOpenPanelHistoryPicker}
-                  onTogglePanelOverlay={onTogglePanelOverlay}
-                  onSelectTool={onSelectTool}
-                  onUpdatePanel={onUpdatePanel}
-                  onToggleGuidePanelFlag={onToggleGuidePanelFlag}
-                  onDuplicateGuidePanel={onDuplicateGuidePanel}
-                  onDeleteGuidePanel={onDeleteGuidePanel}
-                />
-              );
-            })()}
-
             {/* PS 上下文悬浮气泡迷你工具条：点击气泡立即可切换 12 种日漫框形、横竖排、尾巴、字号、复制、删除 */}
             {activeFloatingBubble && !inlineEdit && !drag && activeTool === 'select' && (
               <ComicBubbleFloatingBar
@@ -3722,8 +2365,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 onUpdateBubble={onUpdateBubble}
                 onDuplicateBubble={onDuplicateBubble}
                 onDeleteBubble={onDeleteBubble}
-                onUpdateAiAnchor={onUpdateAiAnchor}
-                onDeleteAiAnchor={onDeleteAiAnchor}
                 onUpdatePanel={onUpdatePanel}
                 onSelectPanel={panelId => onSelect({ kind: 'panel', id: panelId })}
                 onConvertAnchorBubbleToVector={onConvertAnchorBubbleToVector}
@@ -3798,14 +2439,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         }}
       />
 
-      {/* 轻量化右键快捷菜单：围绕选定画格/引导格与高频画布操作提供就手动作，不常驻额外面板 */}
+      {/* 轻量化右键快捷菜单：围绕选定画格与高频画布操作提供就手动作，不常驻额外面板 */}
       {contextMenu && (
         <ComicCanvasContextMenu
           contextMenu={contextMenu}
-          creationMode={draft.creationMode}
-          selection={selection}
           selectedPanel={selectedPanel}
-          selectedGuidePanel={selectedGuidePanel}
           canUndo={canUndo}
           canRedo={canRedo}
           onClose={() => setContextMenu(null)}
@@ -3820,9 +2458,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           onBringPanelOrder={onBringPanelOrder}
           onDuplicatePanel={onDuplicatePanel}
           onDeletePanel={onDeletePanel}
-          onToggleGuidePanelFlag={onToggleGuidePanelFlag}
-          onDuplicateGuidePanel={onDuplicateGuidePanel}
-          onDeleteGuidePanel={onDeleteGuidePanel}
           onZoomFit={onZoomFit}
           onZoomChange={onZoomChange}
           onUndo={onUndo}

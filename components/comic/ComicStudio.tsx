@@ -24,38 +24,12 @@ import { getAgentCommands, useAgentCommand } from '../../services/agentCommands'
 import { applyComicLayout, bubbleStyleLayout } from '../../services/comic/comicAgentLayout';
 import { bubbleLayoutBlocker, planComicBubbles } from '../../services/comic/comicBubbleLayout';
 import { localHistory } from '../../services/localHistory';
-import { displayModelName, promptAgentService, type ComicStoryboardAiConfig } from '../../services/promptAgent';
-import {
-  buildAiPageZoneRequest,
-  planComicAiZones,
-  stitchAiZoneImages,
-} from '../../services/comic/comicAiPageEngine';
-import {
-  getGuidePanelPolygon,
-  renderComicZoneInfillTemplate,
-  resolveLayoutLockConfig,
-} from '../../services/comic/comicLayoutTemplateRenderer';
-import {
-  commitBubbleCandidates,
-  detectWhiteBubblesFromImageUrl,
-  prepareBubbleCandidates,
-  type ComicBubbleCandidate,
-} from '../../services/comic/comicBubbleDetector';
-import {
-  buildComicInpaintRequest,
-  clampInpaintRect,
-  loadImageAsDataUrl,
-  prepareComicPanelInpaintEdit,
-  type ComicInpaintDraft,
-  type ComicInpaintRect,
-} from '../../services/comic/comicInpaintEngine';
 import {
   buildTemplatePanelsForScope,
   COMIC_LAYOUT_TEMPLATE_CATEGORIES,
   COMIC_LAYOUT_TEMPLATES,
   COMIC_PANEL_SOFT_MAX,
   createComicDraftFromSpec,
-  createGuidePanelsFromTemplate,
   getPanelBoundingBox,
   isDefaultComicPageTitle,
   isPointInTemplateScope,
@@ -104,21 +78,6 @@ import {
   type ComicTemplatePanelInput,
 } from '../../services/comic/comicCustomTemplates';
 import {
-  computeNormalizedAssetBox,
-  createComicAssetLookup,
-  deleteComicAsset,
-  fetchComicAssets,
-  readImageFileAsDataUrl,
-  readImageFileDimensions,
-  renameComicAsset,
-  updateComicAsset,
-  uploadComicAsset,
-  uploadComicAssetsBatch,
-  type ComicCustomAsset,
-  type ComicCustomAssetKind,
-} from '../../services/comic/comicAssets';
-import { buildComicCustomAssetCatalogForAi } from '../../services/comic/comicPromptShared';
-import {
   deleteComicFont,
   downloadBuiltinComicFont,
   ensureComicFontsReady,
@@ -134,11 +93,10 @@ import {
 import { COMIC_BUBBLE_SHAPES, getBubbleShapeMeta } from '../../services/comic/comicArtwork';
 import {
   appendStrokeToDrawingLayer,
-  createImageLayerInDraft,
   resolveActiveDrawingLayerId,
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
-import { buildComicPanelGenerationInput, COMIC_ANCHOR_HARD_LIMIT, parseDanbooruCastId } from '../../services/comic/comicPromptBuilder';
+import { buildComicPanelGenerationInput, COMIC_ANCHOR_HARD_LIMIT } from '../../services/comic/comicPromptBuilder';
 import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
 import {
   exportComicBookAsZip,
@@ -173,21 +131,17 @@ import {
 import { loadComicDraft, normalizeComicDraft, saveComicDraft } from '../../services/comic/comicStorage';
 import { downloadFile } from '../../services/fileDownload';
 import type {
-  ComicAiGuidePanel,
-  ComicAiPagePlan,
   ComicAnchor,
   ComicAnchorKind,
   ComicBookSpec,
   ComicBubbleItem,
   ComicBubbleShape,
-  ComicImageLayerItem,
   ComicNewPageOptions,
   ComicPageDraft,
   ComicPanel,
   ComicPoint,
   ComicSelection,
   ComicStickerItem,
-  ComicStickerKind,
   ComicStroke,
   ComicStudioPreferences,
   ComicTextItem,
@@ -196,7 +150,6 @@ import type {
 import { useConfirmDialog } from '../ConfirmDialog';
 import { WorkspaceChrome } from '../DesignSystem';
 import { MobileBottomSheet } from '../MobileUI';
-import { ComicAiConfigModal } from './ComicAiConfigModal';
 import { ComicBookSpecModal } from './ComicBookSpecModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
@@ -204,7 +157,6 @@ import { ComicCanvas } from './ComicCanvas';
 import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
 import { ComicConflictDialog } from './ComicConflictDialog';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
-import type { ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
 import { ComicPageStrip } from './ComicPageStrip';
 import { ComicToolRail } from './ComicToolRail';
 import { ComicTemplateManagerModal } from './ComicTemplateManagerModal';
@@ -218,8 +170,6 @@ const COMIC_CANVAS_MIN_WIDTH = 320;
 const COMIC_PAGE_STRIP_BASE_WIDTH = 136;
 const COMIC_PAGE_STRIP_WIDE_WIDTH = 152;
 const COMIC_INSPECTOR_WIDTH_STORAGE_KEY = 'nai_comic_inspector_width';
-
-const roundCoord6 = (value: number): number => Math.round(value * 1e6) / 1e6;
 
 const polygonBounds = (points: readonly ComicPoint[]): CarveRectBounds => {
   let minX = Infinity;
@@ -236,70 +186,23 @@ const polygonBounds = (points: readonly ComicPoint[]): CarveRectBounds => {
   return { minX, maxX, minY, maxY };
 };
 
-const roundGuideRect = (pts: ComicPoint[]) => {
-  const b = getPanelBoundingBox(pts, 1, 1);
-  return {
-    x: roundCoord6(b.minX),
-    y: roundCoord6(b.minY),
-    width: roundCoord6(b.width),
-    height: roundCoord6(b.height),
-    points: pts.map(pt => ({ x: roundCoord6(pt.x), y: roundCoord6(pt.y) })),
-  };
-};
-
-const guidePointsDiffer = (
-  prevPoints: readonly ComicPoint[] | undefined,
-  nextPoints: readonly ComicPoint[] | undefined,
-): boolean => {
-  if (!nextPoints || nextPoints.length < 3) return false;
-  if (!prevPoints || prevPoints.length !== nextPoints.length) return true;
-  return nextPoints.some((pt, idx) => (
-    Math.abs(pt.x - prevPoints[idx].x) > 1e-9 || Math.abs(pt.y - prevPoints[idx].y) > 1e-9
-  ));
-};
-
-/** 新 points 与旧 points 不同时，旧格曾被裁切让位的出血标记已失效，返回清除后的旧格副本。 */
-const withoutStaleBleedCarved = (
-  prev: ComicAiGuidePanel | undefined,
-  pointsChanged: boolean,
-): Partial<ComicAiGuidePanel> => {
-  if (!prev) return {};
-  if (!pointsChanged) return prev;
-  const next = { ...prev };
-  delete next.bleedCarved;
-  return next;
-};
-
 const hasSameDraftPanelGeometry = (a: ComicPageDraft, b: ComicPageDraft): boolean => {
   if (a.creationMode !== b.creationMode) return false;
-  if (a.creationMode === 'ai-page') {
-    if (a.aiPage.guidePanels.length !== b.aiPage.guidePanels.length) return false;
-    return a.aiPage.guidePanels.every((gp, index) => {
-      const other = b.aiPage.guidePanels[index];
-      if (!other || gp.id !== other.id) return false;
-      if (gp.x !== other.x || gp.y !== other.y || gp.width !== other.width || gp.height !== other.height) return false;
-      const pa = getGuidePanelPolygon(gp);
-      const pb = getGuidePanelPolygon(other);
-      return pa.length === pb.length && pa.every((pt, i) => pt.x === pb[i].x && pt.y === pb[i].y);
-    });
-  }
   if (a.panels.length !== b.panels.length) return false;
   return a.panels.every((panel, index) => {
     const other = b.panels[index];
     if (!other || panel.id !== other.id) return false;
     if ((panel.rotation || 0) !== (other.rotation || 0)) return false;
+    if ((panel.borderWidth || 0) !== (other.borderWidth || 0)) return false;
+    if ((panel.borderColor || '') !== (other.borderColor || '')) return false;
+    if ((panel.backgroundColor || '') !== (other.backgroundColor || '')) return false;
+    if ((panel.image?.url || '') !== (other.image?.url || '')) return false;
+    if ((panel.image?.scale || 1) !== (other.image?.scale || 1)) return false;
+    if ((panel.image?.offsetX || 0) !== (other.image?.offsetX || 0)) return false;
+    if ((panel.image?.offsetY || 0) !== (other.image?.offsetY || 0)) return false;
     return panel.points.length === other.points.length
       && panel.points.every((pt, i) => pt.x === other.points[i].x && pt.y === other.points[i].y);
   });
-};
-
-type ComicGenerationAgentMode = 'standard' | 'full';
-type ComicAgentRun = {
-  pageId: string;
-  requestId: string;
-  state: 'running' | 'succeeded' | 'stopped';
-  error?: string;
-  ids?: string[];
 };
 
 const syncBookDefaultPageTitles = (book: ComicBook): ComicBook => {
@@ -345,81 +248,6 @@ const describeStage = (session: GenerationSeriesSession | null): string => {
   }
   return t('生成中…');
 };
-
-const buildGuidePanelsForCount = (
-  count: number,
-  gutterPx: number,
-  width: number,
-  height: number,
-): ComicAiGuidePanel[] => {
-  if (count === 4) return createGuidePanelsFromTemplate('classic-4-121', width, height, gutterPx);
-  const margin = 0.04;
-  const gx = Math.max(0.012, gutterPx / Math.max(1, width));
-  const gy = Math.max(0.012, gutterPx / Math.max(1, height));
-  const usableW = 1 - margin * 2;
-  const usableH = 1 - margin * 2;
-  if (count === 3) {
-    const h = (usableH - gy * 2) / 3;
-    return [0, 1, 2].map(i => ({
-      id: createUuid(),
-      label: `第 ${i + 1} 格`,
-      summary: '',
-      x: margin,
-      y: margin + i * (h + gy),
-      width: usableW,
-      height: h,
-    }));
-  }
-  const cols = 2;
-  const rows = Math.max(2, Math.ceil(count / cols));
-  const cellW = (usableW - gx * (cols - 1)) / cols;
-  const cellH = (usableH - gy * (rows - 1)) / rows;
-  const result: ComicAiGuidePanel[] = [];
-  for (let i = 0; i < count; i++) {
-    const r = Math.floor(i / cols);
-    const c = i % cols;
-    const isLastOdd = i === count - 1 && count % 2 === 1;
-    result.push({
-      id: createUuid(),
-      label: `第 ${i + 1} 格`,
-      summary: '',
-      x: isLastOdd ? margin : margin + c * (cellW + gx),
-      y: margin + r * (cellH + gy),
-      width: isLastOdd ? usableW : cellW,
-      height: cellH,
-    });
-  }
-  return result;
-};
-
-function customTemplateGuides(
-  template: ComicCustomTemplate,
-  scope: ComicTemplateScope,
-  gx: number,
-  gy: number,
-): ComicAiGuidePanel[] {
-  return template.panels.map((panel, idx) => {
-    const pts = remapNormalizedPointsToScope(panel.points, scope, gx, gy);
-    const box = getPanelBoundingBox(pts, 1, 1);
-    const borderless = Boolean(panel.borderless || panel.borderWidth === 0);
-    return {
-      id: createUuid(),
-      label: panel.name || `第 ${idx + 1} 格`,
-      summary: '',
-      x: box.minX,
-      y: box.minY,
-      width: box.width,
-      height: box.height,
-      points: pts,
-      ...(panel.bleed ? { bleed: true } : {}),
-      ...(panel.inset ? { inset: true } : {}),
-      ...(borderless ? { borderless: true } : {}),
-      ...(panel.speedlines ? { speedlines: true } : {}),
-      ...(typeof panel.fillColor === 'string' && panel.fillColor.trim() ? { fillColor: panel.fillColor.trim() } : {}),
-      ...(panel.meta && typeof panel.meta === 'object' && !Array.isArray(panel.meta) ? { meta: panel.meta } : {}),
-    };
-  });
-}
 
 export const ComicStudio: React.FC<ComicStudioProps> = ({
   chains,
@@ -575,17 +403,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (!isSpreadPaper) setTemplateScope('full');
   }, [isSpreadPaper]);
 
-  // 画笔、贴纸与气泡默认参数（保留旧手绘笔迹兼容，参数不再暴露为画布选项条）
-  const brushColor = '#111827';
-  const brushSize = 6;
+  // 涂抹遮字画笔（默认纯白 20px）与气泡默认参数
+  const [brushColor, setBrushColor] = useState('#ffffff');
+  const [brushSize, setBrushSize] = useState(20);
   const brushOpacity = 1;
-  const [defaultStickerKind] = useState<ComicStickerKind>('speedlines');
   const [defaultBubbleShape] = useState<ComicBubbleShape>('soft');
-  const [defaultCustomBubbleAssetId, setDefaultCustomBubbleAssetId] = useState<string | null>(null);
   const [defaultBubbleWritingMode, setDefaultBubbleWritingMode] = useState<'horizontal' | 'vertical'>(() => loadComicPreferences().defaultBubbleWritingMode);
   const [defaultFontId, setDefaultFontId] = useState<string | null>(() => loadDefaultComicFontId());
-  const [customAssets, setCustomAssets] = useState<ComicCustomAsset[]>([]);
-  const assetLookup = useMemo(() => createComicAssetLookup(customAssets), [customAssets]);
   const [fontCatalog, setFontCatalog] = useState<ComicFontCatalogState>({
     fonts: FALLBACK_BUILTIN_FONTS,
     customFonts: [],
@@ -598,53 +422,28 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     void fetchComicFontsStatus().then(state => {
       if (!cancelled) setFontCatalog(state);
     });
-    void fetchComicAssets().then(assets => {
-      if (!cancelled) setCustomAssets(assets);
-    });
     return () => { cancelled = true; };
   }, []);
 
   const handleSelectWithTab = useCallback((next: ComicSelection) => {
     setSelection(next);
     if (!next) return;
-    if (
-      next.kind === 'panel'
-      || next.kind === 'guide-panel'
-      || next.kind === 'ai-anchor'
-      || next.kind === 'panel-anchor'
-      || next.kind === 'breakout-zone'
-    ) {
+    if (next.kind === 'panel' || next.kind === 'panel-anchor') {
       setInspectorTab('panel');
-    } else if (next.kind === 'bubble' || next.kind === 'text' || next.kind === 'sticker' || next.kind === 'image') {
+    } else if (next.kind === 'bubble' || next.kind === 'text') {
       setInspectorTab('layers');
     }
   }, []);
 
-  // 单格生图与 AI 整页生图 / 局部重绘 / 气泡校对 / 整页批生成状态
+  // 单格生图状态
   const [generatingPanelId, setGeneratingPanelId] = useState<string | null>(null);
-  const [batchGeneratingManual, setBatchGeneratingManual] = useState(false);
-  const [batchProgressText, setBatchProgressText] = useState('');
-  const [planningAiStoryboard, setPlanningAiStoryboard] = useState(false);
-  const [aiStoryboardConfig, setAiStoryboardConfig] = useState<ComicStoryboardAiConfig | null>(null);
-  const [aiConfigModalOpen, setAiConfigModalOpen] = useState(false);
   const [insertPageBookId, setInsertPageBookId] = useState<string | null>(null);
-  const [togglingAiCreativeDirect, setTogglingAiCreativeDirect] = useState(false);
-  const [preserveGuideLayout, setPreserveGuideLayout] = useState(true);
-  const [generatingAiPage, setGeneratingAiPage] = useState(false);
-  const [detectingBubbles, setDetectingBubbles] = useState(false);
-  const [bubbleCandidates, setBubbleCandidates] = useState<ComicBubbleCandidate[] | null>(null);
-  const [comparingOriginalAiImage, setComparingOriginalAiImage] = useState(false);
-  const [inpaintingAiPage, setInpaintingAiPage] = useState(false);
-  const [inpaintDraft, setInpaintDraft] = useState<ComicInpaintDraft | null>(null);
-  const [generatingAiZoneIndex, setGeneratingAiZoneIndex] = useState<0 | 1 | null>(null);
-  const [aiGenerationStageText, setAiGenerationStageText] = useState('');
-  const aiCancelRequestedRef = useRef(false);
+  const cancelRequestedRef = useRef(false);
   const activeSessionRef = useRef<GenerationSeriesSession | null>(null);
   const [, setSessionTick] = useState(0);
 
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const comicAgentScopeRef = useRef<HTMLDivElement | null>(null);
-  const agentRun = useRef<ComicAgentRun | null>(null);
 
   // 启动时从 D1 书架同步作品与页序（离线或未重启后端时优雅保留本地缓存）
   useEffect(() => {
@@ -781,11 +580,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         setTemplatePrefs(nextPrefs);
         return;
       }
-      if (event.type === 'assets-changed') {
-        void fetchComicAssets().then(assets => setCustomAssets(assets));
-        return;
-      }
-
       if (event.type === 'book-saved' && event.bookId === activeBookIdRef.current) {
         void comicBookshelfService.loadBooks().then(({ books: loaded, syncedToServer }) => {
           if (syncedToServer) setBookshelfSynced(true);
@@ -861,55 +655,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [flushBookSave]);
-
-  // 同步漫画 AI 整页模型与破限配置（与创作助手变更保持热同步）
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = () => {
-      void promptAgentService.getComicStoryboardConfig()
-        .then(cfg => { if (!cancelled) setAiStoryboardConfig(cfg); })
-        .catch(() => { /* 旧后端或离线时静默保持默认状态 */ });
-    };
-    refresh();
-    window.addEventListener('nai-agent-runtime-changed', refresh);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('nai-agent-runtime-changed', refresh);
-    };
-  }, []);
-
-  const handleToggleAiCreativeDirect = useCallback(async () => {
-    const resolved = aiStoryboardConfig?.resolved;
-    if (!aiStoryboardConfig || !resolved?.configured) {
-      setAiConfigModalOpen(true);
-      return;
-    }
-    const nextEnabled = !resolved.creativeDirectEffective;
-    setTogglingAiCreativeDirect(true);
-    try {
-      let updated: ComicStoryboardAiConfig;
-      if (aiStoryboardConfig.mode === 'custom') {
-        updated = await promptAgentService.saveComicStoryboardConfig({
-          mode: 'custom',
-          custom: { creativeDirect: nextEnabled },
-        });
-      } else {
-        const res = await promptAgentService.setModelCreativeDirect({
-          provider: resolved.provider,
-          model: resolved.model,
-          mode: nextEnabled ? 'on' : 'off',
-        });
-        updated = res.comicStoryboard;
-      }
-      setAiStoryboardConfig(updated);
-      window.dispatchEvent(new CustomEvent('nai-agent-runtime-changed'));
-      notify(t(nextEnabled ? '已为 {0} 开启破限模式' : '已为 {0} 关闭破限模式', [displayModelName(resolved.model)]));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('切换模型破限模式失败'), 'error');
-    } finally {
-      setTogglingAiCreativeDirect(false);
-    }
-  }, [aiStoryboardConfig, notify]);
 
   // 跨重启自动留稿 + 同步当前页回写所属 D1 书架作品（防抖 600ms，与实验室草稿完全隔离；遇冲突暂停自动保存）
   useEffect(() => {
@@ -1035,6 +780,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     dragBaselineDraftRef.current = draftRef.current;
   }, []);
 
+  // 滑块微调基线：拖动中实时预览，松手时将「拖动前 → 最终值」合并为单条撤销记录
+  const styleBaselineDraftRef = useRef<ComicPageDraft | null>(null);
+  const handleBeginPanelSliderEdit = useCallback(() => {
+    if (!styleBaselineDraftRef.current) styleBaselineDraftRef.current = draftRef.current;
+  }, []);
+  const handleCommitPanelSliderEdit = useCallback(() => {
+    const baseline = styleBaselineDraftRef.current;
+    styleBaselineDraftRef.current = null;
+    if (!baseline) return;
+    commitBaselineEdit(baseline, draftRef.current);
+  }, [commitBaselineEdit]);
+
   const handleUndo = useCallback(() => {
     const stack = undoStackRef.current;
     if (!stack.length) return;
@@ -1077,100 +834,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setSelection(cur => (cur?.kind === 'panel' && cur.id === panelId ? null : cur));
   }, [applyDraftChange]);
 
-  const handleDeleteGuidePanel = useCallback((guideId: string) => {
-    applyDraftChange(current => {
-      const nextGuides = current.aiPage.guidePanels.filter(gp => gp.id !== guideId);
-      return {
-        ...current,
-        aiPage: {
-          ...current.aiPage,
-          targetPanelCount: Math.max(1, nextGuides.length),
-          guidePanels: nextGuides,
-        },
-      };
-    }, true);
-    setSelection(cur => (cur?.kind === 'guide-panel' && cur.id === guideId ? null : cur));
-  }, [applyDraftChange]);
-
-  const handleDuplicateGuidePanel = useCallback((guideId: string) => {
-    if (draft.aiPage.guidePanels.length >= COMIC_PANEL_SOFT_MAX) {
-      notify(t('已达单页分镜格上限'), 'error');
-      return;
-    }
-    const target = draft.aiPage.guidePanels.find(gp => gp.id === guideId);
-    if (!target) return;
-    const pts = getGuidePanelPolygon(target).map(pt => ({
-      x: Math.round(Math.min(0.98, pt.x + 0.03) * 1000) / 1000,
-      y: Math.round(Math.min(0.98, pt.y + 0.03) * 1000) / 1000,
-    }));
-    const b = getPanelBoundingBox(pts, 1, 1);
-    const clone: ComicAiGuidePanel = {
-      ...structuredClone(target),
-      id: createUuid(),
-      label: `${target.label} 副本`,
-      x: Math.round(b.minX * 1000) / 1000,
-      y: Math.round(b.minY * 1000) / 1000,
-      width: Math.round(b.width * 1000) / 1000,
-      height: Math.round(b.height * 1000) / 1000,
-      points: pts,
-    };
-    applyDraftChange(current => {
-      const nextGuides = [...current.aiPage.guidePanels, clone];
-      return {
-        ...current,
-        aiPage: {
-          ...current.aiPage,
-          targetPanelCount: Math.max(1, nextGuides.length),
-          guidePanels: nextGuides,
-          showGuideOverlay: true,
-        },
-      };
-    }, true);
-    setSelection({ kind: 'guide-panel', id: clone.id });
-  }, [applyDraftChange, draft.aiPage.guidePanels, notify]);
-
-  const handleToggleGuidePanelFlag = useCallback((guideId: string, flag: 'inset' | 'borderless' | 'bleed') => {
-    applyDraftChange(current => ({
-      ...current,
-      aiPage: {
-        ...current.aiPage,
-        guidePanels: current.aiPage.guidePanels.map(gp => {
-          if (gp.id !== guideId) return gp;
-          if (flag === 'bleed') {
-            // 重新切换出血开关后允许按新设置重新外扩
-            const { bleedCarved: _bleedCarved, ...rest } = gp;
-            return { ...rest, bleed: !gp.bleed };
-          }
-          return { ...gp, [flag]: !gp[flag] };
-        }),
-      },
-    }), true);
-  }, [applyDraftChange]);
-
   const handleDeleteSelection = useCallback(() => {
     if (!selection) return;
     if (selection.kind === 'panel') {
       handleDeletePanel(selection.id);
-    } else if (selection.kind === 'guide-panel') {
-      handleDeleteGuidePanel(selection.id);
-    } else if (selection.kind === 'ai-anchor') {
-      applyDraftChange(cur => ({
-        ...cur,
-        aiPage: {
-          ...cur.aiPage,
-          anchors: cur.aiPage.anchors.filter(a => a.id !== selection.id),
-        },
-      }), true);
-      setSelection(null);
-    } else if (selection.kind === 'breakout-zone') {
-      applyDraftChange(cur => ({
-        ...cur,
-        aiPage: {
-          ...cur.aiPage,
-          breakoutZones: (cur.aiPage.breakoutZones || []).filter(bz => bz.id !== selection.id),
-        },
-      }), true);
-      setSelection(null);
     } else if (selection.kind === 'panel-anchor') {
       applyDraftChange(cur => ({
         ...cur,
@@ -1186,12 +853,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       setSelection(null);
     } else if (selection.kind === 'text') {
       applyDraftChange(cur => ({ ...cur, texts: cur.texts.filter(item => item.id !== selection.id) }), true);
-      setSelection(null);
-    } else if (selection.kind === 'sticker') {
-      applyDraftChange(cur => ({ ...cur, stickers: cur.stickers.filter(item => item.id !== selection.id) }), true);
-      setSelection(null);
-    } else if (selection.kind === 'image') {
-      applyDraftChange(cur => ({ ...cur, imageLayers: (cur.imageLayers || []).filter(item => item.id !== selection.id) }), true);
       setSelection(null);
     }
   }, [applyDraftChange, handleDeletePanel, selection]);
@@ -1223,95 +884,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const createdId = createUuid();
 
     const buildAddPanelNext = (current: ComicPageDraft): ComicPageDraft | null => {
-      if (current.creationMode === 'ai-page') {
-        if (useOverlay) {
-          if (current.aiPage.guidePanels.length >= COMIC_PANEL_SOFT_MAX) return null;
-          const rect = roundGuideRect(points);
-          const created: ComicAiGuidePanel = {
-            id: createdId,
-            label: `叠框 ${current.aiPage.guidePanels.length + 1}`,
-            summary: '',
-            ...rect,
-            inset: true,
-          };
-          const nextGuides = [...current.aiPage.guidePanels, created];
-          return {
-            ...current,
-            aiPage: {
-              ...current.aiPage,
-              targetPanelCount: Math.max(1, nextGuides.length),
-              guidePanels: nextGuides,
-              showGuideOverlay: true,
-            },
-          };
-        }
-        const { gutterX, gutterY } = resolveDraftGutters(current);
-        const newRect = polygonBounds(points);
-        const carved = comicPrefs.autoAvoidPanels
-          ? carvePanelsForNewRect(
-              current.aiPage.guidePanels.map(gp => ({
-                id: gp.id,
-                points: getGuidePanelPolygon(gp),
-                skip: Boolean(gp.inset),
-              })),
-              newRect,
-              { gutterX, gutterY, pageW: current.width, pageH: current.height },
-            )
-          : new Map<string, ComicPoint[][]>();
-        const nextGuides: ComicAiGuidePanel[] = [];
-        for (const gp of current.aiPage.guidePanels) {
-          const pieces = carved.get(gp.id);
-          if (!pieces) {
-            nextGuides.push(gp);
-            continue;
-          }
-          if (!pieces.length) continue;
-          const primaryRect = roundGuideRect(pieces[0]);
-          nextGuides.push({
-            ...gp,
-            x: primaryRect.x,
-            y: primaryRect.y,
-            width: primaryRect.width,
-            height: primaryRect.height,
-            points: primaryRect.points,
-            ...(gp.bleed ? { bleedCarved: true } : {}),
-          });
-          for (const extra of pieces.slice(1)) {
-            const extraRect = roundGuideRect(extra);
-            nextGuides.push({
-              id: createUuid(),
-              label: `第 ${nextGuides.length + 1} 格`,
-              summary: '',
-              ...extraRect,
-              ...(gp.bleed ? { bleedCarved: true } : {}),
-            });
-          }
-        }
-        if (nextGuides.length >= COMIC_PANEL_SOFT_MAX) return null;
-        const createdRect = roundGuideRect(points);
-        nextGuides.push({
-          id: createdId,
-          label: `第 ${nextGuides.length + 1} 格`,
-          summary: '',
-          ...createdRect,
-        });
-        return {
-          ...current,
-          aiPage: {
-            ...current.aiPage,
-            targetPanelCount: Math.max(1, nextGuides.length),
-            guidePanels: nextGuides,
-            showGuideOverlay: true,
-          },
-        };
-      }
+      
 
       if (useOverlay) {
         if (current.panels.length >= COMIC_PANEL_SOFT_MAX) return null;
         const maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
         const created: ComicPanel = {
           id: createdId,
-          name: `画中画 ${current.panels.length + 1}`,
+          name: `叠框 ${current.panels.length + 1}`,
           points: points.map(pt => ({ x: pt.x, y: pt.y })),
           rotation: 0,
           zIndex: maxZ + 1,
@@ -1379,9 +959,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return;
     }
     applyDraftChange(current => buildAddPanelNext(current) ?? current, true);
-    setSelection(draftRef.current.creationMode === 'ai-page'
-      ? { kind: 'guide-panel', id: createdId }
-      : { kind: 'panel', id: createdId });
+    setSelection({ kind: 'panel', id: createdId });
     setDrawPanelAsOverlay(false);
     setActiveTool('select');
   }, [applyDraftChange, comicPrefs, createCleanPanel, drawPanelAsOverlay, notify]);
@@ -1393,7 +971,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const current = draftRef.current;
     let nextDraft = current;
     const activePanel = current.panels.find(p => p.id === panelId);
-    if (current.creationMode === 'manual' && comicPrefs.autoAvoidPanels && activePanel && !activePanel.inset && !activePanel.locked) {
+    if (comicPrefs.autoAvoidPanels && activePanel && !activePanel.inset && !activePanel.locked) {
       const { gutterX, gutterY } = resolveDraftGutters(current);
       const carved = carvePanelsForActivePolygon(
         current.panels
@@ -1442,74 +1020,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     commitBaselineEdit(baseline, nextDraft);
   }, [comicPrefs, commitBaselineEdit, createCleanPanel]);
 
-  // AI 整页引导格松手提交：与逐格模式对称避让其余非叠框引导格，并合并为单条撤销记录
-  const handleCommitGuidePanelEdit = useCallback((guideId: string) => {
-    const baseline = dragBaselineDraftRef.current;
-    dragBaselineDraftRef.current = null;
-    const current = draftRef.current;
-    let nextDraft = current;
-    const activeGuide = current.aiPage.guidePanels.find(gp => gp.id === guideId);
-    if (current.creationMode === 'ai-page' && comicPrefs.autoAvoidPanels && activeGuide && !activeGuide.inset) {
-      const { gutterX, gutterY } = resolveDraftGutters(current);
-      const carved = carvePanelsForActivePolygon(
-        current.aiPage.guidePanels
-          .filter(gp => gp.id !== guideId)
-          .map(gp => ({
-            id: gp.id,
-            points: getGuidePanelPolygon(gp),
-            skip: Boolean(gp.inset),
-          })),
-        getGuidePanelPolygon(activeGuide),
-        {
-          gutterX,
-          gutterY,
-          pageW: current.width,
-          pageH: current.height,
-        },
-      );
-      const nextGuides: ComicAiGuidePanel[] = [];
-      for (const gp of current.aiPage.guidePanels) {
-        const pieces = carved.get(gp.id);
-        if (!pieces) {
-          nextGuides.push(gp);
-          continue;
-        }
-        if (!pieces.length) continue;
-        const primaryRect = roundGuideRect(pieces[0]);
-        nextGuides.push({
-          ...gp,
-          x: primaryRect.x,
-          y: primaryRect.y,
-          width: primaryRect.width,
-          height: primaryRect.height,
-          points: primaryRect.points,
-          ...(gp.bleed ? { bleedCarved: true } : {}),
-        });
-        for (const extra of pieces.slice(1)) {
-          if (nextGuides.length >= COMIC_PANEL_SOFT_MAX) break;
-          const extraRect = roundGuideRect(extra);
-          nextGuides.push({
-            id: createUuid(),
-            label: `第 ${nextGuides.length + 1} 格`,
-            summary: '',
-            ...extraRect,
-            ...(gp.bleed ? { bleedCarved: true } : {}),
-          });
-        }
-      }
-      nextDraft = {
-        ...current,
-        aiPage: {
-          ...current.aiPage,
-          targetPanelCount: Math.max(1, nextGuides.length),
-          guidePanels: nextGuides,
-        },
-      };
-    }
-    commitBaselineEdit(baseline, nextDraft);
-  }, [comicPrefs, commitBaselineEdit]);
-
+  // 叠框开关：开启时记住原边框粗细，关闭时恢复，避免丢失用户设置的边框宽度
+  const overlayBorderWidthRef = useRef<Map<string, number>>(new Map());
   const handleTogglePanelOverlay = useCallback((panelId: string) => {
+    const restoredMemory = overlayBorderWidthRef.current;
     applyDraftChange(current => {
       const maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
       return {
@@ -1517,11 +1031,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         panels: current.panels.map(p => {
           if (p.id !== panelId) return p;
           const nextInset = !p.inset;
+          if (nextInset) {
+            if (p.borderWidth > 0) restoredMemory.set(panelId, p.borderWidth);
+            return {
+              ...p,
+              inset: true,
+              zIndex: maxZ + 1,
+              borderWidth: 0,
+            };
+          }
+          const restored = restoredMemory.get(panelId);
+          restoredMemory.delete(panelId);
           return {
             ...p,
-            inset: nextInset,
-            zIndex: nextInset ? maxZ + 1 : p.zIndex,
-            borderWidth: nextInset ? 0 : (p.borderWidth === 0 ? 3 : p.borderWidth),
+            inset: false,
+            borderWidth: restored && restored > 0 ? restored : 3,
           };
         }),
       };
@@ -1611,77 +1135,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const accepted = new Map<string, SegmentPanelCutHit>();
     let limitReached = false;
 
-    if (current.creationMode === 'ai-page') {
-      const guidePanels = current.aiPage.guidePanels;
-      const hits = evaluateSegmentSliceAcrossPanels({
-        panels: guidePanels.map(gp => ({ id: gp.id, points: getGuidePanelPolygon(gp) })),
-        start,
-        end,
-        gutterPx: effectiveGutter,
-        pageW,
-        pageH,
-      });
-      // 未完整贯穿任何画格：静默无操作，不产生空撤销记录
-      if (!hits.length) return;
-      const hitMap = new Map(hits.map(hit => [hit.panelId, hit]));
-      const currentCount = guidePanels.length;
-      let addedCount = 0;
-      for (const gp of guidePanels) {
-        const hit = hitMap.get(gp.id);
-        if (!hit) continue;
-        const extra = Math.max(0, hit.pieces.length - 1);
-        if (currentCount + addedCount + extra > COMIC_PANEL_SOFT_MAX) {
-          limitReached = true;
-          continue;
-        }
-        accepted.set(gp.id, hit);
-        addedCount += extra;
-      }
-      if (!accepted.size) {
-        if (limitReached) notify(t('已达单页分镜格上限'), 'error');
-        return;
-      }
-      applyDraftChange(curr => {
-        if (curr.creationMode !== 'ai-page') return curr;
-        const nextGuides: ComicAiGuidePanel[] = [];
-        for (const gp of curr.aiPage.guidePanels) {
-          const hit = accepted.get(gp.id);
-          if (!hit) {
-            nextGuides.push(gp);
-            continue;
-          }
-          hit.pieces.forEach((piece, idx) => {
-            const b = getPanelBoundingBox(piece, 1, 1);
-            const roundedPoints = piece.map(pt => ({
-              x: Math.round(pt.x * 1000) / 1000,
-              y: Math.round(pt.y * 1000) / 1000,
-            }));
-            nextGuides.push({
-              ...gp,
-              ...(idx > 0 ? { id: createUuid(), label: `${gp.label}-分格` } : {}),
-              x: Math.round(b.minX * 1000) / 1000,
-              y: Math.round(b.minY * 1000) / 1000,
-              width: Math.round(b.width * 1000) / 1000,
-              height: Math.round(b.height * 1000) / 1000,
-              points: roundedPoints,
-              ...(gp.bleed ? { bleedCarved: true } : {}),
-            });
-          });
-        }
-        return {
-          ...curr,
-          aiPage: {
-            ...curr.aiPage,
-            targetPanelCount: Math.max(1, nextGuides.length),
-            guidePanels: nextGuides,
-            showGuideOverlay: true,
-          },
-        };
-      }, true);
-      if (limitReached) notify(t('已达单页分镜格上限'), 'error');
-      else notify(t('已沿切线斜切 {0} 个 AI 分镜格', [accepted.size]));
-      return;
-    }
+    
 
     const worldPointsByPanelId = new Map<string, ComicPoint[]>();
     const targets = current.panels
@@ -1785,8 +1239,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     const hasCustomLayoutOrContent = (
       current.panels.some(p => Boolean(p.image?.url) || p.rotation !== 0)
-      || Boolean(current.aiPage.generatedPageImage?.url)
-      || Boolean(current.aiPage.originalGeneratedPageImage?.url)
       || current.bubbles.length > 0
       || current.texts.length > 0
       || current.stickers.length > 0
@@ -1833,31 +1285,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       })),
       strokes: scaleStrokes(current.strokes),
       drawingLayers: current.drawingLayers?.map(d => ({ ...d, strokes: scaleStrokes(d.strokes) })),
-      aiPage: {
-        ...current.aiPage,
-        guidePanels: current.aiPage.guidePanels.map(gp => ({
-          ...gp,
-          x: gp.x * sx,
-          y: gp.y * sy,
-          width: gp.width * sx,
-          height: gp.height * sy,
-          ...(gp.points ? { points: scalePtList(gp.points) } : {}),
-        })),
-        anchors: current.aiPage.anchors.map(a => ({
-          ...a,
-          x: a.x * sx,
-          y: a.y * sy,
-          ...(a.bubbleWidth !== undefined ? { bubbleWidth: a.bubbleWidth * sx } : {}),
-          ...(a.bubbleHeight !== undefined ? { bubbleHeight: a.bubbleHeight * sy } : {}),
-        })),
-        breakoutZones: current.aiPage.breakoutZones?.map(bz => ({
-          ...bz,
-          x: bz.x * sx,
-          y: bz.y * sy,
-          width: bz.width * sx,
-          height: bz.height * sy,
-        })),
-      },
     };
   }, []);
 
@@ -1905,10 +1332,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       colorMode: spec.colorMode,
       dialogueMode: spec.dialogueMode,
       panels: nextPanels,
-      aiPage: {
-        ...resized.aiPage,
-        gutterStyle: spec.backgroundColor.toLowerCase() === '#0f172a' ? 'black-flashback' : 'white',
-      },
       updatedAt: Date.now(),
     };
   }, [comicPrefs, rescalePageForNewDimensions]);
@@ -1926,22 +1349,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const applyBuiltinTemplateToDraft = useCallback((current: ComicPageDraft, templateId: string, scope: ComicTemplateScope = 'full'): ComicPageDraft => {
     const isPrepend = scope === 'left' || scope === 'top';
-    if (current.creationMode === 'ai-page') {
-      const fresh = createGuidePanelsFromTemplate(templateId, current.width, current.height, current.gutterPx, scope);
-      const preserved = scope === 'full'
-        ? []
-        : current.aiPage.guidePanels.filter(gp => !isPointInTemplateScope(gp.x + gp.width / 2, gp.y + gp.height / 2, scope));
-      const nextGuides = isPrepend ? [...fresh, ...preserved] : [...preserved, ...fresh];
-      return {
-        ...current,
-        aiPage: {
-          ...current.aiPage,
-          targetPanelCount: Math.max(1, nextGuides.length),
-          guidePanels: nextGuides,
-          showGuideOverlay: true,
-        },
-      };
-    }
+    
     const { marginX, marginY } = resolveDraftMargins(current, comicPrefs);
     const { gutterX, gutterY } = resolveDraftGutters(current);
     const readingDirection = resolveReadingDirection(current, comicPrefs);
@@ -1968,41 +1376,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const gx = current.gutterPx / Math.max(1, current.width);
     const gy = current.gutterPx / Math.max(1, current.height);
     const isPrepend = scope === 'left' || scope === 'top';
-    if (current.creationMode === 'ai-page') {
-      const fresh: ComicAiGuidePanel[] = template.panels.map((p, idx) => {
-        const pts = remapNormalizedPointsToScope(p.points, scope, gx, gy);
-        const box = getPanelBoundingBox(pts, 1, 1);
-        return {
-          id: createUuid(),
-          label: p.name || `第 ${idx + 1} 格`,
-          summary: '',
-          x: box.minX,
-          y: box.minY,
-          width: box.width,
-          height: box.height,
-          points: pts,
-          ...(p.bleed ? { bleed: true } : {}),
-          ...(p.inset ? { inset: true } : {}),
-          ...(p.borderless || p.borderWidth === 0 ? { borderless: true } : {}),
-          ...(p.speedlines ? { speedlines: true } : {}),
-          ...(typeof p.fillColor === 'string' && p.fillColor.trim() ? { fillColor: p.fillColor.trim() } : {}),
-          ...(p.meta && typeof p.meta === 'object' && !Array.isArray(p.meta) ? { meta: p.meta } : {}),
-        };
-      });
-      const preserved = scope === 'full'
-        ? []
-        : current.aiPage.guidePanels.filter(gp => !isPointInTemplateScope(gp.x + gp.width / 2, gp.y + gp.height / 2, scope));
-      const nextGuides = isPrepend ? [...fresh, ...preserved] : [...preserved, ...fresh];
-      return {
-        ...current,
-        aiPage: {
-          ...current.aiPage,
-          targetPanelCount: Math.max(1, Math.min(COMIC_PANEL_SOFT_MAX, nextGuides.length)),
-          guidePanels: nextGuides,
-          showGuideOverlay: true,
-        },
-      };
-    }
+    
     const freshPanels = instantiateCustomTemplatePanels(template).map(p => ({
       ...p,
       points: remapNormalizedPointsToScope(p.points, scope, gx, gy),
@@ -2020,11 +1394,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleApplyTemplate = useCallback(async (templateId: string, scope: ComicTemplateScope = 'full') => {
     const template = COMIC_LAYOUT_TEMPLATES.find(item => item.id === templateId);
     if (!template) return;
-    if (draft.creationMode === 'ai-page') {
-      applyDraftChange(current => applyBuiltinTemplateToDraft(current, templateId, scope), true);
-      notify(t('已套用「{0}」为 AI 整页构图引导区', [template.label]));
-      return;
-    }
     const affectedHasImages = draft.panels.some(p => {
       if (!p.image?.url) return false;
       const b = getPanelBoundingBox(p.points, 1, 1);
@@ -2040,26 +1409,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     applyDraftChange(current => applyBuiltinTemplateToDraft(current, templateId, scope), true);
     setSelection(null);
-  }, [applyBuiltinTemplateToDraft, applyDraftChange, confirmAction, draft.creationMode, draft.panels, notify]);
+  }, [applyBuiltinTemplateToDraft, applyDraftChange, confirmAction, draft.panels, notify]);
 
   const collectCurrentTemplatePanels = useCallback((current: ComicPageDraft): ComicTemplatePanelInput[] => {
-    if (current.creationMode === 'ai-page') {
-      return current.aiPage.guidePanels.map((gp, idx): ComicTemplatePanelInput => ({
-        name: gp.label || `第 ${idx + 1} 格`,
-        points: gp.points && gp.points.length >= 3
-          ? gp.points.map(pt => ({ x: pt.x, y: pt.y }))
-          : rectToPolygon(gp.x, gp.y, gp.width, gp.height),
-        rotation: 0,
-        zIndex: idx + 1,
-        borderWidth: gp.borderless ? 0 : 3,
-        ...(gp.bleed ? { bleed: true } : {}),
-        ...(gp.inset ? { inset: true } : {}),
-        ...(gp.borderless ? { borderless: true } : {}),
-        ...(gp.speedlines ? { speedlines: true } : {}),
-        ...(gp.fillColor ? { fillColor: gp.fillColor } : {}),
-        ...(gp.meta && typeof gp.meta === 'object' && !Array.isArray(gp.meta) ? { meta: gp.meta } : {}),
-      }));
-    }
     return current.panels.map((panel): ComicTemplatePanelInput => ({
       ...panel,
       ...(panel.borderWidth === 0 ? { borderless: true } : {}),
@@ -2092,11 +1444,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleApplyCustomTemplate = useCallback(async (templateId: string, scope: ComicTemplateScope = 'full') => {
     const template = customTemplates.find(item => item.id === templateId);
     if (!template) return;
-    if (draft.creationMode === 'ai-page') {
-      applyDraftChange(current => applyCustomTemplateToDraft(current, template, scope), true);
-      notify(t('已套用自定义模板「{0}」为 AI 参考分镜格', [template.label]));
-      return;
-    }
     const affectedHasImages = draft.panels.some(p => {
       if (!p.image?.url) return false;
       const b = getPanelBoundingBox(p.points, 1, 1);
@@ -2112,7 +1459,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     applyDraftChange(current => applyCustomTemplateToDraft(current, template, scope), true);
     setSelection(null);
-  }, [applyCustomTemplateToDraft, applyDraftChange, confirmAction, customTemplates, draft.creationMode, draft.panels, notify]);
+  }, [applyCustomTemplateToDraft, applyDraftChange, confirmAction, customTemplates, draft.panels, notify]);
 
   const handleRenameCustomTemplate = useCallback((templateId: string, label: string) => {
     const trimmed = label.trim();
@@ -2200,6 +1547,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleApplyStyleChain = useCallback((chain: PromptChain) => {
     const skippedCharacters = (chain.params?.characters || []).filter(c => c.enabled !== false && c.prompt.trim()).length;
     const referenceCaps = resolveComicReferenceCapabilities(draftRef.current.v5Model);
+    const target = draftRef.current;
+    const hasExistingOverrides = Boolean(
+      target.globalBasePrompt.trim()
+      || target.globalNegativePrompt.trim()
+      || (target.characterReferences?.slots?.length ?? 0) > 0
+      || (target.vibes?.slots?.length ?? 0) > 0,
+    );
     applyDraftChange(current => ({
       ...current,
       styleChainId: chain.id,
@@ -2209,9 +1563,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       vibes: referenceCaps.vibe && chain.params?.vibes ? structuredClone(chain.params.vibes) : undefined,
     }), true);
     notify(
-      skippedCharacters > 0
+      `${skippedCharacters > 0
         ? t('已载入风格串「{0}」（已自动剔除 {1} 个独立角色）', [chain.name, skippedCharacters])
-        : t('已载入风格串「{0}」', [chain.name]),
+        : t('已载入风格串「{0}」', [chain.name])}${hasExistingOverrides ? t('，已覆盖原提示词与参考（Ctrl+Z 可撤销）') : ''}`,
     );
   }, [applyDraftChange, notify]);
 
@@ -2242,310 +1596,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }, true);
   }, [applyDraftChange]);
 
-  const handleImportImageLayer = useCallback(async (fileOrFiles: File | File[], options: { saveToLibrary?: boolean } = {}) => {
-    const files = (Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles]).filter(Boolean);
-    if (files.length === 0) return;
-
-    const shouldSaveToLibrary = options.saveToLibrary !== false;
-    let currentDraft = draft;
-    let lastAddedId: string | null = null;
-    let addedCount = 0;
-
-    for (const file of files) {
-      try {
-        let url = '';
-        let assetId: string | undefined;
-        let naturalWidth = 512;
-        let naturalHeight = 512;
-        let cleanName = file.name.replace(/\.[^.]+$/, '') || t('导入图片');
-
-        if (shouldSaveToLibrary) {
-          const uploaded = await uploadComicAsset(file, 'image');
-          setCustomAssets(uploaded.assets);
-          url = uploaded.asset.url;
-          assetId = uploaded.asset.id;
-          naturalWidth = uploaded.asset.width || 512;
-          naturalHeight = uploaded.asset.height || 512;
-          cleanName = uploaded.asset.name || cleanName;
-        } else {
-          const [dataUrl, dims] = await Promise.all([
-            readImageFileAsDataUrl(file),
-            readImageFileDimensions(file),
-          ]);
-          if (!dataUrl) continue;
-          url = dataUrl;
-          naturalWidth = dims.width;
-          naturalHeight = dims.height;
-        }
-
-        const box = computeNormalizedAssetBox(naturalWidth, naturalHeight, currentDraft.width, currentDraft.height, 0.55);
-        const res = createImageLayerInDraft(currentDraft, {
-          name: cleanName,
-          url,
-          width: box.width,
-          height: box.height,
-          assetId,
-          naturalWidth,
-          naturalHeight,
-          lockAspect: true,
-        });
-        currentDraft = res.draft;
-        lastAddedId = res.imageItem.id;
-        addedCount += 1;
-      } catch (error) {
-        notify(error instanceof Error ? error.message : t('导入图片图层失败'), 'error');
-      }
-    }
-
-    if (addedCount > 0 && lastAddedId) {
-      applyDraftChange(() => currentDraft, true);
-      handleSelectWithTab({ kind: 'image', id: lastAddedId });
-      notify(addedCount === 1
-        ? t('已导入图片图层')
-        : t('已导入 {0} 张图片图层', [addedCount]));
-    }
-  }, [applyDraftChange, draft, handleSelectWithTab, notify]);
-
-  const handleUploadCustomAssets = useCallback(async (
-    files: File[],
-    kind: ComicCustomAssetKind,
-    options?: { insertToCanvas?: boolean; applyToSelectedBubble?: boolean },
-  ) => {
-    if (files.length === 0) return;
-    const { imported, failed, assets } = await uploadComicAssetsBatch(files, kind);
-    setCustomAssets(assets);
-
-    if (imported.length > 0) {
-      const first = imported[0];
-      if (kind === 'bubble') {
-        if (options?.applyToSelectedBubble && selection?.kind === 'bubble') {
-          const targetBubble = draft.bubbles.find(b => b.id === selection.id);
-          const box = computeNormalizedAssetBox(
-            first.width || 512,
-            first.height || 360,
-            draft.width,
-            draft.height,
-            Math.max(targetBubble?.width || 0.28, targetBubble?.height || 0.22),
-          );
-          applyDraftChange(cur => ({
-            ...cur,
-            bubbles: cur.bubbles.map(b => b.id === selection.id ? {
-              ...b,
-              customAssetId: first.id,
-              customImageUrl: first.url,
-              hasTail: false,
-              width: box.width,
-              height: box.height,
-            } : b),
-          }), true);
-        } else if (options?.insertToCanvas) {
-          const box = computeNormalizedAssetBox(first.width || 512, first.height || 360, draft.width, draft.height, 0.3);
-          const created: ComicBubbleItem = {
-            id: createUuid(),
-            shape: defaultBubbleShape,
-            customAssetId: first.id,
-            customImageUrl: first.url,
-            x: 0.45 + (draft.bubbles.length % 3) * 0.06,
-            y: 0.32 + (draft.bubbles.length % 3) * 0.08,
-            width: box.width,
-            height: box.height,
-            hasTail: false,
-            tailX: 0.52,
-            tailY: 0.45,
-            text: '输入台词…',
-            writingMode: defaultBubbleWritingMode,
-            fontFamily: defaultFontId || undefined,
-            fontSize: 22,
-            textColor: '#111827',
-            fillColor: '#ffffff',
-            strokeColor: '#111827',
-            strokeWidth: 3,
-            rotation: 0,
-          };
-          applyDraftChange(cur => ({ ...cur, bubbles: [...cur.bubbles, created] }), true);
-          handleSelectWithTab({ kind: 'bubble', id: created.id });
-        }
-      } else if ((kind === 'image' || kind === 'frame') && options?.insertToCanvas) {
-        let nextDraft = draft;
-        let lastId: string | null = null;
-        for (const asset of imported) {
-          const isFrame = kind === 'frame';
-          const box = isFrame
-            ? { width: 1, height: 1 }
-            : computeNormalizedAssetBox(asset.width || 512, asset.height || 512, nextDraft.width, nextDraft.height, 0.48);
-          const res = createImageLayerInDraft(nextDraft, {
-            name: asset.name,
-            url: asset.url,
-            x: 0.5,
-            y: 0.5,
-            width: box.width,
-            height: box.height,
-            assetId: asset.id,
-            naturalWidth: asset.width,
-            naturalHeight: asset.height,
-            lockAspect: !isFrame,
-          });
-          nextDraft = res.draft;
-          lastId = res.imageItem.id;
-        }
-        applyDraftChange(() => nextDraft, true);
-        if (lastId) handleSelectWithTab({ kind: 'image', id: lastId });
-      }
-      notify(imported.length === 1
-        ? t('已保存至素材库「{0}」', [first.name])
-        : t('已导入 {0} 个素材至素材库', [imported.length]));
-    }
-    if (failed.length > 0) {
-      notify(t('{0} 个文件导入失败：{1}', [failed.length, failed[0].error]), 'error');
-    }
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, defaultFontId, draft, handleSelectWithTab, notify, selection]);
-
-  const handleInsertCustomAsset = useCallback((asset: ComicCustomAsset, targetBubbleId?: string) => {
-    if (asset.kind === 'bubble') {
-      const box = computeNormalizedAssetBox(asset.width || 512, asset.height || 360, draft.width, draft.height, 0.3);
-      if (targetBubbleId) {
-        applyDraftChange(cur => ({
-          ...cur,
-          bubbles: cur.bubbles.map(b => b.id === targetBubbleId ? {
-            ...b,
-            customAssetId: asset.id,
-            customImageUrl: asset.url,
-            hasTail: false,
-            width: box.width,
-            height: box.height,
-          } : b),
-        }), true);
-        return;
-      }
-      const created: ComicBubbleItem = {
-        id: createUuid(),
-        shape: defaultBubbleShape,
-        customAssetId: asset.id,
-        customImageUrl: asset.url,
-        x: 0.45 + (draft.bubbles.length % 3) * 0.06,
-        y: 0.30 + (draft.bubbles.length % 3) * 0.08,
-        width: box.width,
-        height: box.height,
-        hasTail: false,
-        tailX: 0.55,
-        tailY: 0.45,
-        text: '输入台词…',
-        writingMode: defaultBubbleWritingMode,
-        fontFamily: defaultFontId || (fontCatalog.fonts.find(f => f.installed)?.id || fontCatalog.customFonts[0]?.id || 'comic-sans'),
-        fontSize: 22,
-        textColor: '#111827',
-        fillColor: '#ffffff',
-        strokeColor: '#111827',
-        strokeWidth: 3,
-        rotation: 0,
-      };
-      applyDraftChange(cur => ({ ...cur, bubbles: [...cur.bubbles, created] }), true);
-      handleSelectWithTab({ kind: 'bubble', id: created.id });
-      return;
-    }
-
-    const isFrame = asset.kind === 'frame';
-    const box = isFrame
-      ? { width: 1, height: 1 }
-      : computeNormalizedAssetBox(asset.width || 512, asset.height || 512, draft.width, draft.height, 0.48);
-    const res = createImageLayerInDraft(draft, {
-      name: asset.name,
-      url: asset.url,
-      x: 0.5,
-      y: 0.5,
-      width: box.width,
-      height: box.height,
-      assetId: asset.id,
-      naturalWidth: asset.width,
-      naturalHeight: asset.height,
-      lockAspect: !isFrame,
-    });
-    applyDraftChange(() => res.draft, true);
-    handleSelectWithTab({ kind: 'image', id: res.imageItem.id });
-    if (isFrame) notify(t('已套用透明底漫画框「{0}」', [asset.name]));
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, defaultFontId, draft, fontCatalog.customFonts, fontCatalog.fonts, handleSelectWithTab, notify]);
-
-  const handleRenameCustomAsset = useCallback(async (id: string, name: string) => {
-    try {
-      const assets = await renameComicAsset(id, name);
-      setCustomAssets(assets);
-      notify(t('已重命名素材'));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('重命名素材失败'), 'error');
-    }
-  }, [notify]);
-
-  const handleUpdateCustomAsset = useCallback(async (id: string, patch: ComicCustomAssetMetadataPatch) => {
-    try {
-      const assets = await updateComicAsset(id, patch);
-      setCustomAssets(assets);
-      notify(t('已更新素材信息'));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('更新素材失败'), 'error');
-    }
-  }, [notify]);
-
-  const handleDeleteCustomAsset = useCallback(async (id: string) => {
-    try {
-      const assets = await deleteComicAsset(id);
-      setCustomAssets(assets);
-      if (defaultCustomBubbleAssetId === id) setDefaultCustomBubbleAssetId(null);
-      notify(t('已移除素材'));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('删除素材失败'), 'error');
-    }
-  }, [defaultCustomBubbleAssetId, notify]);
-
-  const handleApplyTemporaryBubbleImage = useCallback(async (bubbleId: string, file: File) => {
-    try {
-      const [dataUrl, dims] = await Promise.all([
-        readImageFileAsDataUrl(file),
-        readImageFileDimensions(file),
-      ]);
-      if (!dataUrl) return;
-      const box = computeNormalizedAssetBox(dims.width, dims.height, draft.width, draft.height, 0.3);
-      applyDraftChange(cur => ({
-        ...cur,
-        bubbles: cur.bubbles.map(b => b.id === bubbleId ? {
-          ...b,
-          customAssetId: undefined,
-          customImageUrl: dataUrl,
-          hasTail: false,
-          width: box.width,
-          height: box.height,
-        } : b),
-      }), true);
-      notify(t('已替换为临时自定义气泡'));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('读取气泡图片失败'), 'error');
-    }
-  }, [applyDraftChange, draft.height, draft.width, notify]);
-
-  const handleSaveImageLayerToLibrary = useCallback(async (imgLayer: ComicImageLayerItem) => {
-    if (!imgLayer.url.startsWith('data:')) return;
-    try {
-      const resp = await fetch(imgLayer.url);
-      const blob = await resp.blob();
-      const ext = blob.type.includes('svg') ? 'svg' : blob.type.includes('webp') ? 'webp' : blob.type.includes('gif') ? 'gif' : 'png';
-      const file = new File([blob], `${imgLayer.name || 'image'}.${ext}`, { type: blob.type || 'image/png' });
-      const { asset, assets } = await uploadComicAsset(file, 'image', { name: imgLayer.name });
-      setCustomAssets(assets);
-      applyDraftChange(cur => ({
-        ...cur,
-        imageLayers: (cur.imageLayers || []).map(item => item.id === imgLayer.id ? {
-          ...item,
-          url: asset.url,
-          assetId: asset.id,
-          naturalWidth: asset.width ?? item.naturalWidth,
-          naturalHeight: asset.height ?? item.naturalHeight,
-        } : item),
-      }), true);
-      notify(t('已保存到自定义图片库'));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('保存素材失败'), 'error');
-    }
-  }, [applyDraftChange, notify]);
-
   const handleDuplicateBubble = useCallback((bubbleId: string) => {
     const source = draft.bubbles.find(b => b.id === bubbleId);
     if (!source) return;
@@ -2567,8 +1617,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (!selection) return;
     if (selection.kind === 'panel') {
       handleDuplicatePanel(selection.id);
-    } else if (selection.kind === 'guide-panel') {
-      handleDuplicateGuidePanel(selection.id);
     } else if (selection.kind === 'bubble') {
       handleDuplicateBubble(selection.id);
     } else if (selection.kind === 'text') {
@@ -2582,19 +1630,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       };
       applyDraftChange(cur => ({ ...cur, texts: [...cur.texts, clone] }), true);
       handleSelectWithTab({ kind: 'text', id: clone.id });
-    } else if (selection.kind === 'sticker') {
-      const source = draft.stickers.find(item => item.id === selection.id);
-      if (!source) return;
-      const clone: ComicStickerItem = {
-        ...structuredClone(source),
-        id: createUuid(),
-        x: Math.min(0.95, source.x + 0.03),
-        y: Math.min(0.95, source.y + 0.03),
-      };
-      applyDraftChange(cur => ({ ...cur, stickers: [...cur.stickers, clone] }), true);
-      handleSelectWithTab({ kind: 'sticker', id: clone.id });
     }
-  }, [applyDraftChange, draft.stickers, draft.texts, handleDuplicateBubble, handleDuplicateGuidePanel, handleDuplicatePanel, handleSelectWithTab, selection]);
+  }, [applyDraftChange, draft.texts, handleDuplicateBubble, handleDuplicatePanel, handleSelectWithTab, selection]);
 
   // 键盘快捷键：Ctrl+S 保存、Undo/Redo、Ctrl+J 复制、Ctrl+0 适应屏幕、Delete 删除、Esc 退出、Shift+R 叠框、核心工具单键快切
   useEffect(() => {
@@ -2650,7 +1687,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         setDrawPanelAsOverlay(false);
         setActiveTool('select');
         setSelection(null);
-        setInpaintDraft(null);
+        return;
+      }
+      if (event.key === '[' || event.key === ']') {
+        event.preventDefault();
+        setBrushSize(cur => Math.max(4, Math.min(64, cur + (event.key === ']' ? 2 : -2))));
         return;
       }
       if (!event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -2673,45 +1714,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [fitCanvasToViewport, handleDeleteSelection, handleDuplicateSelection, handleRedo, handleSaveNow, handleUndo, selection]);
-
-  // 支持在漫画工作台直接 Ctrl+V 粘贴剪贴板图片（保留透明 PNG 通道）
-  useEffect(() => {
-    const onPaste = (event: ClipboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
-        return;
-      }
-      const items = event.clipboardData?.items;
-      if (!items) return;
-      const imageFiles: File[] = [];
-      for (const item of Array.from(items)) {
-        if (item.kind === 'file' && item.type.startsWith('image/')) {
-          const file = item.getAsFile();
-          if (file) imageFiles.push(file);
-        }
-      }
-      if (imageFiles.length === 0) return;
-      event.preventDefault();
-      void handleImportImageLayer(imageFiles);
-    };
-    window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
-  }, [handleImportImageLayer]);
-
-  const handleUpdateImageLayer = useCallback((id: string, updater: (item: ComicImageLayerItem) => ComicImageLayerItem, commit = true) => {
-    applyDraftChange(cur => ({
-      ...cur,
-      imageLayers: (cur.imageLayers || []).map(item => (item.id === id ? updater(item) : item)),
-    }), commit);
-  }, [applyDraftChange]);
-
-  const handleDeleteImageLayer = useCallback((id: string) => {
-    applyDraftChange(cur => ({
-      ...cur,
-      imageLayers: (cur.imageLayers || []).filter(item => item.id !== id),
-    }), true);
-    setSelection(null);
-  }, [applyDraftChange]);
 
   const preferredMangaFontId = useMemo(() => {
     if (defaultFontId) {
@@ -2816,22 +1818,15 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [notify]);
 
   const handleAddBubbleAt = useCallback((pt: ComicPoint) => {
-    const customBubble = defaultCustomBubbleAssetId
-      ? customAssets.find(a => a.id === defaultCustomBubbleAssetId && a.kind === 'bubble')
-      : undefined;
     const shapeMeta = getBubbleShapeMeta(defaultBubbleShape);
-    const box = customBubble
-      ? computeNormalizedAssetBox(customBubble.width || 512, customBubble.height || 360, draft.width, draft.height, 0.3)
-      : { width: 0.28, height: 0.15 };
     const created: ComicBubbleItem = {
       id: createUuid(),
       shape: defaultBubbleShape,
-      ...(customBubble ? { customAssetId: customBubble.id, customImageUrl: customBubble.url } : {}),
       x: pt.x,
       y: pt.y,
-      width: box.width,
-      height: box.height,
-      hasTail: customBubble ? false : shapeMeta.supportsTail,
+      width: 0.28,
+      height: 0.15,
+      hasTail: shapeMeta.supportsTail,
       tailX: Math.min(0.95, pt.x + 0.08),
       tailY: Math.min(0.95, pt.y + 0.12),
       text: '输入台词…',
@@ -2847,7 +1842,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     applyDraftChange(cur => ({ ...cur, bubbles: [...cur.bubbles, created] }), true);
     handleSelectWithTab({ kind: 'bubble', id: created.id });
     setActiveTool('select');
-  }, [applyDraftChange, customAssets, defaultBubbleShape, defaultBubbleWritingMode, defaultCustomBubbleAssetId, draft.height, draft.width, handleSelectWithTab, preferredMangaFontId]);
+  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, handleSelectWithTab, preferredMangaFontId]);
 
   const handleAddTextAt = useCallback((pt: ComicPoint) => {
     const created: ComicTextItem = {
@@ -2868,151 +1863,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setActiveTool('select');
   }, [applyDraftChange, defaultFontId, fontCatalog.fonts, handleSelectWithTab, preferredMangaFontId]);
 
-  const handleAddStickerAt = useCallback((pt: ComicPoint) => {
-    const created: ComicStickerItem = {
-      id: createUuid(),
-      kind: defaultStickerKind,
-      x: pt.x,
-      y: pt.y,
-      width: defaultStickerKind === 'speedlines' ? 0.42 : 0.14,
-      height: defaultStickerKind === 'speedlines' ? 0.42 : 0.14,
-      rotation: 0,
-      color: defaultStickerKind === 'anger' || defaultStickerKind === 'heart' ? '#ef4444' : '#111827',
-      opacity: 1,
-    };
-    applyDraftChange(cur => ({ ...cur, stickers: [...cur.stickers, created] }), true);
-    handleSelectWithTab({ kind: 'sticker', id: created.id });
-    setActiveTool('select');
-  }, [applyDraftChange, defaultStickerKind, handleSelectWithTab]);
-
-  // 估算当前活跃分镜格费用与 AI 整页总费用（用于底部生成栏展示）
-  const selectedPanelForCost = (selection?.kind === 'panel'
+  // 估算当前选中分镜格费用（单格页面直接视为唯一满页格）
+  const selectedPanelForCost = selection?.kind === 'panel'
     ? draft.panels.find(p => p.id === selection.id)
     : selection?.kind === 'panel-anchor'
       ? draft.panels.find(p => p.id === selection.panelId)
-      : undefined) || draft.panels[0];
+      : draft.panels.length === 1
+        ? draft.panels[0]
+        : undefined;
   const estimatedCost = useMemo(() => {
     if (!selectedPanelForCost) return 0;
-    const compiled = buildComicPanelGenerationInput(draft, selectedPanelForCost, { assetLookup });
+    const compiled = buildComicPanelGenerationInput(draft, selectedPanelForCost);
     const isOpus = (novelaiSubscription.info?.tier ?? 3) >= 3;
     const exhausted = novelaiSubscription.info?.usage?.isNegative === true;
     return estimateV45GenerationCost(compiled.params, isOpus, exhausted);
-  }, [assetLookup, draft, selectedPanelForCost, novelaiSubscription.info]);
-
-  const aiZonePlan = useMemo(() => planComicAiZones(draft), [draft]);
-  const aiEstimatedCost = useMemo(() => {
-    const opusTier = novelaiSubscription.info?.tier ?? 3;
-    const isOpus = opusTier >= 3;
-    const exhausted = novelaiSubscription.info?.usage?.isNegative === true;
-    const lockCfg = resolveLayoutLockConfig(draft);
-    const lockOp = 'inpaint' as const;
-    return aiZonePlan.zones.reduce((sum, zone) => {
-      const compiled = buildAiPageZoneRequest(draft, zone, aiZonePlan.zones.length, { assetLookup });
-      if (lockCfg.enabled) {
-        return sum + estimateImageEditCost(
-          compiled.params,
-          lockOp,
-          lockCfg.strength,
-          false,
-          opusTier,
-          exhausted,
-          { width: zone.resolution.width, height: zone.resolution.height },
-        );
-      }
-      return sum + estimateV45GenerationCost(compiled.params, isOpus, exhausted);
-    }, 0);
-  }, [aiZonePlan, assetLookup, draft, novelaiSubscription.info]);
-
-  const handleUpdateAiPage = useCallback((updater: (aiPage: ComicAiPagePlan) => ComicAiPagePlan, commit = true) => {
-    applyDraftChange(current => (current.id === draft.id ? {
-      ...current,
-      aiPage: updater(current.aiPage),
-    } : current), commit);
-  }, [applyDraftChange, draft.id]);
-
-  const handleMoveAiAnchor = useCallback((anchorId: string, x: number, y: number, commit = false) => {
-    handleUpdateAiPage(cur => ({
-      ...cur,
-      anchors: cur.anchors.map(a => a.id === anchorId ? { ...a, x, y } : a),
-    }), commit);
-  }, [handleUpdateAiPage]);
-
-  const handleUpdateAiAnchor = useCallback((anchorId: string, updater: (anchor: ComicAnchor) => ComicAnchor, commit = true) => {
-    handleUpdateAiPage(cur => ({
-      ...cur,
-      anchors: cur.anchors.map(a => a.id === anchorId ? updater(a) : a),
-    }), commit);
-  }, [handleUpdateAiPage]);
-
-  const handleDeleteAiAnchor = useCallback((anchorId: string) => {
-    handleUpdateAiPage(cur => ({
-      ...cur,
-      anchors: cur.anchors.filter(a => a.id !== anchorId),
-    }), true);
-    setSelection(cur => (cur?.kind === 'ai-anchor' && cur.id === anchorId ? null : cur));
-  }, [handleUpdateAiPage]);
-
-  const handleUpdateGuidePanel = useCallback((
-    guideId: string,
-    patch: { x: number; y: number; width: number; height: number },
-    commit = false,
-  ) => {
-    handleUpdateAiPage(cur => ({
-      ...cur,
-      guidePanels: cur.guidePanels.map(gp => {
-        if (gp.id !== guideId) return gp;
-        // 若引导格已斜切为多边形，移动或缩放时按比例同步映射顶点，保持斜切形态不丢
-        if (gp.points && gp.points.length >= 3) {
-          const oldW = Math.max(1e-4, gp.width);
-          const oldH = Math.max(1e-4, gp.height);
-          const nextPoints = gp.points.map(pt => ({
-            x: Math.round((patch.x + ((pt.x - gp.x) / oldW) * patch.width) * 1000) / 1000,
-            y: Math.round((patch.y + ((pt.y - gp.y) / oldH) * patch.height) * 1000) / 1000,
-          }));
-          return { ...gp, ...patch, points: nextPoints };
-        }
-        return { ...gp, ...patch };
-      }),
-    }), commit);
-  }, [handleUpdateAiPage]);
-
-  const handleUpdateGuidePanelPoints = useCallback((
-    guideId: string,
-    points: ComicPoint[],
-    commit = false,
-  ) => {
-    const b = getPanelBoundingBox(points, 1, 1);
-    const roundedPts = points.map(pt => ({
-      x: Math.round(pt.x * 10000) / 10000,
-      y: Math.round(pt.y * 10000) / 10000,
-    }));
-    handleUpdateAiPage(cur => ({
-      ...cur,
-      guidePanels: cur.guidePanels.map(gp => (
-        gp.id === guideId
-          ? {
-            ...gp,
-            x: Math.round(b.minX * 1000) / 1000,
-            y: Math.round(b.minY * 1000) / 1000,
-            width: Math.round(b.width * 1000) / 1000,
-            height: Math.round(b.height * 1000) / 1000,
-            points: roundedPts,
-          }
-          : gp
-      )),
-    }), commit);
-  }, [handleUpdateAiPage]);
-
-  const handleUpdateBreakoutZone = useCallback((
-    zoneId: string,
-    patch: { x: number; y: number; width: number; height: number },
-    commit = false,
-  ) => {
-    handleUpdateAiPage(cur => ({
-      ...cur,
-      breakoutZones: (cur.breakoutZones || []).map(bz => (bz.id === zoneId ? { ...bz, ...patch } : bz)),
-    }), commit);
-  }, [handleUpdateAiPage]);
+  }, [draft, selectedPanelForCost, novelaiSubscription.info]);
 
   const handleWheelScalePanelImage = useCallback((panelId: string, delta: number) => {
     handleUpdatePanel(panelId, panel => {
@@ -3022,400 +1887,27 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }, false);
   }, [handleUpdatePanel]);
 
-  const handleInitAiFromTemplate = useCallback(() => {
-    const nextGuides = buildGuidePanelsForCount(
-      draft.aiPage.targetPanelCount || 4,
-      draft.gutterPx,
-      draft.width,
-      draft.height,
-    );
-    handleUpdateAiPage(cur => ({
-      ...cur,
-      guidePanels: nextGuides,
-      showGuideOverlay: true,
-    }), true);
-    notify(t('已按 {0} 格重置 AI 构图引导区', [nextGuides.length]));
-  }, [draft.aiPage.targetPanelCount, draft.gutterPx, draft.height, draft.width, handleUpdateAiPage, notify]);
-
-  const applyStoryboardToDraft = useCallback((
-    current: ComicPageDraft,
-    planned: {
-      title?: string;
-      layoutHint?: string;
-      storyPrompt?: string;
-      guidePanels?: ComicAiGuidePanel[];
-      anchors?: ComicAnchor[];
-      bubbles?: ComicBubbleItem[];
-    },
-    options: {
-      preserveExistingGuides?: boolean;
-      replaceExisting?: boolean;
-      switchToAiPage?: boolean;
-    } = {},
-  ): {
-    nextDraft: ComicPageDraft;
-    nextGuides: ComicAiGuidePanel[];
-    nextAnchors: ComicAnchor[];
-    nextBubbles: ComicBubbleItem[];
-  } => {
-    const replaceExisting = options.replaceExisting !== false;
-    const rawGuides = Array.isArray(planned.guidePanels) ? planned.guidePanels : [];
-    const nextGuides: ComicAiGuidePanel[] = rawGuides.map((gp, idx) => {
-      const prev = options.preserveExistingGuides ? current.aiPage.guidePanels[idx] : undefined;
-      const mergedPoints = (gp.points && gp.points.length >= 3) ? gp.points : prev?.points;
-      const pointsChanged = guidePointsDiffer(prev?.points, gp.points);
-      const mergedBleed = gp.bleed !== undefined ? gp.bleed : prev?.bleed;
-      const mergedInset = gp.inset !== undefined ? gp.inset : prev?.inset;
-      const mergedBorderless = gp.borderless !== undefined ? gp.borderless : prev?.borderless;
-      const mergedSpeedlines = gp.speedlines !== undefined ? gp.speedlines : prev?.speedlines;
-      const mergedFillColor = gp.fillColor || prev?.fillColor;
-      const mergedMeta = (prev?.meta || gp.meta) ? { ...(prev?.meta || {}), ...(gp.meta || {}) } : undefined;
-      const mergedCustomAssetId = gp.customAssetId || prev?.customAssetId;
-      const mergedAiPromptTags = gp.aiPromptTags || prev?.aiPromptTags;
-      const mergedAiDescription = gp.aiDescription || prev?.aiDescription;
-      return {
-        ...withoutStaleBleedCarved(prev, pointsChanged),
-        ...gp,
-        id: prev?.id || gp.id || createUuid(),
-        visualNote: gp.visualNote ?? prev?.visualNote ?? '',
-        ...(mergedPoints ? { points: mergedPoints } : {}),
-        ...(mergedBleed !== undefined ? { bleed: mergedBleed } : {}),
-        ...(mergedInset !== undefined ? { inset: mergedInset } : {}),
-        ...(mergedBorderless !== undefined ? { borderless: mergedBorderless } : {}),
-        ...(mergedSpeedlines !== undefined ? { speedlines: mergedSpeedlines } : {}),
-        ...(mergedFillColor ? { fillColor: mergedFillColor } : {}),
-        ...(mergedCustomAssetId ? { customAssetId: mergedCustomAssetId } : {}),
-        ...(mergedAiPromptTags ? { aiPromptTags: mergedAiPromptTags } : {}),
-        ...(mergedAiDescription ? { aiDescription: mergedAiDescription } : {}),
-        ...(mergedMeta ? { meta: mergedMeta } : {}),
-      };
-    });
-    const nextAnchors: ComicAnchor[] = Array.isArray(planned.anchors) ? planned.anchors : [];
-    const hasBubblesInput = Array.isArray(planned.bubbles);
-    const nextBubbles: ComicBubbleItem[] = hasBubblesInput ? planned.bubbles! : [];
-
-    const mergedGuides = nextGuides.length > 0
-      ? (replaceExisting ? nextGuides : [...current.aiPage.guidePanels, ...nextGuides])
-      : current.aiPage.guidePanels;
-    const mergedAnchors = planned.anchors !== undefined
-      ? (replaceExisting ? nextAnchors : [...current.aiPage.anchors, ...nextAnchors])
-      : current.aiPage.anchors;
-    const mergedBubbles = hasBubblesInput
-      ? (replaceExisting ? nextBubbles : [...current.bubbles, ...nextBubbles])
-      : current.bubbles;
-
-    const nextDraft: ComicPageDraft = {
-      ...current,
-      ...(options.switchToAiPage ? { creationMode: 'ai-page' as const } : {}),
-      title: planned.title && (!current.title || current.title === '未命名漫画页' || options.switchToAiPage)
-        ? planned.title
-        : current.title,
-      bubbles: mergedBubbles,
-      aiPage: {
-        ...current.aiPage,
-        ...(planned.storyPrompt !== undefined ? { storyPrompt: planned.storyPrompt } : {}),
-        layoutHint: planned.layoutHint || current.aiPage.layoutHint,
-        guidePanels: mergedGuides,
-        ...(nextGuides.length > 0 ? { targetPanelCount: Math.max(1, Math.min(COMIC_PANEL_SOFT_MAX, mergedGuides.length)) } : {}),
-        anchors: mergedAnchors,
-        showGuideOverlay: true,
-      },
-    };
-    return { nextDraft, nextGuides, nextAnchors, nextBubbles };
-  }, []);
-
-  const storyboardBusy = useRef(false);
-  const storyboardReceipt = useRef<{
-    operationId: string;
-    aiPage: ComicAiPagePlan;
-    result: {
-      pageId: string;
-      model?: string;
-      source?: string;
-      panels: Pick<ComicAiGuidePanel, 'id' | 'label' | 'summary' | 'visualNote'>[];
-      anchors: { id: string; kind: string; label: string }[];
-    };
-  } | null>(null);
-  const handlePlanAiStoryboard = async (args: Record<string, unknown> = {}, signal?: AbortSignal) => {
-    if (args.pageId !== undefined && args.pageId !== draft.id) throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
-    const last = storyboardReceipt.current;
-    if (typeof args.operationId === 'string' && last && last.operationId === args.operationId && last.result.pageId === draft.id) {
-      if (last.aiPage !== draftRef.current.aiPage) throw new Error('此请求已完成，分镜随后有修改，请读取当前漫画页');
-      return last.result;
-    }
-    const story = args.storyPrompt ?? draft.aiPage.storyPrompt;
-    if (typeof story !== 'string' || !story.trim()) throw new Error(t('请先输入本页剧情描述'));
-    const requestedCount = args.targetPanelCount;
-    if (requestedCount !== undefined && (typeof requestedCount !== 'number' || !Number.isInteger(requestedCount) || requestedCount < 2 || requestedCount > 8)) {
-      throw new Error('自由编排支持 2 至 8 格');
-    }
-    let guides = draft.aiPage.guidePanels;
-    if (args.templateId !== undefined) {
-      if (typeof args.templateId !== 'string') throw new Error('请选择已有分镜模板');
-      const preset = COMIC_LAYOUT_TEMPLATES.find(item => item.id === args.templateId);
-      const custom = customTemplates.find(item => item.id === args.templateId);
-      const gx = draft.gutterPx / Math.max(1, draft.width);
-      const gy = draft.gutterPx / Math.max(1, draft.height);
-      if (preset) guides = createGuidePanelsFromTemplate(preset.id, draft.width, draft.height, draft.gutterPx);
-      else if (custom) guides = customTemplateGuides(custom, 'full', gx, gy);
-      else throw new Error('请选择已有分镜模板');
-    }
-    const preserve = args.preserveLayout ?? (args.templateId !== undefined || (requestedCount === undefined && preserveGuideLayout));
-    if (typeof preserve !== 'boolean' || (!preserve && args.templateId !== undefined) || (preserve && guides.length && requestedCount !== undefined && requestedCount !== guides.length)) {
-      throw new Error('模板、保留布局和目标格数不一致');
-    }
-    if (storyboardBusy.current) throw new Error('本页正在编排分镜');
-    signal?.throwIfAborted();
-    storyboardBusy.current = true;
-    setPlanningAiStoryboard(true);
-    try {
-      const castCharacters = draft.aiPage.castCharacterIds
-        .map(id => {
-          const custom = chains.find(c => c.id === id);
-          if (custom) {
-            return {
-              name: custom.name,
-              prompt: [custom.basePrompt, custom.variableValues?.subject].filter(Boolean).join(', '),
-            };
-          }
-          const db = parseDanbooruCastId(id);
-          if (db) {
-            return { name: db.label, prompt: db.prompt };
-          }
-          return null;
-        })
-        .filter((item): item is { name: string; prompt: string } => Boolean(item));
-
-      const existingGuidePanels = preserve && guides.length > 0
-        ? guides.map(gp => ({
-          id: gp.id,
-          label: gp.label,
-          x: gp.x,
-          y: gp.y,
-          width: gp.width,
-          height: gp.height,
-          ...(gp.points && gp.points.length >= 3 ? { points: gp.points } : {}),
-          ...(gp.bleed ? { bleed: true } : {}),
-          ...(gp.inset ? { inset: true } : {}),
-          ...(gp.borderless ? { borderless: true } : {}),
-          ...(gp.speedlines ? { speedlines: true } : {}),
-          ...(gp.fillColor ? { fillColor: gp.fillColor } : {}),
-          ...(gp.customAssetId ? { customAssetId: gp.customAssetId } : {}),
-          ...(gp.aiPromptTags ? { aiPromptTags: gp.aiPromptTags } : {}),
-          ...(gp.aiDescription ? { aiDescription: gp.aiDescription } : {}),
-          ...(gp.meta ? { meta: gp.meta } : {}),
-        }))
-        : undefined;
-
-      const customAssetCatalog = buildComicCustomAssetCatalogForAi(customAssets);
-
-      const planned = await promptAgentService.planComicStoryboard({
-        storyPrompt: story.trim(),
-        targetPanelCount: existingGuidePanels ? existingGuidePanels.length : typeof requestedCount === 'number' ? requestedCount : draft.aiPage.targetPanelCount,
-        width: draft.width,
-        height: draft.height,
-        colorMode: draft.colorMode,
-        dialogueMode: draft.dialogueMode,
-        castCharacters,
-        ...(customAssetCatalog.length > 0 ? { customAssets: customAssetCatalog } : {}),
-        existingGuidePanels,
-        preserveExistingLayout: preserve,
-      }, signal);
-      signal?.throwIfAborted();
-      if (!comicAgentScopeRef.current || draftRef.current !== draft) throw new Error('编排期间漫画页已切换或草稿已修改，结果未写入');
-      const assertGuideCount = requestedCount !== undefined || args.templateId !== undefined || args.preserveLayout !== undefined;
-      if (assertGuideCount && existingGuidePanels && planned.guidePanels.length !== guides.length) throw new Error('AI 返回格数与保留的布局不符，结果未写入');
-      if (requestedCount !== undefined && planned.guidePanels.length !== requestedCount) throw new Error('AI 返回格数与指定格数不符，结果未写入');
-
-      const nextGuides: ComicAiGuidePanel[] = planned.guidePanels.map((gp, idx) => {
-        const prev = existingGuidePanels ? guides[idx] : undefined;
-        const pts = (gp.points && gp.points.length >= 3) ? gp.points : prev?.points;
-        const pointsChanged = guidePointsDiffer(prev?.points, gp.points);
-        const bleed = gp.bleed !== undefined ? gp.bleed : prev?.bleed;
-        const inset = gp.inset !== undefined ? gp.inset : prev?.inset;
-        const borderless = gp.borderless !== undefined ? gp.borderless : prev?.borderless;
-        const speedlines = gp.speedlines !== undefined ? gp.speedlines : prev?.speedlines;
-        const fillColor = gp.fillColor || prev?.fillColor;
-        const meta = (prev?.meta || gp.meta) ? { ...(prev?.meta || {}), ...(gp.meta || {}) } : undefined;
-        const customAssetId = gp.customAssetId || prev?.customAssetId;
-        const aiPromptTags = gp.aiPromptTags || prev?.aiPromptTags;
-        const aiDescription = gp.aiDescription || prev?.aiDescription;
-        return {
-          ...withoutStaleBleedCarved(prev, pointsChanged),
-          ...gp,
-          id: prev?.id || gp.id || createUuid(),
-          label: gp.label,
-          summary: gp.summary,
-          visualNote: gp.visualNote || '',
-          x: gp.x,
-          y: gp.y,
-          width: gp.width,
-          height: gp.height,
-          ...(pts ? { points: pts } : {}),
-          ...(bleed !== undefined ? { bleed } : {}),
-          ...(inset !== undefined ? { inset } : {}),
-          ...(borderless !== undefined ? { borderless } : {}),
-          ...(speedlines !== undefined ? { speedlines } : {}),
-          ...(fillColor ? { fillColor } : {}),
-          ...(customAssetId ? { customAssetId } : {}),
-          ...(aiPromptTags ? { aiPromptTags } : {}),
-          ...(aiDescription ? { aiDescription } : {}),
-          ...(meta ? { meta } : {}),
-        };
-      });
-      const nextAnchors: ComicAnchor[] = planned.anchors.map(a => ({
-        id: createUuid(),
-        kind: a.kind,
-        label: a.label,
-        prompt: a.prompt,
-        negativePrompt: a.negativePrompt || '',
-        x: a.x,
-        y: a.y,
-        enabled: a.enabled !== false,
-        ...(a.bubbleShape ? { bubbleShape: a.bubbleShape } : {}),
-        ...(a.bubbleText ? { bubbleText: a.bubbleText } : {}),
-        ...(a.customAssetId ? { customAssetId: a.customAssetId } : {}),
-        ...(a.aiPromptTags ? { aiPromptTags: a.aiPromptTags } : {}),
-        ...(a.meta ? { meta: a.meta } : {}),
-      }));
-
-      flushSync(() => {
-        applyDraftChange(current => applyStoryboardToDraft(
-          current,
-          {
-            title: planned.title,
-            layoutHint: planned.layoutHint,
-            storyPrompt: story,
-            guidePanels: nextGuides,
-            anchors: nextAnchors,
-          },
-          { preserveExistingGuides: false, replaceExisting: true, switchToAiPage: true },
-        ).nextDraft, true);
-        setInspectorTab('panel');
-        setInspectorOpen(true);
-        if (nextAnchors[0]) {
-          setSelection({ kind: 'ai-anchor', id: nextAnchors[0].id });
-        } else if (nextGuides[0]) {
-          setSelection({ kind: 'guide-panel', id: nextGuides[0].id });
-        } else {
-          setSelection(null);
-        }
-      });
-
-      const modelName = planned.model ? displayModelName(planned.model) : '';
-      const modelSuffix = modelName
-        ? `（${modelName}${planned.creativeDirectUsed ? ` · ${t('破限')}` : ''}）`
-        : '';
-      notify(t('AI 已编排 {0} 个分镜格与 {1} 个定位点{2}', [nextGuides.length, nextAnchors.length, modelSuffix]));
-      const result = {
-        pageId: draft.id,
-        model: planned.model,
-        source: planned.source,
-        panels: nextGuides.map(({ id, label, summary, visualNote }) => ({ id, label, summary, visualNote })),
-        anchors: nextAnchors.map(({ id, kind, label }) => ({ id, kind, label })),
-      };
-      if (typeof args.operationId === 'string') {
-        storyboardReceipt.current = { operationId: args.operationId, aiPage: draftRef.current.aiPage, result };
-      }
-      return result;
-    } finally {
-      storyboardBusy.current = false;
-      setPlanningAiStoryboard(false);
-    }
-  };
-
-  const handleConvertBubbleAnchorsToVector = useCallback(() => {
-    const bubbleAnchors = draft.aiPage.anchors.filter(a => a.enabled && a.kind === 'bubble');
-    if (!bubbleAnchors.length) {
-      notify(t('当前没有可转换的气泡定位'), 'error');
-      return;
-    }
-    const created: ComicBubbleItem[] = [];
-    for (const anchor of bubbleAnchors) {
-      const duplicate = draft.bubbles.some(b => Math.hypot(b.x - anchor.x, b.y - anchor.y) < 0.03);
-      if (duplicate) continue;
-      const shape: ComicBubbleShape = anchor.bubbleShape || defaultBubbleShape;
-      const customAsset = anchor.customAssetId ? assetLookup(anchor.customAssetId) : undefined;
-      const box = customAsset
-        ? computeNormalizedAssetBox(customAsset.width || 512, customAsset.height || 360, draft.width, draft.height, 0.28)
-        : { width: 0.24, height: 0.12 };
-      created.push({
-        id: createUuid(),
-        shape,
-        ...(anchor.customAssetId ? { customAssetId: anchor.customAssetId } : {}),
-        ...(customAsset?.url ? { customImageUrl: customAsset.url } : {}),
-        ...(anchor.aiPromptTags ? { aiPromptTags: anchor.aiPromptTags } : {}),
-        ...(anchor.meta ? { meta: anchor.meta } : {}),
-        x: anchor.x,
-        y: anchor.y,
-        width: box.width,
-        height: box.height,
-        hasTail: customAsset?.url ? false : getBubbleShapeMeta(shape).supportsTail,
-        tailX: Math.min(0.95, anchor.x + 0.06),
-        tailY: Math.min(0.95, anchor.y + 0.09),
-        text: anchor.bubbleText?.trim() || '输入台词…',
-        writingMode: defaultBubbleWritingMode,
-        fontFamily: preferredMangaFontId,
-        fontSize: 20,
-        textColor: '#111827',
-        fillColor: '#ffffff',
-        strokeColor: '#111827',
-        strokeWidth: 3,
-        rotation: 0,
-      });
-    }
-    if (!created.length) {
-      notify(t('该位置已有可编辑气泡'));
-      return;
-    }
-    applyDraftChange(cur => ({
-      ...cur,
-      bubbles: [...cur.bubbles, ...created],
-    }), true);
-    handleSelectWithTab({ kind: 'bubble', id: created[0].id });
-    notify(t('已将 {0} 个气泡定位转为可编辑气泡', [created.length]));
-  }, [applyDraftChange, assetLookup, defaultBubbleShape, defaultBubbleWritingMode, draft.aiPage.anchors, draft.bubbles, draft.height, draft.width, handleSelectWithTab, notify, preferredMangaFontId]);
-
   const handleConvertSingleAnchorBubbleToVector = useCallback((
-    target: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string },
+    target: { kind: 'panel-anchor'; panelId: string; anchorId: string },
   ) => {
-    let x = 0.5;
-    let y = 0.5;
-    let width = 0.26;
-    let height = 0.14;
-    let anchor: ComicAnchor | undefined;
-    if (target.kind === 'ai-anchor') {
-      anchor = draft.aiPage.anchors.find(a => a.id === target.anchorId);
-      if (!anchor) return;
-      x = anchor.x;
-      y = anchor.y;
-      width = anchor.bubbleWidth ?? 0.24;
-      height = anchor.bubbleHeight ?? 0.14;
-    } else {
-      const panel = draft.panels.find(p => p.id === target.panelId);
-      anchor = panel?.anchors.find(a => a.id === target.anchorId);
-      if (!panel || !anchor) return;
-      const pb = getPanelBoundingBox(panel.points, 1, 1);
-      x = pb.minX + anchor.x * pb.width;
-      y = pb.minY + anchor.y * pb.height;
-      width = anchor.bubbleWidth ?? Math.min(0.45, Math.max(0.18, pb.width * 0.48));
-      height = anchor.bubbleHeight ?? Math.min(0.32, Math.max(0.11, pb.height * 0.34));
-    }
-
+    const panel = draft.panels.find(p => p.id === target.panelId);
+    const anchor = panel?.anchors.find(a => a.id === target.anchorId);
+    if (!panel || !anchor) return;
+    const pb = getPanelBoundingBox(panel.points, 1, 1);
+    const x = pb.minX + anchor.x * pb.width;
+    const y = pb.minY + anchor.y * pb.height;
+    const width = anchor.bubbleWidth ?? Math.min(0.45, Math.max(0.18, pb.width * 0.48));
+    const height = anchor.bubbleHeight ?? Math.min(0.32, Math.max(0.11, pb.height * 0.34));
     const shape: ComicBubbleShape = anchor.bubbleShape || defaultBubbleShape;
-    const customAsset = anchor.customAssetId ? assetLookup(anchor.customAssetId) : undefined;
     const created: ComicBubbleItem = {
       id: createUuid(),
       shape,
-      ...(anchor.customAssetId ? { customAssetId: anchor.customAssetId } : {}),
-      ...(customAsset?.url ? { customImageUrl: customAsset.url } : {}),
-      ...(anchor.aiPromptTags ? { aiPromptTags: anchor.aiPromptTags } : {}),
       ...(anchor.meta ? { meta: anchor.meta } : {}),
       x,
       y,
       width,
       height,
-      hasTail: customAsset?.url ? false : getBubbleShapeMeta(shape).supportsTail,
+      hasTail: getBubbleShapeMeta(shape).supportsTail,
       tailX: anchor.bubbleTailX ?? Math.min(0.95, x + 0.06),
       tailY: anchor.bubbleTailY ?? Math.min(0.95, y + height / 2 + 0.05),
       text: anchor.bubbleText?.trim() || '输入台词…',
@@ -3432,704 +1924,15 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     applyDraftChange(cur => ({
       ...cur,
       bubbles: [...cur.bubbles, created],
-      ...(target.kind === 'ai-anchor'
-        ? {
-          aiPage: {
-            ...cur.aiPage,
-            anchors: cur.aiPage.anchors.filter(a => a.id !== target.anchorId),
-          },
-        }
-        : {
-          panels: cur.panels.map(p => (
-            p.id === target.panelId
-              ? { ...p, anchors: p.anchors.filter(a => a.id !== target.anchorId) }
-              : p
-          )),
-        }),
+      panels: cur.panels.map(p => (
+        p.id === target.panelId
+          ? { ...p, anchors: p.anchors.filter(a => a.id !== target.anchorId) }
+          : p
+      )),
     }), true);
     handleSelectWithTab({ kind: 'bubble', id: created.id });
-    notify(t('已转为正式矢量漫画气泡，可在图层面板与画布自由编辑'));
-  }, [applyDraftChange, assetLookup, defaultBubbleShape, defaultBubbleWritingMode, draft.aiPage.anchors, draft.panels, handleSelectWithTab, notify, preferredMangaFontId]);
-
-  // 抽离双区无缝拼合与归档逻辑（供全页生成、单区重画与手动重拼共用）
-  const stitchAndCommitZones = useCallback(async (
-    z0: { url: string; historyId?: string; width: number; height: number },
-    z1: { url: string; historyId?: string; width: number; height: number },
-    nextZoneMap: Partial<Record<'0' | '1', { url: string; historyId?: string; width: number; height: number }>>,
-    toastMessage: string,
-  ) => {
-    setAiGenerationStageText(t('正在拼合整页…'));
-    const splitAxis = aiZonePlan.effectiveSplit === 'dual-horizontal' ? 'dual-horizontal' : 'dual-vertical';
-    const stitchBg = draft.aiPage.gutterStyle === 'black-flashback' ? '#08080a' : draft.backgroundColor;
-    const stitchedBlob = await stitchAiZoneImages(
-      [z0.url, z1.url],
-      splitAxis,
-      aiZonePlan.splitRatio,
-      draft.width,
-      draft.height,
-      stitchBg,
-      draft.gutterPx,
-    );
-
-    let finalUrl = '';
-    let finalHistoryId: string | undefined;
-    try {
-      const archived = await localHistory.add(
-        stitchedBlob,
-        draft.aiPage.storyPrompt || `[AI 漫画分半页拼合] ${draft.title || '未命名漫画页'}`,
-        {
-          model: draft.v5Model,
-          width: draft.width,
-          height: draft.height,
-          steps: draft.steps,
-          scale: draft.scale,
-          sampler: draft.sampler,
-          noiseSchedule: draft.noiseSchedule,
-          qualityPresetId: draft.qualityPresetId,
-          ucPresetId: draft.ucPresetId,
-        },
-        draft.globalNegativePrompt,
-        {
-          sourceChainId: draft.styleChainId || 'comic',
-          sourceChainName: `漫画整页拼合 · ${draft.title || '未命名漫画页'}`,
-          sourceChainType: 'comic',
-        },
-      );
-      finalUrl = archived.imageUrl;
-      finalHistoryId = archived.id;
-    } catch {
-      finalUrl = URL.createObjectURL(stitchedBlob);
-    }
-
-    const finalImage = {
-      url: finalUrl,
-      historyId: finalHistoryId,
-      width: draft.width,
-      height: draft.height,
-      zoneHistoryIds: [z0.historyId, z1.historyId].filter((id): id is string => Boolean(id)),
-    };
-    setComparingOriginalAiImage(false);
-    handleUpdateAiPage(cur => ({
-      ...cur,
-      zoneImages: nextZoneMap,
-      generatedPageImage: finalImage,
-      originalGeneratedPageImage: finalImage,
-      showGuideOverlay: false,
-    }), true);
-    notify(toastMessage);
-  }, [aiZonePlan.effectiveSplit, aiZonePlan.splitRatio, draft, handleUpdateAiPage, notify]);
-
-  const handleRestitchAiZones = useCallback(async () => {
-    const z0 = draft.aiPage.zoneImages?.['0'];
-    const z1 = draft.aiPage.zoneImages?.['1'];
-    if (!z0?.url || !z1?.url) {
-      notify(t('请先完成两个半页生图后再拼合'), 'error');
-      return;
-    }
-    setGeneratingAiPage(true);
-    try {
-      await stitchAndCommitZones(z0, z1, { '0': z0, '1': z1 }, t('整页已重新拼合并归档'));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('整页拼合失败'), 'error');
-    } finally {
-      setGeneratingAiPage(false);
-      setAiGenerationStageText('');
-    }
-  }, [draft.aiPage.zoneImages, notify, stitchAndCommitZones]);
-
-  // 核心：AI 整页锚点一图成型（支持整页或单区重画；每区完成后立即保存，绝不丢失已完成分区）
-  const handleGenerateAiPage = useCallback(async (onlyZoneIndex?: 0 | 1, agentMode?: ComicGenerationAgentMode) => {
-    if (generatingPanelId || generatingAiPage || inpaintingAiPage) {
-      notify(t('当前已有生图任务正在运行，请等待完成'), 'error');
-      return;
-    }
-    const targetZones = onlyZoneIndex !== undefined
-      ? aiZonePlan.zones.filter(z => z.zoneIndex === onlyZoneIndex)
-      : aiZonePlan.zones;
-    if (!targetZones.length) return;
-    if (targetZones.some(z => z.guardLevel === 'hard-exceeded')) {
-      notify(t('单个半页的定位点超过 24 个，请先分半页或精简定位点'), 'error');
-      return;
-    }
-
-    // 双区一致性修复：未锁种子时自动生成本页共享临时 Seed，让上下/左右两区保持统一光照与画风
-    const sharedSeed = !forceEmptySeed && draft.seed !== undefined
-      ? draft.seed
-      : (aiZonePlan.zones.length > 1 ? Math.floor(Math.random() * 2_000_000_000) : undefined);
-    const lockCfg = resolveLayoutLockConfig(draft);
-
-    const compiledZones = targetZones.map(zone => ({
-      zone,
-      compiled: buildAiPageZoneRequest(draft, zone, aiZonePlan.zones.length, { sharedSeed, assetLookup }),
-    }));
-    const hasAnyContent = compiledZones.some(z => z.compiled.prompt.trim() || (z.compiled.params.characters?.length ?? 0) > 0);
-    if (!hasAnyContent) {
-      notify(t('请先编排定位点或填写全页画风提示词后再生成'), 'error');
-      return;
-    }
-
-    let submitKey = readActiveApiKey();
-    const firstZone = compiledZones[0];
-    const firstCompiled = firstZone.compiled;
-    const lockOp = 'inpaint' as const;
-    const opusBaseCost = lockCfg.enabled
-      ? estimateImageEditCost(
-        firstCompiled.params,
-        lockOp,
-        lockCfg.strength,
-        false,
-        3,
-        false,
-        { width: firstZone.zone.resolution.width, height: firstZone.zone.resolution.height },
-      )
-      : estimateV45GenerationCost(firstCompiled.params, true, false);
-    const poolCheck = await prepareGenerationWithPool({
-      model: firstCompiled.params.model,
-      estimatedCostWithOpus: opusBaseCost,
-    });
-    if (poolCheck.pooled) {
-      if (!poolCheck.ok) {
-        notify(poolCheck.message || t('Key 池当前无可用免费额度'), 'error');
-        return;
-      }
-      submitKey = poolCheck.key;
-    }
-    if (!submitKey) {
-      notify(t('请先在全局设置中配置 NovelAI API Key'), 'error');
-      return;
-    }
-
-    const perUseChannel = getNaiChannelMode() === 'per-use';
-    const opusTier = poolCheck.pooled ? (poolCheck.info?.tier ?? 3) : (novelaiSubscription.info?.tier ?? 3);
-    const exhausted = poolCheck.pooled
-      ? poolCheck.info?.usage?.isNegative === true
-      : await usageForCostEstimate(novelaiSubscription.info?.usage, () => novelaiSubscription.refresh(), firstCompiled.params.model);
-
-    const zoneCosts = compiledZones.map(item => (
-      perUseChannel
-        ? 0
-        : lockCfg.enabled
-          ? estimateImageEditCost(
-            item.compiled.params,
-            lockOp,
-            lockCfg.strength,
-            false,
-            opusTier,
-            exhausted,
-            { width: item.zone.resolution.width, height: item.zone.resolution.height },
-          )
-          : estimateV45GenerationCost(item.compiled.params, opusTier >= 3, exhausted)
-    ));
-    const totalCost = zoneCosts.reduce((acc, c) => acc + c, 0);
-
-    if (totalCost > 0 || agentMode === 'standard') {
-      const approved = await confirmAction({
-        rememberKey: agentMode === 'standard' ? undefined : 'comic.ai-page-paid',
-        rememberScope: { cost: totalCost, model: firstCompiled.params.model, zones: compiledZones.length },
-        title: t('确认消耗 Anlas 生成 AI 整页'),
-        message: compiledZones.length === 2
-          ? t('本次自动分半页生成将依次生成 2 张图，合计预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model)])
-          : t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model)]),
-        confirmLabel: t('消耗 {0} 点生成', [totalCost]),
-        tone: 'danger',
-      });
-      if (!approved) return;
-    }
-
-    const firstWarning = compiledZones.flatMap(z => z.compiled.warnings)[0];
-    if (firstWarning) notify(firstWarning);
-
-    if (agentMode && (!comicAgentScopeRef.current || draftRef.current.id !== draft.id)) return;
-    aiCancelRequestedRef.current = false;
-    setGeneratingAiPage(true);
-
-    try {
-      const nextZoneMap: Partial<Record<'0' | '1', { url: string; historyId?: string; width: number; height: number }>> = {
-        ...(draft.aiPage.zoneImages || {}),
-      };
-      let completedCount = 0;
-
-      for (let idx = 0; idx < compiledZones.length; idx++) {
-        if (aiCancelRequestedRef.current || (agentMode && draftRef.current.id !== draft.id)) return;
-        const { zone, compiled } = compiledZones[idx];
-        const zoneCost = zoneCosts[idx];
-        setGeneratingAiZoneIndex(zone.zoneIndex);
-        setAiGenerationStageText(aiZonePlan.zones.length === 2
-          ? t('{0}生成中…', [zone.label])
-          : lockCfg.enabled
-            ? t('按框线出图生成中…')
-            : t('整页生成中…'));
-
-        const historyMeta = {
-          basePrompt: draft.globalBasePrompt,
-          subjectPrompt: draft.aiPage.storyPrompt || zone.label,
-          sourceChainId: draft.styleChainId || 'comic',
-          sourceChainName: aiZonePlan.zones.length === 2
-            ? `漫画整页 · ${draft.title || '未命名漫画页'} · ${zone.label}`
-            : `漫画整页 · ${draft.title || '未命名漫画页'}`,
-          sourceChainType: 'comic' as const,
-        };
-
-        let descriptor;
-        if (lockCfg.enabled) {
-          // 预加载自定义气泡透明底图（无图环境或跨域/解码失败时自动回退矢量占位）
-          const customBubbleImages = new Map<string, HTMLImageElement>();
-          if (typeof Image !== 'undefined') {
-            const urlMap = new Map<string, string[]>();
-            const register = (key: string, url: string) => {
-              if (!key || !url) return;
-              const list = urlMap.get(url) || [];
-              list.push(key);
-              urlMap.set(url, list);
-            };
-            for (const b of draft.bubbles) {
-              const resolvedUrl = b.customImageUrl || (b.customAssetId ? assetLookup(b.customAssetId)?.url : undefined);
-              if (resolvedUrl) {
-                register(b.id, resolvedUrl);
-                if (b.customAssetId) register(b.customAssetId, resolvedUrl);
-                register(resolvedUrl, resolvedUrl);
-              }
-            }
-            for (const a of draft.aiPage.anchors) {
-              if (a.kind === 'bubble' && a.enabled && a.customAssetId) {
-                const asset = assetLookup(a.customAssetId);
-                if (asset?.url) {
-                  register(a.id, asset.url);
-                  register(a.customAssetId, asset.url);
-                  register(asset.url, asset.url);
-                }
-              }
-            }
-            await Promise.all(Array.from(urlMap.entries()).map(([url, keys]) => new Promise<void>(resolve => {
-              const img = new Image();
-              img.crossOrigin = 'anonymous';
-              img.onload = () => {
-                for (const key of keys) customBubbleImages.set(key, img);
-                resolve();
-              };
-              img.onerror = () => resolve();
-              img.src = url;
-            })));
-          }
-          const infillTpl = await renderComicZoneInfillTemplate(draft, zone, {
-            seed: sharedSeed ?? 1337,
-            ...(customBubbleImages.size > 0 ? { customBubbleImages } : {}),
-          });
-          descriptor = await buildGenerationJobDescriptor({
-            operation: 'inpaint',
-            prompt: compiled.prompt,
-            negative: compiled.negative,
-            params: compiled.params,
-            approvedCost: zoneCost,
-            stream: generationStreamPreview,
-            forceEmptySeed: sharedSeed !== undefined ? false : forceEmptySeed,
-            apiKey: submitKey,
-            estimatedCost: zoneCost,
-            edit: {
-              image: infillTpl.baseDataUrl,
-              mask: infillTpl.maskDataUrl,
-              strength: lockCfg.strength,
-              noise: lockCfg.noise,
-              focused: false,
-            },
-            history: historyMeta,
-          }, infillTpl.preparedEdit);
-        } else {
-          descriptor = await buildGenerationJobDescriptor({
-            operation: 'text-to-image',
-            prompt: compiled.prompt,
-            negative: compiled.negative,
-            params: compiled.params,
-            approvedCost: zoneCost,
-            stream: generationStreamPreview,
-            forceEmptySeed: sharedSeed !== undefined ? false : forceEmptySeed,
-            apiKey: submitKey,
-            estimatedCost: zoneCost,
-            history: historyMeta,
-          });
-        }
-
-        if (agentMode && (!comicAgentScopeRef.current || draftRef.current.id !== draft.id)) return;
-        const { session, settle } = beginGenerationSeries({
-          scope: COMIC_GEN_SCOPE,
-          key: submitKey,
-          count: 1,
-          agent: Boolean(agentMode),
-          descriptor,
-        });
-        activeSessionRef.current = session;
-
-        const unsubApproval = subscribeGenerationSeries(() => {
-          if (session.state === 'awaiting_confirmation' && session.awaiting) {
-            const nextCost = session.awaiting.cost;
-            void confirmAction({
-              title: t('费用变化确认'),
-              message: t('上游计费已更新为 {0} Anlas，是否继续生成 {1}？', [nextCost, zone.label]),
-              confirmLabel: t('继续生成'),
-              tone: 'danger',
-            }).then(ok => {
-              if (ok) void approveGenerationSeries(session, nextCost);
-              else {
-                aiCancelRequestedRef.current = true;
-                stopGenerationSeriesSession(session);
-              }
-            });
-          }
-        });
-
-        const result = await settle;
-        unsubApproval();
-        activeSessionRef.current = null;
-
-        const saved = session.lastSavedItem;
-        if (!result.success || !saved?.imageUrl) {
-          if (result.outcome === 'cancelled' || aiCancelRequestedRef.current) {
-            if (completedCount > 0 && aiZonePlan.zones.length === 2) {
-              notify(t('已取消后续生成，已完成的分区成图已保留'));
-            }
-            return;
-          }
-          notify(result.error || t('{0}生成失败', [zone.label]), 'error');
-          return;
-        }
-
-        const zoneImg = {
-          url: saved.imageUrl,
-          historyId: saved.id,
-          width: saved.params?.width || zone.resolution.width,
-          height: saved.params?.height || zone.resolution.height,
-        };
-        completedCount += 1;
-        const zoneKey = String(zone.zoneIndex) as '0' | '1';
-        nextZoneMap[zoneKey] = zoneImg;
-
-        // 每区完成立刻落稿保存，中途失败或取消绝不丢失已出好的区
-        if (aiZonePlan.zones.length === 2) {
-          handleUpdateAiPage(cur => ({
-            ...cur,
-            zoneImages: { ...(cur.zoneImages || {}), [zoneKey]: zoneImg },
-          }), true);
-        }
-      }
-
-      if (aiCancelRequestedRef.current || completedCount === 0) return;
-
-      if (aiZonePlan.zones.length === 1) {
-        const only = nextZoneMap['0'];
-        if (!only) return;
-        const finalImg = {
-          ...only,
-          zoneHistoryIds: only.historyId ? [only.historyId] : undefined,
-        };
-        setComparingOriginalAiImage(false);
-        handleUpdateAiPage(cur => ({
-          ...cur,
-          generatedPageImage: finalImg,
-          originalGeneratedPageImage: finalImg,
-          showGuideOverlay: false,
-        }), true);
-        notify(t('AI 整页漫画生成完成，已可叠加气泡嵌字或导出'));
-        return true;
-      } else if (nextZoneMap['0']?.url && nextZoneMap['1']?.url) {
-        await stitchAndCommitZones(
-          nextZoneMap['0'],
-          nextZoneMap['1'],
-          nextZoneMap,
-          onlyZoneIndex !== undefined
-            ? t('{0}重画完成并已拼回整页', [aiZonePlan.zones[onlyZoneIndex]?.label || t('半页')])
-            : t('分半页免费生成并拼合完成，整页成品已归档至历史'),
-        );
-        return true;
-      } else {
-        notify(t('已完成{0}生成，可继续生成另一半页后自动拼合', [aiZonePlan.zones[onlyZoneIndex ?? 0]?.label || t('半页')]));
-      }
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('AI 整页生成失败'), 'error');
-    } finally {
-      activeSessionRef.current = null;
-      setGeneratingAiPage(false);
-      setGeneratingAiZoneIndex(null);
-      setAiGenerationStageText('');
-    }
-  }, [
-    aiZonePlan,
-    assetLookup,
-    confirmAction,
-    draft,
-    forceEmptySeed,
-    generatingAiPage,
-    generatingPanelId,
-    generationStreamPreview,
-    handleUpdateAiPage,
-    inpaintingAiPage,
-    notify,
-    novelaiSubscription,
-    stitchAndCommitZones,
-  ]);
-
-  // 空白气泡识别：先在画布弹出可视化候选框供用户勾选与改词，确认后再嵌字
-  const handleAutoDetectWhiteBubbles = useCallback(async () => {
-    const imgUrl = draft.aiPage.generatedPageImage?.url;
-    if (!imgUrl) {
-      notify(t('请先生成 AI 整页图片后再识别空白气泡'), 'error');
-      return;
-    }
-    setDetectingBubbles(true);
-    try {
-      const detected = await detectWhiteBubblesFromImageUrl(imgUrl, { colorMode: draft.colorMode });
-      const candidates = prepareBubbleCandidates(detected, draft.aiPage.anchors, draft.bubbles);
-      if (!candidates.length) {
-        notify(t('未识别到新的气泡候选区，可用左侧气泡工具手动添加'), 'error');
-        return;
-      }
-      setInpaintDraft(null);
-      setBubbleCandidates(candidates);
-      notify(t('识别到 {0} 个候选气泡，请在画布或右侧勾选并核对台词后点击确认', [candidates.length]));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('识别气泡失败'), 'error');
-    } finally {
-      setDetectingBubbles(false);
-    }
-  }, [draft.aiPage.anchors, draft.aiPage.generatedPageImage?.url, draft.bubbles, draft.colorMode, notify]);
-
-  const handleConfirmBubbleCandidates = useCallback(() => {
-    if (!bubbleCandidates) return;
-    const items = commitBubbleCandidates(bubbleCandidates, {
-      writingMode: defaultBubbleWritingMode,
-      pageHeight: draft.height,
-    }).map(item => ({ ...item, fontFamily: preferredMangaFontId }));
-    setBubbleCandidates(null);
-    if (!items.length) return;
-    applyDraftChange(cur => ({
-      ...cur,
-      bubbles: [...cur.bubbles, ...items],
-    }), true);
-    handleSelectWithTab({ kind: 'bubble', id: items[0].id });
-    notify(t('已按校对结果嵌字 {0} 处（双击画布文字可随时修改）', [items.length]));
-  }, [applyDraftChange, bubbleCandidates, defaultBubbleWritingMode, draft.height, handleSelectWithTab, notify, preferredMangaFontId]);
-
-  // 第三期核心 2：开启单格局部重绘（可一键对齐某引导格，并自动带入该格内的已有锚点）
-  const handleOpenInpaint = useCallback((guidePanel?: ComicAiGuidePanel) => {
-    const rect: ComicInpaintRect = guidePanel
-      ? clampInpaintRect({ x: guidePanel.x, y: guidePanel.y, width: guidePanel.width, height: guidePanel.height })
-      : { x: 0.08, y: 0.08, width: 0.84, height: 0.34 };
-    const points = guidePanel ? getGuidePanelPolygon(guidePanel) : undefined;
-    // 把落在该引导格内的已有整页锚点映射为重绘区局部锚点，方便直接微调动作与表情
-    const localAnchors = draft.aiPage.anchors
-      .filter(a => a.enabled && a.x >= rect.x - 0.02 && a.x <= rect.x + rect.width + 0.02 && a.y >= rect.y - 0.02 && a.y <= rect.y + rect.height + 0.02)
-      .map(a => ({
-        ...a,
-        id: createUuid(),
-        x: Math.max(0.05, Math.min(0.95, (a.x - rect.x) / Math.max(0.05, rect.width))),
-        y: Math.max(0.05, Math.min(0.95, (a.y - rect.y) / Math.max(0.05, rect.height))),
-      }));
-    setInpaintDraft(prev => ({
-      rect,
-      ...(points ? { points, guidePanelId: guidePanel?.id } : {}),
-      prompt: prev?.prompt || guidePanel?.summary || '',
-      negativePrompt: prev?.negativePrompt || '',
-      strength: prev?.strength ?? 0.88,
-      focused: prev?.focused ?? true,
-      anchors: localAnchors,
-    }));
-    setActiveTool('select');
-  }, [draft.aiPage.anchors]);
-
-  // 第三期核心 2：执行单格蒙版局部重绘（走统一 Key 池、Opus 守卫、付费确认与后端无缝回贴）
-  const handleRunInpaint = useCallback(async () => {
-    const baseUrl = draft.aiPage.generatedPageImage?.url;
-    if (!baseUrl || !inpaintDraft) return;
-    if (generatingPanelId || generatingAiPage || inpaintingAiPage) {
-      notify(t('当前已有生图任务正在运行，请等待完成'), 'error');
-      return;
-    }
-
-    const compiled = buildComicInpaintRequest(draft, inpaintDraft, { assetLookup });
-    if (!compiled.prompt.trim() && !(compiled.params.characters?.length)) {
-      notify(t('请填写重绘区域描述或添加至少一个重绘定位点'), 'error');
-      return;
-    }
-
-    const estSrcW = draft.aiPage.generatedPageImage?.width || draft.width;
-    const estSrcH = draft.aiPage.generatedPageImage?.height || draft.height;
-    let submitKey = readActiveApiKey();
-    const opusBaseCost = estimateImageEditCost(
-      compiled.params,
-      'inpaint',
-      compiled.strength,
-      compiled.focused,
-      3,
-      false,
-      { width: estSrcW, height: estSrcH, focusedRect: compiled.focusedRect },
-    );
-    const poolCheck = await prepareGenerationWithPool({
-      model: compiled.params.model,
-      estimatedCostWithOpus: opusBaseCost,
-    });
-    if (poolCheck.pooled) {
-      if (!poolCheck.ok) {
-        notify(poolCheck.message || t('Key 池当前无可用免费额度'), 'error');
-        return;
-      }
-      submitKey = poolCheck.key;
-    }
-    if (!submitKey) {
-      notify(t('请先在全局设置中配置 NovelAI API Key'), 'error');
-      return;
-    }
-
-    const perUseChannel = getNaiChannelMode() === 'per-use';
-    const opusTier = poolCheck.pooled ? (poolCheck.info?.tier ?? 3) : (novelaiSubscription.info?.tier ?? 3);
-    const exhausted = poolCheck.pooled
-      ? poolCheck.info?.usage?.isNegative === true
-      : await usageForCostEstimate(novelaiSubscription.info?.usage, () => novelaiSubscription.refresh(), compiled.params.model);
-    const cost = perUseChannel
-      ? 0
-      : estimateImageEditCost(
-        compiled.params,
-        'inpaint',
-        compiled.strength,
-        compiled.focused,
-        opusTier,
-        exhausted,
-        { width: estSrcW, height: estSrcH, focusedRect: compiled.focusedRect },
-      );
-
-    if (cost > 0) {
-      const approved = await confirmAction({
-        rememberKey: 'comic.inpaint-paid',
-        rememberScope: { cost, model: compiled.params.model },
-        title: t('确认消耗 Anlas 进行局部重绘'),
-        message: t('本次局部重绘预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(cost, compiled.params.model)]),
-        confirmLabel: t('消耗 {0} 点重绘', [cost]),
-        tone: 'danger',
-      });
-      if (!approved) return;
-    }
-
-    if (compiled.warnings.length > 0) notify(compiled.warnings[0]);
-
-    setInpaintingAiPage(true);
-    setAiGenerationStageText(t('准备重绘蒙版…'));
-    try {
-      const base = await loadImageAsDataUrl(baseUrl);
-      const safeRect = clampInpaintRect(inpaintDraft.rect);
-      const padX = safeRect.width * 0.12;
-      const padY = safeRect.height * 0.12;
-      const fx = Math.max(0, safeRect.x - padX);
-      const fy = Math.max(0, safeRect.y - padY);
-      const fw = Math.min(1 - fx, safeRect.width + padX * 2);
-      const fh = Math.min(1 - fy, safeRect.height + padY * 2);
-      const focusedRect = {
-        x: Math.round(fx * base.width),
-        y: Math.round(fy * base.height),
-        width: Math.max(64, Math.round(fw * base.width)),
-        height: Math.max(64, Math.round(fh * base.height)),
-      };
-      const preparedInpaint = await prepareComicPanelInpaintEdit({
-        baseDataUrl: base.dataUrl,
-        baseWidth: base.width,
-        baseHeight: base.height,
-        page: draft,
-        inpaint: inpaintDraft,
-        focusedRect,
-      });
-
-      setAiGenerationStageText(t('局部重绘中…'));
-      const descriptor = await buildGenerationJobDescriptor({
-        operation: 'inpaint',
-        prompt: compiled.prompt,
-        negative: compiled.negative,
-        params: compiled.params,
-        approvedCost: cost,
-        stream: generationStreamPreview,
-        forceEmptySeed,
-        apiKey: submitKey,
-        estimatedCost: cost,
-        edit: {
-          image: preparedInpaint.image,
-          mask: preparedInpaint.mask,
-          strength: compiled.strength,
-          noise: 0,
-          focused: compiled.focused,
-          focusedRect,
-        },
-        history: {
-          basePrompt: draft.globalBasePrompt,
-          subjectPrompt: inpaintDraft.prompt || '漫画局部重绘',
-          sourceChainId: draft.styleChainId || 'comic',
-          sourceChainName: `漫画局部重绘 · ${draft.title || '未命名漫画页'}`,
-          sourceChainType: 'comic',
-        },
-      }, preparedInpaint);
-
-      const { session, settle } = beginGenerationSeries({
-        scope: COMIC_GEN_SCOPE,
-        key: submitKey,
-        count: 1,
-        agent: false,
-        descriptor,
-      });
-      activeSessionRef.current = session;
-
-      const unsubApproval = subscribeGenerationSeries(() => {
-        if (session.state === 'awaiting_confirmation' && session.awaiting) {
-          const nextCost = session.awaiting.cost;
-          void confirmAction({
-            title: t('费用变化确认'),
-            message: t('上游计费已更新为 {0} Anlas，是否继续单格重绘？', [nextCost]),
-            confirmLabel: t('继续重绘'),
-            tone: 'danger',
-          }).then(ok => {
-            if (ok) void approveGenerationSeries(session, nextCost);
-            else stopGenerationSeriesSession(session);
-          });
-        }
-      });
-
-      const result = await settle;
-      unsubApproval();
-      const saved = session.lastSavedItem;
-      if (result.success && saved?.imageUrl) {
-        setComparingOriginalAiImage(false);
-        handleUpdateAiPage(cur => ({
-          ...cur,
-          originalGeneratedPageImage: cur.originalGeneratedPageImage || cur.generatedPageImage,
-          generatedPageImage: {
-            url: saved.imageUrl,
-            historyId: saved.id,
-            width: saved.params?.width || base.width,
-            height: saved.params?.height || base.height,
-            zoneHistoryIds: cur.generatedPageImage?.zoneHistoryIds,
-          },
-          showGuideOverlay: false,
-        }), true);
-        setInpaintDraft(null);
-        notify(t('局部重绘完成并已无缝回贴（可随时对比或恢复初始原图）'));
-      } else if (result.outcome !== 'cancelled') {
-        notify(result.error || t('局部重绘失败'), 'error');
-      }
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('局部重绘失败'), 'error');
-    } finally {
-      activeSessionRef.current = null;
-      setInpaintingAiPage(false);
-      setAiGenerationStageText('');
-    }
-  }, [
-    assetLookup,
-    confirmAction,
-    draft,
-    forceEmptySeed,
-    generatingAiPage,
-    generatingPanelId,
-    generationStreamPreview,
-    handleUpdateAiPage,
-    inpaintDraft,
-    inpaintingAiPage,
-    notify,
-    novelaiSubscription,
-  ]);
+    notify(t('已转为正式矢量漫画气泡，可在画布与后期页自由编辑'));
+  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.panels, handleSelectWithTab, notify, preferredMangaFontId]);
 
   // 核心：单格 V5 生图（走工坊统一 Key 池、Opus 守卫与后端单并发队列）
   const handleGeneratePanel = useCallback(async (panelId: string) => {
@@ -4140,7 +1943,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return;
     }
 
-    const compiled = buildComicPanelGenerationInput(draft, panel, { assetLookup });
+    const compiled = buildComicPanelGenerationInput(draft, panel);
     if (compiled.guard.level === 'hard-exceeded') {
       notify(t('单次生图最多 24 个定位点，请先精简定位点'), 'error');
       return;
@@ -4264,201 +2067,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       activeSessionRef.current = null;
       setGeneratingPanelId(null);
     }
-  }, [assetLookup, confirmAction, draft, forceEmptySeed, generatingPanelId, generationStreamPreview, handleUpdatePanel, notify, novelaiSubscription]);
-
-  // 一键依次生成本页所有（或尚未出图的）手动分镜格
-  const handleGenerateAllPanels = useCallback(async () => {
-    if (generatingPanelId || generatingAiPage || inpaintingAiPage || batchGeneratingManual) {
-      notify(t('当前已有生图任务正在运行，请等待完成'), 'error');
-      return;
-    }
-    if (!draft.panels.length) return;
-    const emptyPanels = draft.panels.filter(p => !p.image?.url);
-    const targetPanels = emptyPanels.length > 0 ? emptyPanels : draft.panels;
-    if (emptyPanels.length === 0) {
-      const ok = await confirmAction({
-        title: t('重新生成本页全部 {0} 个分镜格？', [draft.panels.length]),
-        message: t('当前所有分镜格都已有图片，确认后将依次重新生成全部画格（可随时点击停止，已生成结果会保留）。'),
-        confirmLabel: t('全部重画'),
-      });
-      if (!ok) return;
-    }
-
-    const compiledList = targetPanels.map(panel => ({
-      panel,
-      compiled: buildComicPanelGenerationInput(draft, panel, { assetLookup }),
-    }));
-    const exceeded = compiledList.find(item => item.compiled.guard.level === 'hard-exceeded');
-    if (exceeded) {
-      notify(t('「{0}」定位点超过 24 个上限，请先精简后再批量生成', [exceeded.panel.name]), 'error');
-      return;
-    }
-    const playable = compiledList.filter(item => item.compiled.prompt.trim() || (item.compiled.params.characters?.length ?? 0) > 0);
-    if (!playable.length) {
-      notify(t('请先填写全页画风或各格画面描述后再生成'), 'error');
-      return;
-    }
-
-    let submitKey = readActiveApiKey();
-    const firstParams = playable[0].compiled.params;
-    const opusBaseCost = estimateV45GenerationCost(firstParams, true, false);
-    const poolCheck = await prepareGenerationWithPool({
-      model: firstParams.model,
-      estimatedCostWithOpus: opusBaseCost,
-    });
-    if (poolCheck.pooled) {
-      if (!poolCheck.ok) {
-        notify(poolCheck.message || t('Key 池当前无可用免费额度'), 'error');
-        return;
-      }
-      submitKey = poolCheck.key;
-    }
-    if (!submitKey) {
-      notify(t('请先在全局设置中配置 NovelAI API Key'), 'error');
-      return;
-    }
-
-    const perUseChannel = getNaiChannelMode() === 'per-use';
-    const opusTier = poolCheck.pooled ? (poolCheck.info?.tier ?? 3) : (novelaiSubscription.info?.tier ?? 3);
-    const exhausted = poolCheck.pooled
-      ? poolCheck.info?.usage?.isNegative === true
-      : await usageForCostEstimate(novelaiSubscription.info?.usage, () => novelaiSubscription.refresh(), firstParams.model);
-
-    const costs = playable.map(item => (
-      perUseChannel ? 0 : estimateV45GenerationCost(item.compiled.params, opusTier >= 3, exhausted)
-    ));
-    const totalCost = costs.reduce((acc, c) => acc + c, 0);
-    if (totalCost > 0) {
-      const approved = await confirmAction({
-        rememberKey: 'comic.batch-panels-paid',
-        rememberScope: { cost: totalCost, model: firstParams.model, count: playable.length },
-        title: t('确认消耗 Anlas 批量生成整页分镜'),
-        message: t('本次将依次生成 {0} 个分镜格，合计预计消耗 {1}。确认后开始生成。', [
-          playable.length,
-          formatGenerationCostLabel(totalCost, firstParams.model),
-        ]),
-        confirmLabel: t('消耗 {0} 点生成', [totalCost]),
-        tone: 'danger',
-      });
-      if (!approved) return;
-    }
-
-    aiCancelRequestedRef.current = false;
-    setBatchGeneratingManual(true);
-    let doneCount = 0;
-
-    try {
-      for (let i = 0; i < playable.length; i++) {
-        if (aiCancelRequestedRef.current) break;
-        const { panel, compiled } = playable[i];
-        const cost = costs[i];
-        setGeneratingPanelId(panel.id);
-        setSelection({ kind: 'panel', id: panel.id });
-        setBatchProgressText(t('批量生成 {0}/{1} · {2}', [i + 1, playable.length, panel.name]));
-
-        const descriptor = await buildGenerationJobDescriptor({
-          operation: 'text-to-image',
-          prompt: compiled.prompt,
-          negative: compiled.negative,
-          params: compiled.params,
-          approvedCost: cost,
-          stream: generationStreamPreview,
-          forceEmptySeed,
-          apiKey: submitKey,
-          estimatedCost: cost,
-          history: {
-            basePrompt: draft.globalBasePrompt,
-            subjectPrompt: panel.prompt,
-            sourceChainId: draft.styleChainId || 'comic',
-            sourceChainName: `漫画 · ${draft.title || '未命名漫画页'} · ${panel.name}`,
-            sourceChainType: 'comic',
-          },
-        });
-
-        const { session, settle } = beginGenerationSeries({
-          scope: COMIC_GEN_SCOPE,
-          key: submitKey,
-          count: 1,
-          agent: false,
-          descriptor,
-        });
-        activeSessionRef.current = session;
-
-        const unsubApproval = subscribeGenerationSeries(() => {
-          if (session.state === 'awaiting_confirmation' && session.awaiting) {
-            const nextCost = session.awaiting.cost;
-            void confirmAction({
-              title: t('费用变化确认'),
-              message: t('上游计费已更新为 {0} Anlas，是否继续生成「{1}」？', [nextCost, panel.name]),
-              confirmLabel: t('继续生成'),
-              tone: 'danger',
-            }).then(ok => {
-              if (ok) void approveGenerationSeries(session, nextCost);
-              else {
-                aiCancelRequestedRef.current = true;
-                stopGenerationSeriesSession(session);
-              }
-            });
-          }
-        });
-
-        const result = await settle;
-        unsubApproval();
-        activeSessionRef.current = null;
-        const saved = session.lastSavedItem;
-
-        if (result.success && saved?.imageUrl) {
-          const bounds = getPanelBoundingBox(panel.points, draft.width, draft.height);
-          handleUpdatePanel(panel.id, current => ({
-            ...current,
-            image: {
-              url: saved.imageUrl,
-              historyId: saved.id,
-              width: saved.params?.width || compiled.params.width || bounds.width,
-              height: saved.params?.height || compiled.params.height || bounds.height,
-              offsetX: 0,
-              offsetY: 0,
-              scale: 1,
-            },
-          }), true);
-          doneCount += 1;
-        } else if (result.outcome === 'cancelled' || aiCancelRequestedRef.current) {
-          break;
-        } else {
-          notify(t('「{0}」生成失败：{1}', [panel.name, result.error || '未知错误']), 'error');
-        }
-      }
-
-      if (doneCount > 0) {
-        notify(aiCancelRequestedRef.current
-          ? t('已停止批量生成，已完成 {0}/{1} 格', [doneCount, playable.length])
-          : t('整页分镜生成完成（共 {0} 格）', [doneCount]));
-      }
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('批量生成分镜失败'), 'error');
-    } finally {
-      activeSessionRef.current = null;
-      setGeneratingPanelId(null);
-      setBatchGeneratingManual(false);
-      setBatchProgressText('');
-    }
-  }, [
-    assetLookup,
-    batchGeneratingManual,
-    confirmAction,
-    draft,
-    forceEmptySeed,
-    generatingAiPage,
-    generatingPanelId,
-    generationStreamPreview,
-    handleUpdatePanel,
-    inpaintingAiPage,
-    notify,
-    novelaiSubscription,
-  ]);
+  }, [confirmAction, draft, forceEmptySeed, generatingPanelId, generationStreamPreview, handleUpdatePanel, notify, novelaiSubscription]);
 
   const handleCancelGeneration = useCallback(() => {
-    aiCancelRequestedRef.current = true;
+    cancelRequestedRef.current = true;
     if (activeSessionRef.current) {
       stopGenerationSeriesSession(activeSessionRef.current);
     }
@@ -4544,7 +2156,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       }
     }
     saveComicDraft(page);
-    setBubbleCandidates(null);
     dirtyBeforeServerLoadRef.current = true;
     const isSwitchingBook = bookId !== activeBookIdRef.current;
     if (isSwitchingBook) {
@@ -4564,7 +2175,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     redoStackRef.current = [];
     setUndoStack([]);
     setRedoStack([]);
-    setInpaintDraft(null);
     setSelection(null);
     writeActiveBookPointer(bookId, page.id);
     fitCanvasToViewport(page.width, page.height);
@@ -4874,15 +2484,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (refPage.characterReferences) created.characterReferences = structuredClone(refPage.characterReferences);
     if (refPage.vibes) created.vibes = structuredClone(refPage.vibes);
     if (refPage.seed !== undefined) created.seed = refPage.seed;
-    created.aiPage = {
-      ...created.aiPage,
-      castCharacterIds: [...(refPage.aiPage.castCharacterIds || [])],
-      gutterStyle: refPage.aiPage.gutterStyle || 'white',
-      layoutLockMode: refPage.aiPage.layoutLockMode === 'txt2img' ? 'txt2img' : 'infill',
-      autoTrimFrames: refPage.aiPage.autoTrimFrames !== false,
-      carveBubbleHoles: refPage.aiPage.carveBubbleHoles ?? true,
-      ...(refPage.aiPage.sceneAtmosphere ? { sceneAtmosphere: refPage.aiPage.sceneAtmosphere } : {}),
-    };
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
@@ -5067,13 +2668,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const activeBookSpec = extractComicBookSpec(activeBook, draft, comicPrefs);
   const activePageIndex = Math.max(0, activeBook?.pages.findIndex(p => p.id === draft.id) ?? 0);
 
-  const handleChangeCreationMode = useCallback((creationMode: ComicPageDraft['creationMode']) => {
-    applyDraftChange(cur => ({ ...cur, creationMode }), true);
-    setInspectorTab(current => (current === 'style' ? current : 'panel'));
-    setInpaintDraft(null);
-    setSelection(null);
-  }, [applyDraftChange]);
-
   const activeSession = activeSessionRef.current;
   const handleInspectorResizeStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
@@ -5195,10 +2789,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useAgentCommand({
     name: 'read_comic_page',
     label: '读取漫画页',
-    description: '读取当前页、分格和可编辑图层。detect=true 可识别成图空白气泡。',
+    description: '读取当前页、分格和可编辑图层。',
     readOnly: true,
     scope: () => comicAgentScopeRef.current,
-    parameters: { detect: 'boolean', templates: 'true 返回内置与自定义模板 ID、名称和格数', panelId: '指定手动格可读其正负提示词' },
+    parameters: { templates: 'true 返回内置与自定义模板 ID、名称和格数', panelId: '指定分格可读其正负提示词' },
     execute: async args => {
       const boundText = (value: string | undefined, max = 500) => {
         if (typeof value !== 'string') return value ?? '';
@@ -5215,13 +2809,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         ...COMIC_LAYOUT_TEMPLATES.map(({ id, label, panelCount }) => ({ id, label, panelCount })),
         ...customTemplates.map(({ id, label, panels }) => ({ id, label, panelCount: panels.length })),
       ] : undefined;
-      const candidates = args.detect === true && draft.aiPage.generatedPageImage
-        ? prepareBubbleCandidates(
-          await detectWhiteBubblesFromImageUrl(draft.aiPage.generatedPageImage.url, { colorMode: draft.colorMode }),
-          draft.aiPage.anchors,
-          draft.bubbles,
-        )
-        : [];
       return {
         bookId: activeBookId,
         pageNumber: activePageIndex >= 0 ? activePageIndex + 1 : null,
@@ -5229,25 +2816,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         pageId: draft.id,
         width: draft.width,
         height: draft.height,
-        generation: agentRun.current,
         creationMode: draft.creationMode,
         selection,
         inspectorTab,
         commands,
         ...(templates ? { templates } : {}),
-        hasGeneratedImage: Boolean(draft.aiPage.generatedPageImage),
-        story: boundText(draft.aiPage.storyPrompt, 1000),
-        guidePanels: draft.aiPage.guidePanels.map(gp => ({
-          ...gp,
-          summary: boundText(gp.summary, 300),
-          visualNote: boundText(gp.visualNote, 300),
-        })),
-        anchors: draft.aiPage.anchors.map(anchor => ({
-          ...anchor,
-          prompt: boundText(anchor.prompt, 400),
-          negativePrompt: boundText(anchor.negativePrompt, 200),
-          ...(anchor.bubbleText !== undefined ? { bubbleText: boundText(anchor.bubbleText, 300) } : {}),
-        })),
         panels: draft.panels.map(({ id, name, points, prompt, negativePrompt }) => ({
           id,
           name,
@@ -5266,77 +2839,44 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           };
         }),
         texts: draft.texts.map(text => ({ ...text, text: boundText(text.text, 500) })),
-        candidates,
       };
     },
   });
 
   useAgentCommand({
-    name: 'plan_comic_storyboard',
-    label: 'AI 编排分镜与定位点',
-    description: '用漫画分镜配置编排当前页。只写草稿，不生图。',
-    scope: () => comicAgentScopeRef.current,
-    parameters: {
-      pageId: '可选，指定目标页',
-      storyPrompt: '剧情，默认当前页已有剧情',
-      templateId: '可选，按指定整页模板编排',
-      targetPanelCount: '自由编排的目标格数 2 至 8',
-      preserveLayout: '保留现有分镜格',
-    },
-    execute: (args, signal) => handlePlanAiStoryboard(args, signal),
-  });
-
-  useAgentCommand({
     name: 'edit_comic_panel',
     label: '切换分镜与提示词框',
-    description: '打开指定模式和画格的编辑框。可只切换，或同时填写该格的提示词。',
+    description: '打开指定画格的编辑框。可只切换，或同时填写该格的提示词。',
     scope: () => comicAgentScopeRef.current,
     parameters: {
       pageId: '当前页 ID',
-      mode: 'manual 或 ai-page',
-      panelId: '从 panels 或 guidePanels 取 ID；省略时打开首格',
-      prompt: '手动格正面词',
-      negativePrompt: '手动格负面词',
-      summary: 'AI 分镜格剧情',
-      visualNote: 'AI 分镜格英文画面描述',
+      panelId: '画格 ID；省略时打开首格',
+      prompt: '本格正面词',
+      negativePrompt: '本格负面词',
     },
     execute: args => {
       if (args.pageId !== draft.id) throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
-      const mode = args.mode;
-      if (mode !== 'manual' && mode !== 'ai-page') throw new Error('请选择漫画创作模式');
-      const panels = mode === 'manual' ? draft.panels : draft.aiPage.guidePanels;
+      const panels = draft.panels;
       const panel = args.panelId === undefined ? panels[0] : panels.find(item => item.id === args.panelId);
       if (!panel && args.panelId !== undefined) throw new Error('画格已变化，请重新读取');
       const patch: Record<string, string> = {};
-      for (const key of ['prompt', 'negativePrompt', 'summary', 'visualNote']) {
+      for (const key of ['prompt', 'negativePrompt']) {
         const value = args[key];
         if (value === undefined) continue;
-        if (!args.panelId || !panel || typeof value !== 'string' || (mode === 'manual') !== ['prompt', 'negativePrompt'].includes(key)) {
-          throw new Error('填写提示词需指定对应模式的画格 ID 和文本字段');
+        if (!args.panelId || !panel || typeof value !== 'string') {
+          throw new Error('填写提示词需指定对应画格 ID 和文本字段');
         }
         patch[key] = value;
       }
       flushSync(() => {
-        if (mode !== draft.creationMode) handleChangeCreationMode(mode);
         if (panel && Object.keys(patch).length) {
-          if (mode === 'manual') {
-            const typed: Partial<ComicPanel> = {
-              ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
-              ...(patch.negativePrompt !== undefined ? { negativePrompt: patch.negativePrompt } : {}),
-            };
-            handleUpdatePanel(panel.id, current => ({ ...current, ...typed }));
-          } else {
-            const typed: Partial<ComicAiGuidePanel> = {
-              ...(patch.summary !== undefined ? { summary: patch.summary } : {}),
-              ...(patch.visualNote !== undefined ? { visualNote: patch.visualNote } : {}),
-            };
-            handleUpdateAiPage(current => ({
-              ...current,
-              guidePanels: current.guidePanels.map(item => (item.id === panel.id ? { ...item, ...typed } : item)),
-            }), true);
-          }
+          const typed: Partial<ComicPanel> = {
+            ...(patch.prompt !== undefined ? { prompt: patch.prompt } : {}),
+            ...(patch.negativePrompt !== undefined ? { negativePrompt: patch.negativePrompt } : {}),
+          };
+          handleUpdatePanel(panel.id, current => ({ ...current, ...typed }));
         }
-        setSelection(panel ? { kind: mode === 'manual' ? 'panel' : 'guide-panel', id: panel.id } : null);
+        setSelection(panel ? { kind: 'panel', id: panel.id } : null);
         setInspectorTab('panel');
         setInspectorOpen(true);
       });
@@ -5398,50 +2938,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   });
 
   useAgentCommand({
-    name: 'generate_and_letter_comic',
-    label: '生成漫画并嵌字',
-    description: '在已编排的 AI 漫画页发起一次整页生成，成功后自动应用指定嵌字。读取 read_comic_page.generation 检查结果，禁止重复提交。',
-    parameters: { ...layoutParameters, requestId: '本次生成的唯一请求 ID，重试时沿用' },
-    scope: () => comicAgentScopeRef.current,
-    execute: args => {
-      if (typeof args.requestId !== 'string' || !args.requestId.trim()) throw new Error('缺少生成请求 ID');
-      const rawPermission = args.agentPermissionMode;
-      if (rawPermission === 'read_only') throw new Error('当前为只读权限，不能生成或写入漫画');
-      const agentMode: ComicGenerationAgentMode | undefined = rawPermission === 'standard' || rawPermission === 'full'
-        ? rawPermission
-        : undefined;
-      const existing = agentRun.current;
-      if (
-        existing?.requestId === args.requestId
-        && existing.pageId === args.pageId
-        && (existing.state === 'running' || existing.state === 'succeeded')
-      ) {
-        return { ...existing };
-      }
-      if (agentRun.current?.state === 'running' || generatingAiPage || inpaintingAiPage || generatingPanelId) {
-        throw new Error('漫画正在生成');
-      }
-      if (draft.creationMode !== 'ai-page') throw new Error('请切换到 AI 整页漫画');
-      applyComicLayout(draft, args, preferredMangaFontId);
-      const run: ComicAgentRun = { pageId: draft.id, requestId: args.requestId, state: 'running' };
-      agentRun.current = run;
-      void handleGenerateAiPage(undefined, agentMode).then(done => {
-        if (!done) throw new Error('未完成生成，请查看工坊提示；未执行嵌字');
-        if (!comicAgentScopeRef.current || draftRef.current.id !== run.pageId) throw new Error('生成后漫画页已切换，未执行嵌字');
-        if (draftRef.current.bubbles !== draft.bubbles || draftRef.current.texts !== draft.texts) {
-          throw new Error('生成期间文字图层已变化，请读取后重新排版');
-        }
-        run.ids = commitAgentLayout(args);
-        run.state = 'succeeded';
-      }).catch(error => {
-        run.state = 'stopped';
-        run.error = error instanceof Error ? error.message : String(error);
-      });
-      return { ...run };
-    },
-  });
-
-  useAgentCommand({
     name: 'inspect_comic_canvas',
     label: '查看漫画合成预览',
     description: '观察漫画画布或隐藏嵌字的底图。',
@@ -5491,13 +2987,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const page = book.pages[index];
       if (!page || (pageId !== undefined && pageId !== page.id)) throw new Error('当前作品中找不到匹配的漫画页，请核对页码或页面 ID');
       if (draftRef.current.id !== page.id) {
-        if (generatingPanelId || generatingAiPage || batchGeneratingManual || inpaintingAiPage || detectingBubbles || storyboardBusy.current || agentRun.current?.state === 'running') {
+        if (generatingPanelId) {
           throw new Error('当前页任务进行中，请在完成后切页');
         }
         const readOnlyCall = args.agentPermissionMode === 'read_only';
         flushSync(() => switchToPage(book.id, page, { persistLeaving: readOnlyCall ? 'memory' : 'server' }));
       }
-      setBubbleCandidates(null);
       const opened = draftRef.current;
       if (opened.id !== page.id) throw new Error('切页未完成，请重新读取漫画页');
       return { bookId: book.id, pageId: opened.id, pageNumber: index + 1, pageCount: book.pages.length, title: opened.title };
@@ -5519,20 +3014,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const matchedStyleChain = currentDraft.styleChainId
         ? currentChains.find(c => c.id === currentDraft.styleChainId)
         : undefined;
-      const castCharacters = currentDraft.aiPage.castCharacterIds
-        .map(id => {
-          const custom = currentChains.find(c => c.id === id);
-          if (custom) {
-            const prompt = [custom.basePrompt, custom.variableValues?.subject].filter(Boolean).join(', ');
-            return { id, name: custom.name, promptSummary: summarizeText(prompt, 100) };
-          }
-          const db = parseDanbooruCastId(id);
-          if (db) {
-            return { id, name: db.label, promptSummary: summarizeText(db.prompt, 100) };
-          }
-          return null;
-        })
-        .filter((item): item is { id: string; name: string; promptSummary: string } => Boolean(item));
       const panels = currentDraft.panels.map((panel, index) => {
         const box = getPanelBoundingBox(panel.points, 1, 1);
         return {
@@ -5550,22 +3031,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           hasImage: Boolean(panel.image?.url),
         };
       });
-      const guidePanels = currentDraft.aiPage.guidePanels.map((gp, index) => ({
-        index: index + 1,
-        id: gp.id,
-        label: gp.label,
-        box: {
-          x: roundCoord3(gp.x),
-          y: roundCoord3(gp.y),
-          width: roundCoord3(gp.width),
-          height: roundCoord3(gp.height),
-        },
-        summary: summarizeText(gp.summary),
-        visualNote: summarizeText(gp.visualNote),
-      }));
-      const anchorCount = currentDraft.creationMode === 'ai-page'
-        ? currentDraft.aiPage.anchors.length
-        : currentDraft.panels.reduce((sum, panel) => sum + panel.anchors.length, 0);
+      const anchorCount = currentDraft.panels.reduce((sum, panel) => sum + panel.anchors.length, 0);
 
       return {
         book: {
@@ -5588,12 +3054,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         },
         creationMode: currentDraft.creationMode,
         panels: { count: panels.length, items: panels },
-        guidePanels: { count: guidePanels.length, items: guidePanels },
         anchorCount,
         bubbleCount: currentDraft.bubbles.length,
-        storyPrompt: summarizeText(currentDraft.aiPage.storyPrompt, 240),
-        layoutHint: currentDraft.aiPage.layoutHint || '',
-        castCharacters,
         style: {
           styleChainId: currentDraft.styleChainId || null,
           styleChainName: matchedStyleChain?.name || null,
@@ -5657,7 +3119,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       type: 'object',
       properties: {
         pageId: { type: 'string', description: '可选当前页 id；省略时使用当前页' },
-        mode: { type: 'string', enum: ['manual', 'ai-page'], description: '可选创作模式；省略时使用当前模式' },
+        mode: { type: 'string', enum: ['manual'], description: '可选创作模式；统一分格画布固定为 manual' },
         templateId: { type: 'string', description: '分镜模板 id（可先调用 list_comic_templates 查询）' },
         custom: { type: 'boolean', description: '可选指定是否自定义模板；省略时自动在内置与自定义模板中匹配' },
         scope: { type: 'string', enum: ['full', 'top', 'bottom', 'left', 'right'], description: '套用区域，默认 full' },
@@ -5679,24 +3141,16 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       if (args.pageId !== undefined && args.pageId !== currentDraft.id) {
         throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
       }
-      if (args.mode !== undefined && args.mode !== currentDraft.creationMode) {
-        throw new Error('漫画创作模式已变化，请重新读取');
-      }
       const builtinMatch = args.custom === true
         ? undefined
         : COMIC_LAYOUT_TEMPLATES.find(item => item.id === templateId);
       const customMatch = args.custom === false
         ? undefined
         : latestCustomTemplatesRef.current.find(item => item.id === templateId);
-      const beforeIds = new Set(
-        currentDraft.creationMode === 'manual'
-          ? currentDraft.panels.map(item => item.id)
-          : currentDraft.aiPage.guidePanels.map(item => item.id),
+      const beforeIds = new Set(currentDraft.panels.map(item => item.id));
+      const freshPanelIds = (nextDraft: ComicPageDraft) => (
+        nextDraft.panels.filter(item => !beforeIds.has(item.id)).map(item => item.id)
       );
-      const freshPanelIds = (nextDraft: ComicPageDraft) => {
-        const list = nextDraft.creationMode === 'manual' ? nextDraft.panels : nextDraft.aiPage.guidePanels;
-        return list.filter(item => !beforeIds.has(item.id)).map(item => item.id);
-      };
 
       if (builtinMatch) {
         let nextDraft: ComicPageDraft | undefined;
@@ -5706,12 +3160,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }, true));
         if (!nextDraft) throw new Error('套用分镜模板失败，请重新读取');
         latestComicDraftRef.current = nextDraft;
-        if (currentDraft.creationMode === 'manual') {
-          latestComicSelectionRef.current = null;
-          setSelection(null);
-        } else {
-          notify(t('已套用「{0}」为 AI 整页构图引导区', [builtinMatch.label]));
-        }
+        latestComicSelectionRef.current = null;
+        setSelection(null);
         return {
           ok: true,
           templateId: builtinMatch.id,
@@ -5720,7 +3170,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           scope,
           mode: nextDraft.creationMode,
           panelCount: nextDraft.panels.length,
-          guidePanelCount: nextDraft.aiPage.guidePanels.length,
           pageId: nextDraft.id,
           panelIds: freshPanelIds(nextDraft),
         };
@@ -5733,12 +3182,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }, true));
         if (!nextDraft) throw new Error('套用分镜模板失败，请重新读取');
         latestComicDraftRef.current = nextDraft;
-        if (currentDraft.creationMode === 'manual') {
-          latestComicSelectionRef.current = null;
-          setSelection(null);
-        } else {
-          notify(t('已套用自定义模板「{0}」为 AI 参考分镜格', [customMatch.label]));
-        }
+        latestComicSelectionRef.current = null;
+        setSelection(null);
         return {
           ok: true,
           templateId: customMatch.id,
@@ -5747,244 +3192,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           scope,
           mode: nextDraft.creationMode,
           panelCount: nextDraft.panels.length,
-          guidePanelCount: nextDraft.aiPage.guidePanels.length,
           pageId: nextDraft.id,
           panelIds: freshPanelIds(nextDraft),
         };
       }
       throw new Error(`未找到分镜模板「${templateId}」，请先调用 list_comic_templates 获取有效 templateId`);
-    },
-  });
-
-  useAgentCommand({
-    name: 'apply_comic_storyboard',
-    label: '应用 AI 漫画分镜编排',
-    description: '将 plan_storyboard 返回的编排结果（标题、layoutHint、分镜格、定位点、可选气泡）直接落到当前漫画页并记入撤销栈。',
-    parameters: {
-      type: 'object',
-      properties: {
-        title: { type: 'string', description: '可选页面标题' },
-        summary: { type: 'string', description: '可选本页剧情摘要（未传 pagePrompt/storyPrompt 时写入 storyPrompt）' },
-        layoutHint: { type: 'string', description: '可选英文版式骨架提示词' },
-        pagePrompt: { type: 'string', description: '可选本页剧情/总提示词' },
-        storyPrompt: { type: 'string', description: '可选本页剧情描述' },
-        guidePanels: { type: 'array', description: '构图分镜格列表' },
-        anchors: { type: 'array', description: '定位点列表' },
-        bubbles: { type: 'array', description: '可选矢量对白气泡列表' },
-        replaceExisting: { type: 'boolean', description: '是否替换现有分镜格/定位点/气泡，默认 true' },
-      },
-    },
-    scope: () => comicAgentScopeRef.current,
-    execute: (args) => {
-      const currentDraft = latestComicDraftRef.current;
-      const replaceExisting = args.replaceExisting !== false;
-      const clampRange = (value: unknown, min: number, max: number, fallback: number) => {
-        const num = Number(value);
-        if (!Number.isFinite(num)) return fallback;
-        return Math.round(Math.min(max, Math.max(min, num)) * 1000) / 1000;
-      };
-      const nonEmptyText = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
-
-      const rawGuides = Array.isArray(args.guidePanels) ? args.guidePanels : undefined;
-      const parsedGuides: ComicAiGuidePanel[] | undefined = rawGuides
-        ? rawGuides
-          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-          .slice(0, COMIC_PANEL_SOFT_MAX)
-          .map((gp, idx) => {
-            const x = clampRange(gp.x, 0.02, 0.90, 0.04);
-            const y = clampRange(gp.y, 0.02, 0.90, 0.04);
-            const width = clampRange(gp.width, 0.08, Math.max(0.08, 1 - x - 0.02), 0.92);
-            const height = clampRange(gp.height, 0.08, Math.max(0.08, 1 - y - 0.02), 0.25);
-            const pts = Array.isArray(gp.points)
-              ? gp.points
-                .map(pt => (pt && typeof pt === 'object' ? { x: Number((pt as Record<string, unknown>).x), y: Number((pt as Record<string, unknown>).y) } : null))
-                .filter((pt): pt is ComicPoint => Boolean(pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)))
-                .map(pt => ({ x: Math.min(1, Math.max(0, pt.x)), y: Math.min(1, Math.max(0, pt.y)) }))
-              : [];
-            const meta = gp.meta && typeof gp.meta === 'object' && !Array.isArray(gp.meta)
-              ? gp.meta as Record<string, unknown>
-              : undefined;
-            const customAssetId = nonEmptyText(gp.customAssetId);
-            const aiPromptTags = nonEmptyText(gp.aiPromptTags);
-            const aiDescription = nonEmptyText(gp.aiDescription);
-            return {
-              id: nonEmptyText(gp.id) || createUuid(),
-              label: nonEmptyText(gp.label) || `第 ${idx + 1} 格`,
-              summary: typeof gp.summary === 'string' ? gp.summary.trim() : '',
-              visualNote: typeof gp.visualNote === 'string' ? gp.visualNote.trim() : '',
-              x,
-              y,
-              width,
-              height,
-              ...(pts.length >= 3 ? { points: pts } : {}),
-              ...(gp.bleed === true ? { bleed: true } : {}),
-              ...(gp.inset === true ? { inset: true } : {}),
-              ...(gp.borderless === true ? { borderless: true } : {}),
-              ...(gp.speedlines === true ? { speedlines: true } : {}),
-              ...(nonEmptyText(gp.fillColor) ? { fillColor: nonEmptyText(gp.fillColor) } : {}),
-              ...(customAssetId ? { customAssetId } : {}),
-              ...(aiPromptTags ? { aiPromptTags } : {}),
-              ...(aiDescription ? { aiDescription } : {}),
-              ...(meta ? { meta } : {}),
-            };
-          })
-        : undefined;
-
-      const rawAnchors = Array.isArray(args.anchors) ? args.anchors : undefined;
-      const parsedAnchors: ComicAnchor[] | undefined = rawAnchors
-        ? rawAnchors
-          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-          .slice(0, 40)
-          .map((anchor, idx) => {
-            const rawKind = typeof anchor.kind === 'string' ? anchor.kind.trim() : '';
-            const kind: ComicAnchorKind = VALID_ANCHOR_KINDS.has(rawKind as ComicAnchorKind) ? rawKind as ComicAnchorKind : 'character';
-            const rawShape = typeof anchor.bubbleShape === 'string' ? anchor.bubbleShape.trim() : '';
-            const bubbleShape: ComicBubbleShape | undefined = VALID_BUBBLE_SHAPE_IDS.has(rawShape)
-              ? rawShape as ComicBubbleShape
-              : undefined;
-            const bubbleText = typeof anchor.bubbleText === 'string' ? anchor.bubbleText.trim() : undefined;
-            const customAssetId = nonEmptyText(anchor.customAssetId);
-            const aiPromptTags = nonEmptyText(anchor.aiPromptTags);
-            const aiDescription = nonEmptyText(anchor.aiDescription);
-            const meta = anchor.meta && typeof anchor.meta === 'object' && !Array.isArray(anchor.meta)
-              ? anchor.meta as Record<string, unknown>
-              : undefined;
-            return {
-              id: nonEmptyText(anchor.id) || createUuid(),
-              kind,
-              label: nonEmptyText(anchor.label) || `定位点 ${idx + 1}`,
-              prompt: typeof anchor.prompt === 'string' ? anchor.prompt.trim() : '',
-              negativePrompt: typeof anchor.negativePrompt === 'string' ? anchor.negativePrompt.trim() : '',
-              x: clampRange(anchor.x, 0.04, 0.96, 0.5),
-              y: clampRange(anchor.y, 0.04, 0.96, 0.5),
-              enabled: anchor.enabled !== false,
-              ...(bubbleShape ? { bubbleShape } : {}),
-              ...(bubbleText !== undefined ? { bubbleText } : {}),
-              ...(customAssetId ? { customAssetId } : {}),
-              ...(aiPromptTags ? { aiPromptTags } : {}),
-              ...(aiDescription ? { aiDescription } : {}),
-              ...(meta ? { meta } : {}),
-            };
-          })
-        : undefined;
-
-      const rawBubbles = Array.isArray(args.bubbles) ? args.bubbles : undefined;
-      const parsedBubbles: ComicBubbleItem[] | undefined = rawBubbles
-        ? rawBubbles
-          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-          .slice(0, 40)
-          .map((bubble) => {
-            const rawShape = typeof (bubble.shape ?? bubble.bubbleShape) === 'string'
-              ? String(bubble.shape ?? bubble.bubbleShape).trim()
-              : '';
-            const shape: ComicBubbleShape = VALID_BUBBLE_SHAPE_IDS.has(rawShape)
-              ? rawShape as ComicBubbleShape
-              : defaultBubbleShape;
-            const x = clampRange(bubble.x, 0.04, 0.96, 0.5);
-            const y = clampRange(bubble.y, 0.04, 0.96, 0.5);
-            const width = clampRange(bubble.width, 0.08, 0.9, 0.24);
-            const height = clampRange(bubble.height, 0.06, 0.9, 0.12);
-            const writingMode: 'horizontal' | 'vertical' = bubble.writingMode === 'horizontal' || bubble.writingMode === 'vertical'
-              ? bubble.writingMode
-              : defaultBubbleWritingMode;
-            const rawFontSize = Number(bubble.fontSize);
-            const customAssetId = nonEmptyText(bubble.customAssetId);
-            const aiPromptTags = nonEmptyText(bubble.aiPromptTags);
-            const meta = bubble.meta && typeof bubble.meta === 'object' && !Array.isArray(bubble.meta)
-              ? bubble.meta as Record<string, unknown>
-              : undefined;
-            return {
-              id: nonEmptyText(bubble.id) || createUuid(),
-              shape,
-              ...(customAssetId ? { customAssetId } : {}),
-              ...(aiPromptTags ? { aiPromptTags } : {}),
-              ...(meta ? { meta } : {}),
-              x,
-              y,
-              width,
-              height,
-              hasTail: typeof bubble.hasTail === 'boolean' ? bubble.hasTail : getBubbleShapeMeta(shape).supportsTail,
-              tailX: clampRange(bubble.tailX, 0.02, 0.98, Math.min(0.95, x + 0.06)),
-              tailY: clampRange(bubble.tailY, 0.02, 0.98, Math.min(0.95, y + 0.09)),
-              text: typeof (bubble.text ?? bubble.bubbleText) === 'string'
-                ? String(bubble.text ?? bubble.bubbleText).trim()
-                : '',
-              writingMode,
-              fontFamily: nonEmptyText(bubble.fontFamily) || preferredMangaFontId,
-              fontSize: Number.isFinite(rawFontSize) ? Math.max(10, Math.min(96, Math.round(rawFontSize))) : 20,
-              textColor: nonEmptyText(bubble.textColor) || '#111827',
-              fillColor: nonEmptyText(bubble.fillColor) || '#ffffff',
-              strokeColor: nonEmptyText(bubble.strokeColor) || '#111827',
-              strokeWidth: Number.isFinite(Number(bubble.strokeWidth)) ? Math.max(0, Math.min(12, Number(bubble.strokeWidth))) : 3,
-              rotation: Number.isFinite(Number(bubble.rotation)) ? Number(bubble.rotation) : 0,
-            };
-          })
-        : undefined;
-
-      const storyPrompt = nonEmptyText(args.pagePrompt) ?? nonEmptyText(args.storyPrompt) ?? nonEmptyText(args.summary);
-      const title = nonEmptyText(args.title);
-      const layoutHint = nonEmptyText(args.layoutHint);
-      if (!parsedGuides && !parsedAnchors && !parsedBubbles && !storyPrompt && !title && !layoutHint) {
-        throw new Error('缺少可应用的分镜编排内容，请提供 guidePanels / anchors / bubbles / layoutHint / pagePrompt 之一');
-      }
-
-      const applied = applyStoryboardToDraft(
-        currentDraft,
-        {
-          title,
-          layoutHint,
-          storyPrompt,
-          guidePanels: parsedGuides,
-          anchors: parsedAnchors,
-          bubbles: parsedBubbles,
-        },
-        { replaceExisting, switchToAiPage: true },
-      );
-      const syncedDraft = syncComicLayerStack(applied.nextDraft);
-      latestComicDraftRef.current = syncedDraft;
-      applyDraftChange(current => applyStoryboardToDraft(
-        current,
-        {
-          title,
-          layoutHint,
-          storyPrompt,
-          guidePanels: parsedGuides,
-          anchors: parsedAnchors,
-          bubbles: parsedBubbles,
-        },
-        { replaceExisting, switchToAiPage: true },
-      ).nextDraft, true);
-
-      const nextSelection: ComicSelection = applied.nextAnchors[0]
-        ? { kind: 'ai-anchor', id: applied.nextAnchors[0].id }
-        : applied.nextBubbles[0]
-          ? { kind: 'bubble', id: applied.nextBubbles[0].id }
-          : latestComicSelectionRef.current;
-      if (nextSelection) {
-        latestComicSelectionRef.current = nextSelection;
-        setSelection(nextSelection);
-      }
-      setInspectorTab('panel');
-      notify(t('已应用分镜编排：{0} 个分镜格、{1} 个定位点{2}', [
-        applied.nextGuides.length,
-        applied.nextAnchors.length,
-        applied.nextBubbles.length ? `、${applied.nextBubbles.length} 个气泡` : '',
-      ]));
-
-      return {
-        ok: true,
-        creationMode: syncedDraft.creationMode,
-        title: syncedDraft.title,
-        layoutHint: syncedDraft.aiPage.layoutHint,
-        guidePanelCount: syncedDraft.aiPage.guidePanels.length,
-        anchorCount: syncedDraft.aiPage.anchors.length,
-        bubbleCount: syncedDraft.bubbles.length,
-        applied: {
-          guidePanels: applied.nextGuides.length,
-          anchors: applied.nextAnchors.length,
-          bubbles: applied.nextBubbles.length,
-        },
-      };
     },
   });
 
@@ -5998,25 +3210,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     execute: (args) => {
       const currentDraft = latestComicDraftRef.current;
       const currentSelection = latestComicSelectionRef.current;
-      if (currentDraft.creationMode === 'ai-page') {
-        const selectedId = currentSelection?.kind === 'ai-anchor' ? currentSelection.id : currentDraft.aiPage.anchors[0]?.id;
-        return {
-          creationMode: 'ai-page',
-          anchors: currentDraft.aiPage.anchors.map((anchor, index) => ({
-            index: index + 1,
-            id: anchor.id,
-            kind: anchor.kind,
-            label: anchor.label,
-            prompt: anchor.prompt,
-            negativePrompt: anchor.negativePrompt,
-            x: anchor.x,
-            y: anchor.y,
-            enabled: anchor.enabled,
-            selected: anchor.id === selectedId,
-            ...(anchor.kind === 'bubble' ? { bubbleText: anchor.bubbleText || '' } : {}),
-          })),
-        };
-      }
+      
       const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
       if (!panel) return { creationMode: 'manual', anchors: [] };
       const selectedId = currentSelection?.kind === 'panel-anchor' && currentSelection.panelId === panel.id ? currentSelection.id : panel.anchors[0]?.id;
@@ -6064,27 +3258,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const currentSelection = latestComicSelectionRef.current;
       const kind = args.kind === 'scene' || args.kind === 'bubble' ? args.kind : 'character';
       const defaultPrefix = kind === 'character' ? '角色' : kind === 'bubble' ? '气泡' : '场景';
-      if (currentDraft.creationMode === 'ai-page') {
-        const count = currentDraft.aiPage.anchors.length;
-        const anchor: ComicAnchor = {
-          id: createUuid(),
-          kind,
-          label: typeof args.label === 'string' && args.label.trim() ? args.label.trim() : `${defaultPrefix} ${count + 1}`,
-          prompt: typeof args.prompt === 'string' ? args.prompt : '',
-          negativePrompt: typeof args.negativePrompt === 'string' ? args.negativePrompt : '',
-          x: clampAnchorCoord(args.x, 0.25 + ((count * 0.23) % 0.55)),
-          y: clampAnchorCoord(args.y, 0.25 + ((count * 0.19) % 0.55)),
-          enabled: true,
-          ...(kind === 'bubble' ? { bubbleText: typeof args.bubbleText === 'string' ? args.bubbleText : '', bubbleShape: 'soft' as ComicBubbleShape, bubbleWritingMode: 'vertical' as const } : {}),
-        };
-        const nextSelection: ComicSelection = { kind: 'ai-anchor', id: anchor.id };
-        latestComicDraftRef.current = { ...currentDraft, aiPage: { ...currentDraft.aiPage, anchors: [...currentDraft.aiPage.anchors, anchor] } };
-        latestComicSelectionRef.current = nextSelection;
-        handleUpdateAiPage(cur => ({ ...cur, anchors: [...cur.anchors, anchor] }), true);
-        setInspectorTab('panel');
-        setSelection(nextSelection);
-        return { ok: true, creationMode: 'ai-page', index: count + 1, anchor };
-      }
+      
       const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
       if (!panel) throw new Error('当前没有可添加定位点的分镜格');
       if (panel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT) {
@@ -6163,29 +3337,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         ...(typeof args.customAssetId === 'string' ? { customAssetId: args.customAssetId.trim() || undefined } : {}),
         ...(typeof args.aiPromptTags === 'string' ? { aiPromptTags: args.aiPromptTags.trim() || undefined } : {}),
       });
-      if (currentDraft.creationMode === 'ai-page') {
-        const hit = findAnchor(currentDraft.aiPage.anchors);
-        if (!hit) throw new Error('未找到对应的整页定位点，请先调用 list_comic_anchors 核对序号或 id');
-        if (args.remove === true) {
-          latestComicDraftRef.current = {
-            ...currentDraft,
-            aiPage: { ...currentDraft.aiPage, anchors: currentDraft.aiPage.anchors.filter(item => item.id !== hit.anchor.id) },
-          };
-          handleUpdateAiPage(cur => ({ ...cur, anchors: cur.anchors.filter(item => item.id !== hit.anchor.id) }), true);
-          return { ok: true, removedId: hit.anchor.id };
-        }
-        const nextAnchor = patchAnchor(hit.anchor);
-        const nextSelection: ComicSelection = { kind: 'ai-anchor', id: nextAnchor.id };
-        latestComicDraftRef.current = {
-          ...currentDraft,
-          aiPage: { ...currentDraft.aiPage, anchors: currentDraft.aiPage.anchors.map(item => item.id === hit.anchor.id ? nextAnchor : item) },
-        };
-        latestComicSelectionRef.current = nextSelection;
-        handleUpdateAiPage(cur => ({ ...cur, anchors: cur.anchors.map(item => item.id === hit.anchor.id ? nextAnchor : item) }), true);
-        setInspectorTab('panel');
-        setSelection(nextSelection);
-        return { ok: true, creationMode: 'ai-page', index: hit.idx + 1, anchor: nextAnchor };
-      }
+      
       const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
       if (!panel) throw new Error('当前没有可编辑定位点的分镜格');
       const hit = findAnchor(panel.anchors);
@@ -6305,27 +3457,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
         <div
           ref={canvasWrapRef}
-          onDragOver={e => {
-            if (e.dataTransfer?.types?.includes('Files')) {
-              e.preventDefault();
-            }
-          }}
-          onDrop={e => {
-            const files = Array.from(e.dataTransfer?.files || []).filter(f =>
-              f.type.startsWith('image/') || /\.(png|webp|gif|jpe?g|svg)$/i.test(f.name),
-            );
-            if (files.length === 0) return;
-            e.preventDefault();
-            void handleImportImageLayer(files);
-          }}
           className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden"
         >
           <ComicCanvas
             draft={draft}
-            aiZonePlan={aiZonePlan}
-            inpaintDraft={inpaintDraft}
-            bubbleCandidates={bubbleCandidates}
-            comparingOriginalAiImage={comparingOriginalAiImage}
             activeTool={activeTool}
             drawPanelAsOverlay={drawPanelAsOverlay}
             constrainToMargins={comicPrefs.constrainToMargins}
@@ -6338,8 +3473,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             brushSize={brushSize}
             brushOpacity={brushOpacity}
             generatingPanelId={generatingPanelId}
-            generatingAiPage={generatingAiPage}
-            generatingAiZoneIndex={generatingAiZoneIndex}
             livePreviewImage={activeSession?.preview?.image || null}
             canUndo={undoStack.length > 0}
             canRedo={redoStack.length > 0}
@@ -6350,6 +3483,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               setActiveTool(tool);
             }}
             onSelect={handleSelectWithTab}
+            onColorSampled={setBrushColor}
             onZoomChange={handleManualZoomChange}
             onZoomFit={handleZoomFit}
             onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
@@ -6357,7 +3491,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onBatchUpdatePanels={handleBatchUpdatePanels}
             onBeginPanelDrag={handleBeginPanelDrag}
             onCommitPanelEdit={handleCommitPanelEdit}
-            onCommitGuidePanelEdit={handleCommitGuidePanelEdit}
             onTogglePanelOverlay={handleTogglePanelOverlay}
             onTogglePanelBorderless={handleTogglePanelBorderless}
             onBringPanelOrder={handleBringPanelOrder}
@@ -6370,23 +3503,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               setInspectorOpen(true);
               setPanelHistoryRequestToken(v => v + 1);
             }}
-            onMoveAiAnchor={handleMoveAiAnchor}
-            onUpdateAiAnchor={handleUpdateAiAnchor}
-            onDeleteAiAnchor={handleDeleteAiAnchor}
-            onConvertAnchorBubbleToVector={handleConvertSingleAnchorBubbleToVector}
-            onUpdateGuidePanel={handleUpdateGuidePanel}
-            onUpdateGuidePanelPoints={handleUpdateGuidePanelPoints}
-            onToggleGuidePanelFlag={handleToggleGuidePanelFlag}
-            onDuplicateGuidePanel={handleDuplicateGuidePanel}
-            onDeleteGuidePanel={handleDeleteGuidePanel}
-            onUpdateBreakoutZone={handleUpdateBreakoutZone}
-            onToggleBubbleCandidate={id => setBubbleCandidates(cur => cur ? cur.map(c => c.id === id ? { ...c, selected: !c.selected } : c) : cur)}
             onWheelScalePanelImage={handleWheelScalePanelImage}
-            onChangeInpaintRect={rect => setInpaintDraft(cur => cur ? { ...cur, rect, points: undefined, guidePanelId: undefined } : cur)}
-            onMoveInpaintAnchor={(anchorId, x, y) => setInpaintDraft(cur => cur ? {
-              ...cur,
-              anchors: cur.anchors.map(a => a.id === anchorId ? { ...a, x, y } : a),
-            } : cur)}
             onAddPanel={handleAddPanel}
             onSliceAtLine={handleSliceAtLine}
             onDuplicateSelection={handleDuplicateSelection}
@@ -6401,7 +3518,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             )}
             onAddBubbleAt={handleAddBubbleAt}
             onAddTextAt={handleAddTextAt}
-            onAddStickerAt={handleAddStickerAt}
             onUpdateBubble={(id, updater, commit = true) => applyDraftChange(cur => ({
               ...cur,
               bubbles: cur.bubbles.map(b => b.id === id ? updater(b) : b),
@@ -6435,15 +3551,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               ...cur,
               texts: cur.texts.map(item => item.id === id ? { ...item, text } : item),
             }), commit)}
-            onMoveSticker={(id, x, y, commit = false) => applyDraftChange(cur => ({
-              ...cur,
-              stickers: cur.stickers.map(item => item.id === id ? { ...item, x, y } : item),
-            }), commit)}
-            onResizeSticker={(id, width, height, commit = false) => applyDraftChange(cur => ({
-              ...cur,
-              stickers: cur.stickers.map(item => item.id === id ? { ...item, width, height } : item),
-            }), commit)}
-            onUpdateImageLayer={handleUpdateImageLayer}
+            onConvertAnchorBubbleToVector={source => {
+              if (source.kind === 'panel-anchor') handleConvertSingleAnchorBubbleToVector(source);
+            }}
           />
 
           {isMobileViewport && (
@@ -6467,84 +3577,39 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           const inspectorNode = (
                 <ComicInspector
                   draft={draft}
-                  aiZonePlan={aiZonePlan}
-                  inpaintDraft={inpaintDraft}
-                  bubbleCandidates={bubbleCandidates}
-                  preserveGuideLayout={preserveGuideLayout}
-                  comparingOriginalAiImage={comparingOriginalAiImage}
                   activeTab={inspectorTab}
                   selection={selection}
                   chains={chains}
+                  activeTool={activeTool}
+                  brushColor={brushColor}
+                  brushSize={brushSize}
                   generatingPanelId={generatingPanelId}
-                  batchGeneratingManual={batchGeneratingManual}
-                  batchProgressText={batchProgressText}
-                  forceEmptySeed={forceEmptySeed}
-                  onForceEmptySeedChange={onForceEmptySeedChange}
-                  planningAiStoryboard={planningAiStoryboard}
-                  aiStoryboardConfig={aiStoryboardConfig}
-                  togglingAiCreativeDirect={togglingAiCreativeDirect}
-                  generatingAiPage={generatingAiPage}
-                  detectingBubbles={detectingBubbles}
-                  inpaintingAiPage={inpaintingAiPage}
-                  aiGenerationStageText={aiGenerationStageText}
                   generationStageText={describeStage(activeSession)}
                   estimatedCost={estimatedCost}
-                  aiEstimatedCost={aiEstimatedCost}
+                  forceEmptySeed={forceEmptySeed}
+                  onForceEmptySeedChange={onForceEmptySeedChange}
                   notify={notify}
                   onSelectTab={setInspectorTab}
-                  onChangeMode={handleChangeCreationMode}
                   onSelect={handleSelectWithTab}
                   onQuickAddPanel={() => handleAddPanel(rectToPolygon(0.18, 0.22, 0.64, 0.32))}
                   onUpdateDraft={applyDraftChange}
-                  onUpdateAiPage={handleUpdateAiPage}
-                  onTogglePreserveGuideLayout={setPreserveGuideLayout}
-                  onPlanAiStoryboard={() => void handlePlanAiStoryboard().catch(error => notify(error instanceof Error ? error.message : t('AI 分镜编排失败，请检查漫画 AI 模型配置'), 'error'))}
-                  onOpenAiConfigModal={() => setAiConfigModalOpen(true)}
-                  onToggleAiCreativeDirect={() => void handleToggleAiCreativeDirect()}
-                  onInitAiFromTemplate={handleInitAiFromTemplate}
-                  onConvertBubbleAnchorsToVector={handleConvertBubbleAnchorsToVector}
-                  onAutoDetectWhiteBubbles={() => void handleAutoDetectWhiteBubbles()}
-                  onToggleBubbleCandidate={id => setBubbleCandidates(cur => cur ? cur.map(c => c.id === id ? { ...c, selected: !c.selected } : c) : cur)}
-                  onEditBubbleCandidateText={(id, text) => setBubbleCandidates(cur => cur ? cur.map(c => c.id === id ? { ...c, text } : c) : cur)}
-                  onBulkSelectBubbleCandidates={mode => setBubbleCandidates(cur => cur ? cur.map(c => ({
-                    ...c,
-                    selected: mode === 'all' ? true : mode === 'none' ? false : Boolean(c.text.trim()),
-                  })) : cur)}
-                  onConfirmBubbleCandidates={handleConfirmBubbleCandidates}
-                  onCancelBubbleCandidates={() => setBubbleCandidates(null)}
-                  onToggleCompareOriginalAiImage={() => setComparingOriginalAiImage(v => !v)}
-                  onRestoreOriginalAiImage={() => {
-                    if (!draft.aiPage.originalGeneratedPageImage) return;
-                    setComparingOriginalAiImage(false);
-                    handleUpdateAiPage(cur => ({
-                      ...cur,
-                      generatedPageImage: cur.originalGeneratedPageImage,
-                    }), true);
-                    notify(t('已恢复为局部重绘前的初始 AI 整页原图'));
-                  }}
-                  onOpenInpaint={handleOpenInpaint}
-                  onCloseInpaint={() => setInpaintDraft(null)}
-                  onUpdateInpaintDraft={updater => setInpaintDraft(cur => cur ? updater(cur) : cur)}
-                  onRunInpaint={() => void handleRunInpaint()}
-                  onGenerateAiPage={() => void handleGenerateAiPage()}
-                  onGenerateAiZone={z => void handleGenerateAiPage(z)}
-                  onRestitchAiZones={() => void handleRestitchAiZones()}
                   onApplyStyleChain={handleApplyStyleChain}
                   onUpdatePanel={handleUpdatePanel}
-                  onDuplicatePanel={handleDuplicatePanel}
                   onDeletePanel={handleDeletePanel}
                   onBringPanelOrder={handleBringPanelOrder}
                   onTogglePanelOverlay={handleTogglePanelOverlay}
                   onTogglePanelBorderless={handleTogglePanelBorderless}
+                  onBeginPanelSliderEdit={handleBeginPanelSliderEdit}
+                  onCommitPanelSliderEdit={handleCommitPanelSliderEdit}
                   onUploadImageToPanel={(panelId, file) => void handleUploadImageToPanel(panelId, file)}
                   panelHistoryRequestToken={panelHistoryRequestToken}
                   onGeneratePanel={id => void handleGeneratePanel(id)}
-                  onGenerateAllPanels={() => void handleGenerateAllPanels()}
                   onCancelGeneration={handleCancelGeneration}
                   onUpdateBubble={(id, updater, commit = true) => applyDraftChange(cur => ({
                     ...cur,
                     bubbles: cur.bubbles.map(b => b.id === id ? updater(b) : b),
                   }), commit)}
+                  onDuplicateBubble={handleDuplicateBubble}
                   onDeleteBubble={id => {
                     applyDraftChange(cur => ({ ...cur, bubbles: cur.bubbles.filter(b => b.id !== id) }), true);
                     setSelection(null);
@@ -6557,39 +3622,22 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                     applyDraftChange(cur => ({ ...cur, texts: cur.texts.filter(item => item.id !== id) }), true);
                     setSelection(null);
                   }}
-                  onUpdateSticker={(id, updater, commit = true) => applyDraftChange(cur => ({
-                    ...cur,
-                    stickers: cur.stickers.map(item => item.id === id ? updater(item) : item),
-                  }), commit)}
-                  onDeleteSticker={id => {
-                    applyDraftChange(cur => ({ ...cur, stickers: cur.stickers.filter(item => item.id !== id) }), true);
-                    setSelection(null);
-                  }}
-                  onQuickAddBubble={() => handleAddBubbleAt({
-                    x: 0.45 + (draft.bubbles.length % 3) * 0.06,
-                    y: 0.30 + (draft.bubbles.length % 3) * 0.08,
-                  })}
-                  onQuickAddText={() => handleAddTextAt({
-                    x: 0.50 + (draft.texts.length % 3) * 0.05,
-                    y: 0.48 + (draft.texts.length % 3) * 0.06,
-                  })}
-                  onQuickAddSticker={() => handleAddStickerAt({
-                    x: 0.50 + (draft.stickers.length % 3) * 0.05,
-                    y: 0.50 + (draft.stickers.length % 3) * 0.06,
-                  })}
-                  onUpdateImageLayer={handleUpdateImageLayer}
-                  onDeleteImageLayer={handleDeleteImageLayer}
                   onMoveOverlayLayer={handleMoveOverlayLayer}
                   onConvertSingleAnchorBubbleToVector={handleConvertSingleAnchorBubbleToVector}
-                  customAssets={customAssets}
-                  onUploadCustomAssets={(files, kind, opts) => void handleUploadCustomAssets(files, kind, opts)}
-                  onInsertCustomAsset={(asset, targetBubbleId) => handleInsertCustomAsset(asset, targetBubbleId)}
-                  onRenameCustomAsset={(id, name) => void handleRenameCustomAsset(id, name)}
-                  onUpdateCustomAsset={(id, patch) => void handleUpdateCustomAsset(id, patch)}
-                  onDeleteCustomAsset={id => void handleDeleteCustomAsset(id)}
-                  onApplyTemporaryBubbleImage={(bubbleId, file) => void handleApplyTemporaryBubbleImage(bubbleId, file)}
-                  onImportImageFiles={(files, opts) => void handleImportImageLayer(files, opts)}
-                  onSaveImageLayerToLibrary={img => void handleSaveImageLayerToLibrary(img)}
+                  onBrushColorChange={setBrushColor}
+                  onBrushSizeChange={setBrushSize}
+                  onSelectTool={tool => {
+                    if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
+                    setActiveTool(tool);
+                  }}
+                  onClearBrushStrokes={() => applyDraftChange(cur => {
+                    const synced = syncComicLayerStack(cur);
+                    return {
+                      ...synced,
+                      drawingLayers: (synced.drawingLayers || []).map(layer => ({ ...layer, strokes: [] })),
+                      strokes: [],
+                    };
+                  }, true)}
                   fontCatalog={fontCatalog}
                   defaultFontId={defaultFontId}
                   downloadingFontId={downloadingFontId}
@@ -6643,14 +3691,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           );
         })()}
       </div>
-
-      <ComicAiConfigModal
-        open={aiConfigModalOpen}
-        initialConfig={aiStoryboardConfig}
-        onClose={() => setAiConfigModalOpen(false)}
-        onSaved={next => setAiStoryboardConfig(next)}
-        notify={notify}
-      />
 
       <ComicInsertPageModal
         open={Boolean(insertPageBookId)}

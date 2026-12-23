@@ -5,20 +5,24 @@ import { clampAnchorCoord, getPanelTargetResolution } from './comicGeometry';
 import {
   assembleV5TextSafePrompt,
   cleanCommaList,
+  COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS,
+  COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS,
+  COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS,
   COMIC_BUBBLE_SHAPE_PROMPT_MAP,
-  MONOCHROME_NEGATIVE_TAGS,
+  COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
+  COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
+  COMIC_EMPTY_BUBBLE_CAPTION,
+  COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
   registerComicBubbleShapePromptTags,
-  resolveComicAssetPromptTags,
   resolveComicBubblePromptTags,
-  resolveComicElementPromptTags,
   resolveComicQualityPreset,
+  resolveComicTailDirection,
   sanitizeComicNegativeConflicts,
-  stripColorTagsForMonochrome,
-  type ComicAssetLookup,
   type ComicPromptCompileOptions,
 } from './comicPromptShared';
 import type {
   ComicAnchor,
+  ComicDialogueMode,
   ComicPageDraft,
   ComicPanel,
   ComicV5ModelId,
@@ -27,15 +31,19 @@ import type {
 export {
   assembleV5TextSafePrompt,
   cleanCommaList,
+  COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS,
+  COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS,
+  COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS,
   COMIC_BUBBLE_SHAPE_PROMPT_MAP,
-  MONOCHROME_NEGATIVE_TAGS,
+  COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
+  COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
+  COMIC_EMPTY_BUBBLE_CAPTION,
+  COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
   registerComicBubbleShapePromptTags,
-  resolveComicAssetPromptTags,
   resolveComicBubblePromptTags,
-  resolveComicElementPromptTags,
   resolveComicQualityPreset,
+  resolveComicTailDirection,
   sanitizeComicNegativeConflicts,
-  stripColorTagsForMonochrome,
 };
 
 /** 全精画质单次生图推荐锚点上限（实测 4~12 槽为全精甜点区）。 */
@@ -50,62 +58,71 @@ export const COMIC_V5_MODELS: Array<{ id: ComicV5ModelId; label: string; badge: 
   { id: 'nai-diffusion-5-curated', label: 'V5 Curated', badge: '精选 23 步' },
 ];
 
+const findNearestSpeakerAnchor = (
+  bubble: ComicAnchor,
+  characterAnchors: ComicAnchor[],
+): ComicAnchor | undefined => {
+  let nearest: ComicAnchor | undefined;
+  let bestDist = Infinity;
+  for (const candidate of characterAnchors) {
+    if (!candidate.enabled || candidate.kind !== 'character') continue;
+    const dx = Number(candidate.x) - Number(bubble.x);
+    const dy = Number(candidate.y) - Number(bubble.y);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+    const dist = dx * dx + dy * dy;
+    if (dist < bestDist) {
+      bestDist = dist;
+      nearest = candidate;
+    }
+  }
+  return nearest;
+};
+
 const compileAnchorCaption = (
   anchor: ComicAnchor,
-  dialogueMode: ComicPageDraft['dialogueMode'],
-  monochrome: boolean,
-  assetLookup?: ComicAssetLookup,
+  dialogueMode: ComicDialogueMode,
+  characterAnchors: ComicAnchor[],
 ): { prompt: string; negative: string } => {
   const baseNeg = anchor.negativePrompt.trim();
 
   if (anchor.kind === 'bubble') {
-    const shape = resolveComicBubblePromptTags({
-      shape: anchor.bubbleShape,
-      customAssetId: anchor.customAssetId,
-      aiPromptTags: anchor.aiPromptTags,
-      assetLookup,
-    });
-    if (dialogueMode === 'ai-text' && anchor.bubbleText?.trim()) {
+    // clean-vector 模式气泡锚点已被忽略，不会走到这里
+    if (dialogueMode !== 'ai-bubble') return { prompt: '', negative: '' };
+
+    const shape = resolveComicBubblePromptTags({ shape: anchor.bubbleShape });
+    const speaker = findNearestSpeakerAnchor(anchor, characterAnchors);
+    const tailDir = resolveComicTailDirection(anchor, speaker);
+    const tailCue = tailDir ? `speech bubble tail pointing ${tailDir} toward speaker` : '';
+    const bubbleText = anchor.bubbleText?.trim() || '';
+
+    if (bubbleText) {
+      // 带台词：走 V5 `Text:` 协议直出文字（严格置于 caption 末尾）
       return {
-        prompt: assembleV5TextSafePrompt([shape, anchor.prompt], {
-          monochrome,
-          explicitText: anchor.bubbleText.trim(),
-        }),
+        prompt: assembleV5TextSafePrompt([shape, tailCue, anchor.prompt], { explicitText: bubbleText }),
         negative: baseNeg,
       };
     }
+
+    // 空泡：强约束空白气泡，槽位级追加文字负向保护
     return {
-      prompt: assembleV5TextSafePrompt(
-        [shape, 'empty speech bubble, blank speech bubble, no text inside bubble', anchor.prompt],
-        { monochrome },
-      ),
-      negative: cleanCommaList([baseNeg, 'text, letters, gibberish, watermark'].filter(Boolean).join(', ')),
+      prompt: assembleV5TextSafePrompt([shape, tailCue, COMIC_EMPTY_BUBBLE_CAPTION, anchor.prompt]),
+      negative: cleanCommaList([baseNeg, COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS].filter(Boolean).join(', ')),
     };
   }
-
-  const extraAssetTags = resolveComicElementPromptTags(anchor, assetLookup);
 
   if (anchor.kind === 'inset') {
     return {
-      prompt: assembleV5TextSafePrompt(
-        ['inset panel, white bordered close-up box, picture-in-picture', anchor.prompt, extraAssetTags],
-        { monochrome },
-      ),
-      negative: monochrome ? cleanCommaList([baseNeg, MONOCHROME_NEGATIVE_TAGS].filter(Boolean).join(', ')) : baseNeg,
+      prompt: assembleV5TextSafePrompt([
+        'inset panel, white bordered close-up box, picture-in-picture',
+        anchor.prompt,
+      ]),
+      negative: baseNeg,
     };
   }
 
-  if (anchor.kind === 'scene') {
-    return {
-      prompt: assembleV5TextSafePrompt([anchor.prompt, extraAssetTags], { monochrome }),
-      negative: monochrome ? cleanCommaList([baseNeg, MONOCHROME_NEGATIVE_TAGS].filter(Boolean).join(', ')) : baseNeg,
-    };
-  }
-
-  // character
   return {
-    prompt: assembleV5TextSafePrompt([anchor.prompt, extraAssetTags], { monochrome }),
-    negative: monochrome ? cleanCommaList([baseNeg, MONOCHROME_NEGATIVE_TAGS].filter(Boolean).join(', ')) : baseNeg,
+    prompt: assembleV5TextSafePrompt([anchor.prompt]),
+    negative: baseNeg,
   };
 };
 
@@ -117,8 +134,14 @@ export interface ComicAnchorGuardSummary {
   mergedGhostBgCount: number;
 }
 
-export const evaluateAnchorGuard = (anchors: ComicAnchor[]): ComicAnchorGuardSummary => {
-  const enabled = anchors.filter(item => item.enabled);
+export const evaluateAnchorGuard = (
+  anchors: ComicAnchor[],
+  dialogueMode: ComicDialogueMode = 'clean-vector',
+): ComicAnchorGuardSummary => {
+  // clean-vector 模式忽略全部气泡锚点，也不把它们计入活跃槽位
+  const enabled = anchors.filter(item => (
+    item.enabled && !(dialogueMode === 'clean-vector' && item.kind === 'bubble')
+  ));
   const hasCharacter = enabled.some(item => item.kind === 'character');
   const mergedGhostBgCount = hasCharacter
     ? enabled.filter(item => item.kind === 'scene' && /\bno\s+humans\b/i.test(item.prompt)).length
@@ -152,10 +175,10 @@ export interface CompiledComicPanelRequest {
 export const buildComicPanelGenerationInput = (
   page: ComicPageDraft,
   panel: ComicPanel,
-  options?: ComicPromptCompileOptions,
+  _options?: ComicPromptCompileOptions,
 ): CompiledComicPanelRequest => {
   const warnings: string[] = [];
-  const monochrome = page.colorMode === 'monochrome';
+  const dialogueMode: ComicDialogueMode = page.dialogueMode === 'ai-bubble' ? 'ai-bubble' : 'clean-vector';
   const resolution = getPanelTargetResolution(panel, page.width, page.height);
   const enabledAnchors = panel.anchors.filter(item => item.enabled);
   const hasCharacter = enabledAnchors.some(item => item.kind === 'character');
@@ -169,8 +192,8 @@ export const buildComicPanelGenerationInput = (
       if (cleanedScene) mergedSceneNotes.push(cleanedScene);
       continue;
     }
-    // 无气泡纯画面模式下忽略气泡锚点，省出槽位名额
-    if (page.dialogueMode === 'clean-vector' && anchor.kind === 'bubble') {
+    // clean-vector 模式忽略全部气泡锚点，省出槽位名额
+    if (dialogueMode === 'clean-vector' && anchor.kind === 'bubble') {
       continue;
     }
     keptAnchors.push(anchor);
@@ -180,40 +203,46 @@ export const buildComicPanelGenerationInput = (
     warnings.push('已自动将有人格内的纯背景描述合并，避免幽灵克隆');
   }
 
-  const guard = evaluateAnchorGuard(panel.anchors);
+  const guard = evaluateAnchorGuard(panel.anchors, dialogueMode);
   const cappedAnchors = keptAnchors.slice(0, COMIC_ANCHOR_HARD_LIMIT);
 
+  const enabledBubbleAnchors = enabledAnchors.filter(anchor => anchor.kind === 'bubble');
+  const hasTextBubble = dialogueMode === 'ai-bubble'
+    && enabledBubbleAnchors.some(anchor => Boolean(anchor.bubbleText?.trim()));
+
   const modeFramingTags: string[] = [];
-  if (monochrome) {
-    modeFramingTags.push('monochrome, greyscale, manga, screentone, crisp ink lineart');
-  }
-  if (page.dialogueMode === 'clean-vector') {
-    modeFramingTags.push('no speech bubbles, no text');
+  const negParts: string[] = [
+    sanitizeComicNegativeConflicts(page.globalNegativePrompt),
+    sanitizeComicNegativeConflicts(panel.negativePrompt),
+  ];
+
+  if (dialogueMode === 'clean-vector') {
+    // 实测 6/6 100% 压死 comic 爆泡与裂格
+    modeFramingTags.push(COMIC_CLEAN_VECTOR_POSITIVE_TAGS);
+    negParts.push(COMIC_CLEAN_VECTOR_NEGATIVE_TAGS);
+  } else if (enabledBubbleAnchors.length > 0) {
+    // ai-bubble 抗裂格 & 抗黑边配方
+    modeFramingTags.push(COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS);
+    negParts.push(COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS);
+    // 全部启用气泡均为空泡 → 全局追加文字负向；存在带台词气泡时不追加
+    if (!hasTextBubble) negParts.push(COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS);
   }
 
-  const quality = resolveComicQualityPreset(page.qualityPresetId, page.dialogueMode);
-
-  const panelAssetTags = resolveComicElementPromptTags(panel, options?.assetLookup);
+  const quality = resolveComicQualityPreset(page.qualityPresetId, dialogueMode, hasTextBubble);
 
   const promptParts = [
     page.globalBasePrompt,
     ...modeFramingTags,
     quality.extraQualityTags,
     panel.prompt,
-    panelAssetTags,
     ...mergedSceneNotes,
   ];
 
-  const globalNeg = sanitizeComicNegativeConflicts(page.globalNegativePrompt, monochrome);
-  const panelNeg = sanitizeComicNegativeConflicts(panel.negativePrompt, monochrome);
-  const negParts = [globalNeg, panelNeg];
-  if (monochrome) negParts.push(MONOCHROME_NEGATIVE_TAGS);
-  if (page.dialogueMode === 'clean-vector') negParts.push('speech bubble, dialogue, text, watermark, caption');
-  if (page.dialogueMode === 'empty-bubble') negParts.push('text, letters, gibberish, speech text');
+  const characterAnchors = enabledAnchors.filter(anchor => anchor.kind === 'character');
 
   const characters: CharacterParams[] = cappedAnchors
     .map(anchor => {
-      const compiled = compileAnchorCaption(anchor, page.dialogueMode, monochrome, options?.assetLookup);
+      const compiled = compileAnchorCaption(anchor, dialogueMode, characterAnchors);
       if (!compiled.prompt) return null;
       return {
         id: anchor.id,
@@ -249,7 +278,7 @@ export const buildComicPanelGenerationInput = (
   };
 
   return {
-    prompt: assembleV5TextSafePrompt(promptParts, { monochrome }),
+    prompt: assembleV5TextSafePrompt(promptParts),
     negative: cleanCommaList(negParts.filter(Boolean).join(', ')),
     params,
     guard,

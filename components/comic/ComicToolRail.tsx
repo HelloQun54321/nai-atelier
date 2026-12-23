@@ -117,7 +117,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
 
   const submitQuickSave = () => {
     if (!draft || !onSaveCustomTemplate) return;
-    const count = draft.creationMode === 'ai-page' ? draft.aiPage.guidePanels.length : draft.panels.length;
+    const count = draft.panels.length;
     const label = newTemplateName.trim() || `${draft.title || t('自定义分镜')} (${count}${t('格')})`;
     onSaveCustomTemplate(label);
     setNewTemplateName('');

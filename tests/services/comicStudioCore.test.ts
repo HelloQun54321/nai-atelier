@@ -8,14 +8,17 @@ import {
   createGuidePanelsFromTemplate,
   createInitialComicDraft,
   getPanelBoundingBox,
+  hitTestPanel,
   isDefaultComicPageTitle,
   matchFreeOpusResolution,
   polygonArea,
   rectToPolygon,
   resolvePanelEdgeResizeCursor,
+  rotatePointAround,
   slicePolygonByLine,
   snapComicPoint,
   syncDefaultComicPageTitles,
+  toPanelLocalPoint,
 } from '../../services/comic/comicGeometry';
 import {
   carvePanelsForActivePolygon,
@@ -46,17 +49,14 @@ import {
   buildComicPanelGenerationInput,
   COMIC_ANCHOR_HARD_LIMIT,
   COMIC_ANCHOR_SOFT_LIMIT,
+  COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
   encodeDanbooruCastId,
   evaluateAnchorGuard,
   parseDanbooruCastId,
   resolveComicQualityPreset,
-  stripColorTagsForMonochrome,
 } from '../../services/comic/comicPromptBuilder';
 import {
-  buildAiPageZoneRequest,
-  planComicAiZones,
-} from '../../services/comic/comicAiPageEngine';
-import {
+  compressBubbleImageToDataUrl,
   computeNormalizedAssetBox,
   parseSvgViewBoxSize,
   resolveBubbleTextBox,
@@ -64,7 +64,6 @@ import {
 import {
   applyDeterministicSelectiveGrain,
   buildReversePixelLockMaskAlpha,
-  collectHardLockedZoneBubbles,
   computeSafeBubbleHoleEllipse,
   getGuidePanelPolygon,
   hasAnySlantedEdge,
@@ -79,12 +78,6 @@ import {
   resolveInfillMaskGeometryParams,
   resolveLayoutLockConfig,
 } from '../../services/comic/comicLayoutTemplateRenderer';
-import {
-  buildEmbeddedBubbleTextItems,
-  commitBubbleCandidates,
-  detectWhiteBubblesFromPixels,
-  prepareBubbleCandidates,
-} from '../../services/comic/comicBubbleDetector';
 import {
   buildComicBubbleRenderModel,
   buildCurvedTailPath,
@@ -113,10 +106,6 @@ import {
   type ComicTemplateLibraryData,
 } from '../../services/comic/comicCustomTemplates';
 import {
-  buildComicInpaintRequest,
-  createRectInpaintMaskDataUrl,
-} from '../../services/comic/comicInpaintEngine';
-import {
   buildComicStoryboardSystemPrompt,
   parseComicStoryboardResponse,
 } from '../../services/comic/comicStoryboardAgent.mjs';
@@ -138,7 +127,7 @@ import {
   resolveEffectiveLayerProps,
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
-import type { ComicAiGuidePanel, ComicAiLayoutLockMode, ComicAnchor, ComicPoint, ComicStroke } from '../../services/comic/comicTypes';
+import type { ComicAiGuidePanel, ComicAiLayoutLockMode, ComicAnchor, ComicPanel, ComicPoint, ComicStroke } from '../../services/comic/comicTypes';
 
 const makeGuidePanelFixture = (
   id: string,
@@ -154,6 +143,11 @@ const makeGuidePanelFixture = (
   width: rect.width,
   height: rect.height,
   ...extra,
+});
+
+const makeFullRenderZone = (page: { width: number; height: number }) => ({
+  resolution: { width: page.width, height: page.height },
+  rect: { x: 0, y: 0, width: 1, height: 1 },
 });
 
 describe('comicGeometry & free Opus resolution matching', () => {
@@ -213,22 +207,37 @@ describe('comicGeometry & free Opus resolution matching', () => {
     expect(guides[0].height).toBeLessThan(0.35);
     expect(guides[1].width).toBeLessThan(0.5);
   });
+
+  it('restores rotated panel local point with normalized center and page aspect for eyedropper sampling', () => {
+    const pageW = 832;
+    const pageH = 1216;
+    const aspect = pageW / pageH;
+    const points = rectToPolygon(0.12, 0.2, 0.4, 0.3);
+    const panel = { points, rotation: 90 } as ComicPanel;
+    const normBounds = getPanelBoundingBox(points, 1, 1);
+    const center = { x: normBounds.cx, y: normBounds.cy };
+    const source = { x: 0.2, y: 0.28 };
+    const rotatedPoint = rotatePointAround(source, center, panel.rotation, aspect);
+
+    expect(hitTestPanel(rotatedPoint, panel, pageW, pageH)).toBe(true);
+    const restored = toPanelLocalPoint(rotatedPoint, panel, pageW, pageH);
+    expect(restored.x).toBeCloseTo(source.x, 6);
+    expect(restored.y).toBeCloseTo(source.y, 6);
+    // 还原结果必须留在归一化画格范围内（像素量纲混用会落到页外）
+    expect(restored.x).toBeGreaterThan(normBounds.minX);
+    expect(restored.x).toBeLessThan(normBounds.maxX);
+    expect(restored.y).toBeGreaterThan(normBounds.minY);
+    expect(restored.y).toBeLessThan(normBounds.maxY);
+  });
 });
 
-describe('comicPromptBuilder V5 guardrails & monochrome protection', () => {
-  it('strips color hue words on monochrome send copy without mutating original draft', () => {
+describe('comicPromptBuilder V5 guardrails', () => {
+  it('ignores bubble anchors in clean-vector mode and does not force monochrome rewriting', () => {
     const original = '1girl, silver hair, blue eyes, red ribbon, navy sailor uniform, smiling';
-    const stripped = stripColorTagsForMonochrome(original);
-    expect(stripped).toContain('silver hair');
-    expect(stripped).toContain('sailor uniform');
-    expect(stripped.toLowerCase()).not.toContain('blue');
-    expect(stripped.toLowerCase()).not.toContain('red');
-    expect(stripped.toLowerCase()).not.toContain('navy');
-
     const draft = createInitialComicDraft('single-splash');
     draft.colorMode = 'monochrome';
     draft.globalBasePrompt = 'vibrant colors, masterpiece';
-    draft.globalNegativePrompt = 'screentone, halftone, lowres';
+    draft.globalNegativePrompt = 'lowres, blurry';
     const panel = draft.panels[0];
     panel.prompt = 'standing in sunlit classroom';
     panel.anchors = [
@@ -242,14 +251,26 @@ describe('comicPromptBuilder V5 guardrails & monochrome protection', () => {
         y: 0.5,
         enabled: true,
       },
+      {
+        id: 'b1',
+        kind: 'bubble',
+        label: '气泡',
+        prompt: 'should be ignored',
+        negativePrompt: '',
+        x: 0.7,
+        y: 0.2,
+        enabled: true,
+        bubbleShape: 'oval',
+        bubbleText: 'Hello',
+      },
     ];
 
     const compiled = buildComicPanelGenerationInput(draft, panel);
-    expect(compiled.prompt).toContain('monochrome');
-    expect(compiled.prompt).toContain('screentone');
-    expect(compiled.negative.toLowerCase()).not.toContain('screentone');
-    expect(compiled.negative.toLowerCase()).toContain('colorful');
-    expect(compiled.params.characters?.[0]?.prompt.toLowerCase()).not.toContain('red');
+    expect(compiled.prompt).toContain(COMIC_CLEAN_VECTOR_POSITIVE_TAGS);
+    expect(compiled.params.characters?.[0]?.prompt).toContain('blue eyes');
+    expect(compiled.prompt.toLowerCase()).not.toContain('screentone');
+    expect(compiled.params.characters).toHaveLength(1);
+    expect(compiled.guard.activeCount).toBe(1);
     // 原草稿角色词绝不被修改
     expect(panel.anchors[0].prompt).toBe(original);
   });
@@ -301,9 +322,6 @@ describe('comicPromptBuilder V5 guardrails & monochrome protection', () => {
 
   it('passes precise references to V5 text generation while keeping vibe references reserved behind capability', () => {
     const draft = createInitialComicDraft('single-splash');
-    draft.creationMode = 'ai-page';
-    draft.aiPage.splitMode = 'single';
-    draft.aiPage.guidePanels = createGuidePanelsFromTemplate('single-splash', 832, 1216, 24);
     draft.characterReferences = {
       enabled: true,
       slots: [{ assetId: 'ref-1', assetName: '女主参考', type: 'character', strength: 1, fidelity: 1 }],
@@ -319,19 +337,6 @@ describe('comicPromptBuilder V5 guardrails & monochrome protection', () => {
     expect(manual.params.characterReferences?.enabled).toBe(true);
     expect(manual.params.characterReferences?.slots[0]?.assetId).toBe('ref-1');
     expect(manual.params.vibes).toBeUndefined();
-
-    // AI 整页自由构图 txt2img 同样带入精准参考
-    draft.aiPage.layoutLockMode = 'txt2img';
-    const freeZone = planComicAiZones(draft).zones[0];
-    const freeReq = buildAiPageZoneRequest(draft, freeZone, 1);
-    expect(freeReq.params.characterReferences?.slots[0]?.assetId).toBe('ref-1');
-
-    // AI 整页锁框走 inpaint：V5 暂不支持精准参考，自动忽略并给出提示
-    draft.aiPage.layoutLockMode = 'infill';
-    const lockedZone = planComicAiZones(draft).zones[0];
-    const lockedReq = buildAiPageZoneRequest(draft, lockedZone, 1);
-    expect(lockedReq.params.characterReferences).toBeUndefined();
-    expect(lockedReq.warnings.some(item => item.includes('精准参考'))).toBe(true);
 
     // 草稿归一化保存/恢复保留两类参考字段，供后续开放氛围参考直接接上
     const restored = normalizeComicDraft(JSON.parse(JSON.stringify(draft)));
@@ -361,7 +366,6 @@ describe('comicStorage auto-draft isolation', () => {
 
   it('persists and restores aiPage storyboard plan & anchors safely', () => {
     const draft = createInitialComicDraft('4-manga');
-    draft.creationMode = 'ai-page';
     draft.aiPage.storyPrompt = '雨夜车站重逢';
     draft.aiPage.splitMode = 'dual-vertical';
     draft.aiPage.anchors = [
@@ -378,7 +382,7 @@ describe('comicStorage auto-draft isolation', () => {
     ];
     expect(saveComicDraft(draft)).toBe(true);
     const loaded = loadComicDraft();
-    expect(loaded.creationMode).toBe('ai-page');
+    expect(loaded.creationMode).toBe('manual');
     expect(loaded.aiPage.storyPrompt).toBe('雨夜车站重逢');
     expect(loaded.aiPage.splitMode).toBe('dual-vertical');
     expect(loaded.aiPage.anchors).toHaveLength(1);
@@ -387,7 +391,6 @@ describe('comicStorage auto-draft isolation', () => {
 
   it('auto-repairs corrupted overflowing guidePanels cached in localStorage', () => {
     const draft = createInitialComicDraft('classic-4-121');
-    draft.creationMode = 'ai-page';
     draft.aiPage.guidePanels = [
       { id: 'bad-1', label: '第 1 格', summary: '', x: 0.04, y: 0.04, width: 1, height: 1 },
       { id: 'bad-2', label: '第 2 格', summary: '', x: 0.51, y: 0.35, width: 1, height: 1 },
@@ -398,7 +401,7 @@ describe('comicStorage auto-draft isolation', () => {
   });
 });
 
-describe('comicStoryboardAgent & comicAiPageEngine (Phase 2)', () => {
+describe('comicStoryboardAgent (Phase 2)', () => {
   it('parses fenced JSON storyboard responses, clamps coords, and strips bubble anchors in clean-vector mode', () => {
     const raw = [
       '```json',
@@ -417,7 +420,7 @@ describe('comicStoryboardAgent & comicAiPageEngine (Phase 2)', () => {
       '```',
     ].join('\n');
 
-    const emptyBubbleParsed = parseComicStoryboardResponse(raw, { dialogueMode: 'empty-bubble' });
+    const emptyBubbleParsed = parseComicStoryboardResponse(raw, { dialogueMode: 'ai-bubble' });
     expect(emptyBubbleParsed.title).toBe('雨中递伞');
     expect(emptyBubbleParsed.guidePanels).toHaveLength(2);
     expect(emptyBubbleParsed.anchors).toHaveLength(2);
@@ -428,170 +431,14 @@ describe('comicStoryboardAgent & comicAiPageEngine (Phase 2)', () => {
     expect(cleanVectorParsed.anchors).toHaveLength(1);
     expect(cleanVectorParsed.anchors[0].kind).toBe('character');
   });
-
-  it('auto-splits into 2 Opus-free zones when exceeding single-zone panel/slot sweet spot and remaps local coords', () => {
-    const draft = createInitialComicDraft('6-grid');
-    draft.creationMode = 'ai-page';
-    draft.width = 832;
-    draft.height = 1216;
-    draft.aiPage.splitMode = 'auto';
-    draft.aiPage.guidePanels = Array.from({ length: 6 }, (_, i) => ({
-      id: `gp-${i}`,
-      label: `第 ${i + 1} 格`,
-      summary: `剧情 ${i + 1}`,
-      x: i % 2 === 0 ? 0.04 : 0.52,
-      y: 0.04 + Math.floor(i / 2) * 0.31,
-      width: 0.44,
-      height: 0.29,
-    }));
-    draft.aiPage.anchors = [
-      { id: 'a1', kind: 'character', label: '上区角色', prompt: '1girl, waving', negativePrompt: '', x: 0.25, y: 0.18, enabled: true },
-      { id: 'a2', kind: 'character', label: '下区角色', prompt: '1boy, surprised', negativePrompt: '', x: 0.72, y: 0.82, enabled: true },
-    ];
-
-    const plan = planComicAiZones(draft);
-    expect(plan.effectiveSplit).toBe('dual-vertical');
-    expect(plan.autoSplitTriggered).toBe(true);
-    expect(plan.zones).toHaveLength(2);
-    for (const z of plan.zones) {
-      expect(z.resolution.width * z.resolution.height).toBeLessThanOrEqual(OPUS_FREE_PIXEL_LIMIT);
-      expect(z.resolution.width % 64).toBe(0);
-      expect(z.resolution.height % 64).toBe(0);
-    }
-    expect(plan.zones[0].localAnchors).toHaveLength(1);
-    expect(plan.zones[1].localAnchors).toHaveLength(1);
-    // 下区 y=0.82 重映射到局部坐标后应在 (0.2, 0.9) 之间
-    expect(plan.zones[1].localAnchors[0].y).toBeGreaterThan(0.2);
-    expect(plan.zones[1].localAnchors[0].y).toBeLessThan(0.95);
-  });
-
-  it('enforces anti-ghost-clone merging, monochrome send-copy stripping, and ai-text pinned Text: inside bubble slot', () => {
-    const draft = createInitialComicDraft('4-manga');
-    draft.creationMode = 'ai-page';
-    draft.colorMode = 'monochrome';
-    draft.dialogueMode = 'ai-text';
-    draft.globalBasePrompt = 'vibrant colors, masterpiece';
-    draft.aiPage.splitMode = 'single';
-    draft.aiPage.guidePanels = [
-      { id: 'gp-1', label: '第 1 格', summary: '走廊相遇', x: 0.04, y: 0.04, width: 0.92, height: 0.44 },
-    ];
-    const origCharPrompt = '1girl, blue eyes, red scarf, standing';
-    draft.aiPage.anchors = [
-      { id: 'c1', kind: 'character', label: '女主', prompt: origCharPrompt, negativePrompt: '', x: 0.35, y: 0.25, enabled: true },
-      { id: 'bg1', kind: 'scene', label: '背景', prompt: 'no humans, rainy street, lamp post', negativePrompt: '', x: 0.5, y: 0.25, enabled: true },
-      { id: 'b1', kind: 'bubble', label: '气泡', prompt: 'tail pointing left', negativePrompt: '', x: 0.72, y: 0.18, enabled: true, bubbleShape: 'shout', bubbleText: '等等!' },
-    ];
-
-    const plan = planComicAiZones(draft);
-    const compiled = buildAiPageZoneRequest(draft, plan.zones[0], 1);
-    // 同格 no humans 背景被合并进角色槽，不会出现独立幽灵背景槽
-    expect(compiled.params.characters).toHaveLength(2);
-    const charSlot = compiled.params.characters?.[0];
-    const bubbleSlot = compiled.params.characters?.[1];
-    expect(charSlot?.prompt).toContain('rainy street');
-    expect(charSlot?.prompt.toLowerCase()).not.toContain('no humans');
-    expect(charSlot?.prompt.toLowerCase()).not.toContain('red');
-    expect(charSlot?.prompt.toLowerCase()).not.toContain('blue');
-    // 原草稿不被污染
-    expect(draft.aiPage.anchors[0].prompt).toBe(origCharPrompt);
-    // 气泡锚点内置 Text: 短台词
-    expect(bubbleSlot?.prompt).toContain('Text: 等等!');
-    expect(bubbleSlot?.prompt).toContain('jagged speech bubble');
-  });
 });
 
-describe('comicBubbleDetector & comicInpaintEngine (Phase 3)', () => {
-  it('detects interior white speech bubbles while rejecting white page borders and matches anchor dialogue', () => {
-    const w = 200;
-    const h = 300;
-    const pixels = new Uint8ClampedArray(w * h * 4);
-    // 默认整张图填充白纸边距，再在中间铺灰暗漫画画格底色
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const idx = (y * w + x) * 4;
-        const inBorder = x < 8 || x >= w - 8 || y < 8 || y >= h - 8;
-        const val = inBorder ? 255 : 90;
-        pixels[idx] = val;
-        pixels[idx + 1] = val;
-        pixels[idx + 2] = val;
-        pixels[idx + 3] = 255;
-      }
-    }
-    const drawWhiteEllipse = (cx: number, cy: number, rx: number, ry: number) => {
-      for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
-        for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
-          if (x < 0 || x >= w || y < 0 || y >= h) continue;
-          const dx = (x - cx) / rx;
-          const dy = (y - cy) / ry;
-          if (dx * dx + dy * dy <= 1) {
-            const idx = (y * w + x) * 4;
-            pixels[idx] = 252;
-            pixels[idx + 1] = 252;
-            pixels[idx + 2] = 252;
-            pixels[idx + 3] = 255;
-          }
-        }
-      }
-    };
-    // 绘制 2 个内部纯白椭圆气泡（右上、左下）
-    drawWhiteEllipse(145, 70, 26, 20);
-    drawWhiteEllipse(60, 210, 28, 22);
-
-    const detected = detectWhiteBubblesFromPixels(pixels, w, h);
-    expect(detected).toHaveLength(2);
-    expect(detected[0].x).toBeCloseTo(145 / w, 1);
-    expect(detected[0].y).toBeCloseTo(70 / h, 1);
-    expect(detected[1].x).toBeCloseTo(60 / w, 1);
-    expect(detected[1].y).toBeCloseTo(210 / h, 1);
-
-    const anchors: ComicAnchor[] = [
-      { id: 'b1', kind: 'bubble', label: '台词1', prompt: '', negativePrompt: '', x: 0.72, y: 0.24, enabled: true, bubbleShape: 'oval', bubbleText: '下雨了呢' },
-      { id: 'b2', kind: 'bubble', label: '台词2', prompt: '', negativePrompt: '', x: 0.30, y: 0.70, enabled: true, bubbleShape: 'shout', bubbleText: '快跑！' },
-    ];
-    const embedded = buildEmbeddedBubbleTextItems(detected, anchors, []);
-    expect(embedded.matchedCount).toBe(2);
-    expect(embedded.items).toHaveLength(2);
-    expect(embedded.items[0].text).toBe('下雨了呢');
-    expect(embedded.items[0].fillColor).toBe('transparent');
-    expect(embedded.items[0].strokeWidth).toBe(0);
-    expect(embedded.items[1].text).toBe('快跑！');
-  });
-
-  it('compiles single-panel inpaint requests with full-page anchor mapping, monochrome stripping, and anti-ghost merge', () => {
-    const draft = createInitialComicDraft('classic-4-121');
-    draft.creationMode = 'ai-page';
-    draft.colorMode = 'monochrome';
-    draft.v5Model = 'nai-diffusion-5-full-medium';
-    draft.aiPage.generatedPageImage = { url: '/api/local-history/h1/image', width: 832, height: 1216 };
-
-    const compiled = buildComicInpaintRequest(draft, {
-      rect: { x: 0.04, y: 0.50, width: 0.44, height: 0.40 },
-      prompt: 'red ribbon, fixing smiling expression',
-      negativePrompt: '',
-      strength: 0.85,
-      focused: true,
-      anchors: [
-        { id: 'ic1', kind: 'character', label: '女主', prompt: '1girl, blue eyes, smiling', negativePrompt: '', x: 0.5, y: 0.5, enabled: true },
-        { id: 'ib1', kind: 'scene', label: '背景', prompt: 'no humans, rain window', negativePrompt: '', x: 0.5, y: 0.5, enabled: true },
-      ],
-    });
-
-    expect(compiled.params.steps).toBe(14);
-    expect(compiled.params.characters).toHaveLength(1);
-    expect(compiled.prompt).toContain('rain window');
-    expect(compiled.prompt.toLowerCase()).not.toContain('red');
-    expect(compiled.params.characters?.[0]?.x).toBeCloseTo(0.04 + 0.5 * 0.44, 2);
-    expect(compiled.params.characters?.[0]?.y).toBeCloseTo(0.50 + 0.5 * 0.40, 2);
-    expect(compiled.focusedRect.width).toBeGreaterThan(200);
-  });
-});
-
-describe('Comic Studio polish upgrades (layout preservation, visualNote, smart bubble review, artwork, templates)', () => {
+describe('Comic Studio polish upgrades (layout preservation, visualNote, artwork, templates)', () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it('locks existing canvas guidePanels when preserveExistingLayout is true and feeds visualNote + seed into V5 generation', () => {
+  it('locks existing canvas guidePanels when preserveExistingLayout is true', () => {
     const existingGuidePanels = [
       { label: '第 1 格', x: 0.04, y: 0.04, width: 0.92, height: 0.30 },
       { label: '第 2 格', x: 0.04, y: 0.38, width: 0.92, height: 0.56 },
@@ -617,69 +464,6 @@ describe('Comic Studio polish upgrades (layout preservation, visualNote, smart b
     expect(parsed.guidePanels[0].height).toBe(0.30);
     expect(parsed.guidePanels[0].visualNote).toContain('rain drops');
     expect(parsed.guidePanels[1].height).toBe(0.56);
-
-    const draft = createInitialComicDraft('classic-4-121');
-    draft.creationMode = 'ai-page';
-    draft.seed = 424242;
-    draft.aiPage.splitMode = 'single';
-    draft.aiPage.guidePanels = parsed.guidePanels.map((gp, i) => ({ id: `g-${i}`, ...gp }));
-    draft.aiPage.anchors = parsed.anchors.map((a, i) => ({ id: `a-${i}`, ...a }));
-
-    const plan = planComicAiZones(draft);
-    const compiled = buildAiPageZoneRequest(draft, plan.zones[0], 1);
-    expect(compiled.params.seed).toBe(424242);
-    // 第 1 格无角色锚点但有 visualNote，应自动合成 1 个场景锚点；第 2 格角色锚点自动融合该格 visualNote
-    expect(compiled.params.characters).toHaveLength(2);
-    const prompts = (compiled.params.characters || []).map(c => c.prompt);
-    expect(prompts.some(p => p.includes('rain drops on classroom window'))).toBe(true);
-    expect(prompts.some(p => p.includes('silver hair') && p.includes('medium shot'))).toBe(true);
-  });
-
-  it('rejects unoutlined white highlights in monochrome mode while accepting ink-bordered speech bubbles and visual candidate review', () => {
-    const w = 200;
-    const h = 240;
-    const pixels = new Uint8ClampedArray(w * h * 4);
-    // 整张黑白灰网点底色（亮度 185，较浅）
-    for (let i = 0; i < w * h; i++) {
-      pixels[i * 4] = 185;
-      pixels[i * 4 + 1] = 185;
-      pixels[i * 4 + 2] = 185;
-      pixels[i * 4 + 3] = 255;
-    }
-    const drawEllipse = (cx: number, cy: number, rx: number, ry: number, borderInk: boolean) => {
-      for (let y = Math.floor(cy - ry - 3); y <= Math.ceil(cy + ry + 3); y++) {
-        for (let x = Math.floor(cx - rx - 3); x <= Math.ceil(cx + rx + 3); x++) {
-          if (x < 0 || x >= w || y < 0 || y >= h) continue;
-          const d = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
-          const idx = (y * w + x) * 4;
-          if (d <= 1) {
-            pixels[idx] = 252;
-            pixels[idx + 1] = 252;
-            pixels[idx + 2] = 252;
-          } else if (borderInk && d <= 1.25) {
-            pixels[idx] = 20;
-            pixels[idx + 1] = 20;
-            pixels[idx + 2] = 20;
-          }
-        }
-      }
-    };
-    // 上方：有黑墨线闭合边框的真气泡；下方：无黑线边框的人物白色衣服高光区
-    drawEllipse(100, 60, 28, 20, true);
-    drawEllipse(100, 170, 28, 20, false);
-
-    const monoDetected = detectWhiteBubblesFromPixels(pixels, w, h, { colorMode: 'monochrome' });
-    expect(monoDetected).toHaveLength(1);
-    expect(monoDetected[0].y).toBeCloseTo(60 / h, 1);
-
-    const candidates = prepareBubbleCandidates(monoDetected, [], []);
-    expect(candidates).toHaveLength(1);
-    candidates[0].text = '校对后的台词';
-    candidates[0].selected = true;
-    const committed = commitBubbleCandidates(candidates, { writingMode: 'vertical', pageHeight: 1216 });
-    expect(committed).toHaveLength(1);
-    expect(committed[0].text).toBe('校对后的台词');
-    expect(committed[0].fillColor).toBe('transparent');
   });
 
   it('auto-fits long dialogue text, generates hand-drawn bubble/tail paths, custom templates, and Danbooru cast IDs', () => {
@@ -799,9 +583,49 @@ describe('PS-style independent comicLayers engine', () => {
     expect(merged.draft.drawingLayers).toHaveLength(1);
     expect(merged.draft.drawingLayers?.[0].strokes).toHaveLength(2);
   });
+
+  it('keeps default layer order panels → drawing → bubble → text and inserts new drawing layers below annotations', () => {
+    const draft = createInitialComicDraft('classic-4-121');
+    draft.bubbles = [{
+      id: 'b1',
+      shape: 'soft',
+      x: 0.5,
+      y: 0.3,
+      width: 0.2,
+      height: 0.1,
+      hasTail: false,
+      tailX: 0.5,
+      tailY: 0.4,
+      text: 'hi',
+      writingMode: 'horizontal',
+      fontSize: 18,
+      textColor: '#000',
+      fillColor: '#fff',
+      strokeColor: '#000',
+      strokeWidth: 2,
+      rotation: 0,
+    }];
+    draft.texts = [{
+      id: 't1',
+      x: 0.5,
+      y: 0.7,
+      text: 'SFX',
+      writingMode: 'horizontal',
+      fontSize: 20,
+      color: '#000',
+      strokeColor: '#fff',
+      rotation: 0,
+      bold: true,
+    }];
+    const synced = syncComicLayerStack(draft);
+    expect(synced.layerStack!.map(n => n.kind)).toEqual(['panels', 'drawing', 'bubble', 'text']);
+
+    const created = createDrawingLayerInDraft(synced, '涂抹遮字');
+    expect(created.draft.layerStack!.map(n => n.kind)).toEqual(['panels', 'drawing', 'drawing', 'bubble', 'text']);
+  });
 });
 
-describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () => {
+describe('V5 img2img hard-lock layout template renderer upgrades', () => {
   it('applies deterministic selective grain without touching pure white gutters or pure black borders', () => {
     // 像素 0: 纯白格缝 (255,255,255); 像素 1: 纯黑边框 (10,10,10); 像素 2: 格内中性灰 (182,185,192)
     const bufA = new Uint8ClampedArray([
@@ -868,7 +692,6 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
 
   it('renders black-flashback, inset double-borders, bubble holes, and breakout zones in exact layer order', () => {
     const draft = createInitialComicDraft('action-slash');
-    draft.creationMode = 'ai-page';
     draft.aiPage.gutterStyle = 'black-flashback';
     draft.aiPage.carveBubbleHoles = true;
     draft.aiPage.guidePanels = [
@@ -938,8 +761,7 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
       toDataURL: () => 'data:image/png;base64,MOCK',
     } as unknown as HTMLCanvasElement;
 
-    const plan = planComicAiZones(draft);
-    const rendered = renderComicZoneLayoutTemplate(draft, plan.zones[0], { canvas: mockCanvas, seed: 42 });
+    const rendered = renderComicZoneLayoutTemplate(draft, makeFullRenderZone(draft), { canvas: mockCanvas, seed: 42 });
 
     expect(rendered.dataUrl).toBe('data:image/png;base64,MOCK');
     expect(rendered.panelCount).toBe(1);
@@ -955,11 +777,10 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     expect(ops.some(o => o.op === 'stroke' && o.style === LAYOUT_LOCK_COLORS.breakoutBorderColor && o.width === LAYOUT_LOCK_DEFAULTS.breakoutBorderWidth * 2)).toBe(true);
   });
 
-  it('enforces V5 Text: tail-only syntax, dual-zone shared sceneAtmosphere/seed, breakout tags, and two-mode lock defaults', () => {
-    // V5 Text: 永远在末尾，黑白模式绝不出现 `Text: BAM!, monochrome`
+  it('enforces V5 Text: tail-only syntax and legacy layout-lock mode defaults', () => {
+    // V5 Text: 永远位于整段 caption 绝对末尾
     const sfxCompiled = assembleV5TextSafePrompt(
       ['dynamic impact, red sparks, Text: BAM!', 'monochrome, greyscale'],
-      { monochrome: true },
     );
     expect(sfxCompiled.endsWith('Text: BAM!')).toBe(true);
     expect(sfxCompiled).not.toMatch(/Text:.*monochrome/i);
@@ -967,53 +788,9 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
 
     const draft = createInitialComicDraft('classic-4-121');
     expect(draft.dialogueMode).toBe('clean-vector');
-    draft.creationMode = 'ai-page';
-    draft.colorMode = 'monochrome';
-    draft.dialogueMode = 'ai-text';
-    draft.aiPage.splitMode = 'dual-vertical';
-    draft.aiPage.layoutLockMode = 'infill';
-    draft.aiPage.sceneAtmosphere = 'warm afternoon library sunlight';
-    draft.aiPage.breakoutZones = [
-      { id: 'bz-hero', label: '破格剑士', x: 0.2, y: 0.52, width: 0.5, height: 0.42, anchorId: 'c-bottom' },
-    ];
-    draft.aiPage.anchors = [
-      { id: 'c-top', kind: 'character', label: '女主-上', prompt: '1girl, surprised, blue hair', negativePrompt: '', x: 0.35, y: 0.16, enabled: true },
-      { id: 'b-top', kind: 'bubble', label: '音效-上', prompt: 'dramatic action, red flash', negativePrompt: '', x: 0.72, y: 0.18, enabled: true, bubbleShape: 'shout', bubbleText: 'BAM!' },
-      { id: 'c-bottom', kind: 'character', label: '男主-下', prompt: '1boy, swinging katana', negativePrompt: '', x: 0.45, y: 0.78, enabled: true },
-    ];
-
-    const plan = planComicAiZones(draft);
-    expect(plan.zones).toHaveLength(2);
-
-    const req0 = buildAiPageZoneRequest(draft, plan.zones[0], 2, { sharedSeed: 987654 });
-    const req1 = buildAiPageZoneRequest(draft, plan.zones[1], 2, { sharedSeed: 987654 });
-
-    // 双区共享同一 Seed 与精准锁框 infill 参数
-    expect(req0.params.seed).toBe(987654);
-    expect(req1.params.seed).toBe(987654);
-    expect(req0.layoutLock).toEqual({
-      mode: 'infill',
-      enabled: true,
-      autoTrimFrames: true,
-      strength: 1.0,
-      noise: 0,
-      colorCorrect: false,
-      addOriginalImage: false,
-      gutterStyle: 'white',
-    });
-    // V5 能力边界：不强行拼接 vibes 或 characterReferences
-    expect(req0.params.vibes).toBeUndefined();
-    expect(req0.params.characterReferences).toBeUndefined();
-
-    // 双区光照一致性：上下两区未写背景的主锚点均自动注入 sceneAtmosphere
-    expect(req0.params.characters?.find(c => c.id === 'c-top')?.prompt).toContain('library sunlight');
-    expect(req1.params.characters?.find(c => c.id === 'c-bottom')?.prompt).toContain('library sunlight');
-    // 破格前景块锚点自动附带 out of frame / breaking panel border
-    expect(req1.params.characters?.find(c => c.id === 'c-bottom')?.prompt).toContain('out of frame, breaking panel border, overlapping panel borders');
-    // 气泡直出字永远位于整段 caption 绝对末尾
-    const bubbleCaption = req0.params.characters?.find(c => c.id === 'b-top')?.prompt || '';
-    expect(bubbleCaption.endsWith('Text: BAM!')).toBe(true);
-    expect(bubbleCaption).not.toMatch(/Text:.*,/);
+    expect(draft.creationMode).toBe('manual');
+    expect(draft.colorMode).toBeUndefined();
+    expect(draft.backgroundColor).toBe('#ffffff');
 
     // 验证默认 infill 精准锁框、单大格 0.95、旧版 img2img 平滑迁入 infill 以及 txt2img 自由构图关闭锁框
     const defaultDraft = createInitialComicDraft('classic-4-121');
@@ -1073,6 +850,8 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
       },
     };
     const migrated = normalizeComicDraft(legacyRaw);
+    expect(migrated.creationMode).toBe('manual');
+    expect(migrated.dialogueMode).toBe('clean-vector');
     expect(migrated.aiPage.layoutLockMode).toBe('infill');
     expect(migrated.aiPage.autoTrimFrames).toBe(true);
     expect(normalizeComicDraft({ ...legacyRaw, aiPage: { ...legacyRaw.aiPage, layoutLockMode: 'img2img' } }).aiPage.layoutLockMode).toBe('infill');
@@ -1138,10 +917,8 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
       makeGuidePanelFixture('g-inset-2', '第 3 格', { x: 0.08, y: 0.56, width: 0.34, height: 0.28 }, { inset: true }),
     ];
     const insetDraft = createInitialComicDraft('classic-4-121');
-    insetDraft.creationMode = 'ai-page';
     insetDraft.aiPage.guidePanels = insetGuides;
-    const insetPlan = planComicAiZones(insetDraft);
-    expect(insetPlan.zones[0].guidePanels.filter(panel => panel.inset)).toHaveLength(2);
+    expect(insetDraft.aiPage.guidePanels.filter(panel => panel.inset)).toHaveLength(2);
 
     const bleedGuide = makeGuidePanelFixture(
       'g-bleed',
@@ -1188,28 +965,24 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     };
 
     const borderlessDraft = createInitialComicDraft('classic-4-121');
-    borderlessDraft.creationMode = 'ai-page';
     borderlessDraft.aiPage.guidePanels = [
       makeGuidePanelFixture('g-borderless-1', '第 1 格', { x: 0.04, y: 0.04, width: 0.44, height: 0.92 }, { borderless: true }),
       makeGuidePanelFixture('g-borderless-2', '第 2 格', { x: 0.52, y: 0.04, width: 0.44, height: 0.92 }, { borderless: true }),
     ];
-    const borderlessPlan = planComicAiZones(borderlessDraft);
     const mock1 = makeMockCanvas();
-    const res1 = renderComicZoneLayoutTemplate(borderlessDraft, borderlessPlan.zones[0], { canvas: mock1.canvas, seed: 11 });
+    const res1 = renderComicZoneLayoutTemplate(borderlessDraft, makeFullRenderZone(borderlessDraft), { canvas: mock1.canvas, seed: 11 });
     expect(res1.panelCount).toBe(2);
     expect(mock1.ops.filter(o => o.op === 'stroke')).toHaveLength(0);
 
     const openDraft = createInitialComicDraft('classic-4-121');
-    openDraft.creationMode = 'ai-page';
     openDraft.aiPage.guidePanels = openHeroGuides;
-    const openPlan = planComicAiZones(openDraft);
     const mock2 = makeMockCanvas();
-    const res2 = renderComicZoneLayoutTemplate(openDraft, openPlan.zones[0], { canvas: mock2.canvas, seed: 11 });
+    const res2 = renderComicZoneLayoutTemplate(openDraft, makeFullRenderZone(openDraft), { canvas: mock2.canvas, seed: 11 });
     expect(res2.panelCount).toBe(3);
     expect(mock2.ops.filter(o => o.op === 'stroke')).toHaveLength(2);
   });
 
-  it('uses distinct per-panel gradients, widens narrow internal lock gutters, drops diagonal strength to 0.80, and keeps ai-text/inset prompt integrity', () => {
+  it('uses distinct per-panel gradients, widens narrow internal lock gutters, and keeps diagonal strength at 1.0', () => {
     // 1. 内缩扩缝算法：外页边距 (x=0.04) 纹丝不动，内部细切边向内收缩并保住安全面积
     const topLeftPanel = [
       { x: 0.04 * 832, y: 0.04 * 1216 },
@@ -1255,12 +1028,10 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     } as unknown as HTMLCanvasElement;
 
     const gradDraft = createInitialComicDraft('classic-4-121');
-    gradDraft.creationMode = 'ai-page';
     gradDraft.aiPage.splitMode = 'single';
     gradDraft.aiPage.guidePanels = createGuidePanelsFromTemplate('classic-4-121', 832, 1216, 14);
     gradDraft.aiPage.breakoutZones = [{ id: 'bz', label: '破格', x: 0.2, y: 0.2, width: 0.3, height: 0.5 }];
-    const gradPlan = planComicAiZones(gradDraft);
-    renderComicZoneLayoutTemplate(gradDraft, gradPlan.zones[0], { canvas: gradCanvas, seed: 77 });
+    renderComicZoneLayoutTemplate(gradDraft, makeFullRenderZone(gradDraft), { canvas: gradCanvas, seed: 77 });
     // 4 个分格应使用彼此区分的相邻渐变色带，而非全页同色平灰
     expect(gradientsCreated).toHaveLength(4);
     expect(gradientsCreated[0]).toEqual([
@@ -1273,10 +1044,8 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     ]);
     expect(fillStylesUsed).toContain(LAYOUT_LOCK_COLORS.breakoutFillWhite);
 
-    // 3. 大角度交叉三角夹具：infill 保持 1.0 强度且不发 `3-1 panel arrangement`
+    // 3. 大角度交叉三角夹具：版式锁框强度保持 1.0
     const triDraft = createInitialComicDraft('classic-4-121');
-    triDraft.creationMode = 'ai-page';
-    triDraft.colorMode = 'monochrome';
     triDraft.aiPage.splitMode = 'single';
     triDraft.aiPage.guidePanels = [
       makeGuidePanelFixture('g-triangle', '第 1 格', { x: 0.04, y: 0.04, width: 0.92, height: 0.84 }, {
@@ -1292,45 +1061,18 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     expect(hasAnySlantedEdge(triDraft.aiPage.guidePanels)).toBe(true);
     expect(resolveLayoutLockConfig(triDraft).strength).toBe(1.0);
 
-    const triPlan = planComicAiZones(triDraft);
-    const triReq = buildAiPageZoneRequest(triDraft, triPlan.zones[0], 1);
-    expect(triReq.prompt).toContain('dynamic diagonal manga page');
-    expect(triReq.prompt).not.toMatch(/3-1 panel arrangement/i);
-
-    // 4. 画中画叠框优先级 + ai-text 自动避开质量词中的 `no text`
-    const insetDraft = createInitialComicDraft('classic-4-121');
-    insetDraft.creationMode = 'ai-page';
-    insetDraft.dialogueMode = 'ai-text';
-    insetDraft.aiPage.splitMode = 'single';
-    insetDraft.aiPage.guidePanels = [
-      makeGuidePanelFixture('g-inset-base', '第 1 格', { x: 0.04, y: 0.04, width: 0.92, height: 0.92 }),
-      makeGuidePanelFixture('g-inset-1', '第 2 格', { x: 0.55, y: 0.06, width: 0.39, height: 0.28 }, { inset: true }),
-      makeGuidePanelFixture('g-inset-2', '第 3 格', { x: 0.08, y: 0.60, width: 0.32, height: 0.30 }, { inset: true }),
-    ];
-    insetDraft.aiPage.guidePanels[1].visualNote = 'warm reaction close-up inside inset';
-    insetDraft.aiPage.anchors = [
-      { id: 'hero', kind: 'character', label: '主角', prompt: '1boy, swinging sword', negativePrompt: '', x: 0.25, y: 0.5, enabled: true },
-      { id: 'in1', kind: 'character', label: '右上叠框女主', prompt: '1girl, surprised portrait', negativePrompt: '', x: 0.74, y: 0.2, enabled: true },
-      { id: 'b1', kind: 'bubble', label: '台词', prompt: 'shout bubble', negativePrompt: '', x: 0.55, y: 0.14, enabled: true, bubbleShape: 'shout', bubbleText: 'HEY!!' },
-    ];
-    const insetPlan = planComicAiZones(insetDraft);
-    const insetReq = buildAiPageZoneRequest(insetDraft, insetPlan.zones[0], 1);
-    expect(insetReq.prompt).toContain('floating inset panel');
-    expect(insetReq.prompt).not.toMatch(/2-1 panel arrangement/i);
-    // 右上叠框锚点直接归属于叠框 1（吸收 visualNote 且不再重复生成幽灵兜底槽）
-    const charPrompts = insetReq.params.characters || [];
-    expect(charPrompts.some(c => c.id === 'in1' && c.prompt.includes('warm reaction close-up inside inset'))).toBe(true);
-    expect(charPrompts.some(c => c.id.startsWith('guide-cue-') && c.prompt.includes('warm reaction close-up inside inset'))).toBe(false);
-    // ai-text 模式不再把 default quality preset 的 `no text` 塞给生图接口
-    expect(resolveComicQualityPreset('standard', 'ai-text')).toEqual({
+    // 4. ai-bubble 质量预设：含台词剥离 no text，空泡保持原预设
+    expect(resolveComicQualityPreset('standard', 'ai-bubble', true)).toEqual({
       qualityPresetId: 'none',
       extraQualityTags: 'very aesthetic, masterpiece',
     });
-    expect(insetReq.params.qualityPresetId).toBe('none');
-    expect(insetReq.prompt).toContain('very aesthetic, masterpiece');
+    expect(resolveComicQualityPreset('standard', 'ai-bubble', false)).toEqual({
+      qualityPresetId: 'standard',
+      extraQualityTags: '',
+    });
   });
 
-  it('quantizes 1/8 binary masks strictly opaque, locks mask=0 pixels with alpha=0, and prevents duplicate empty bubbles in infill mode', () => {
+  it('quantizes 1/8 binary masks strictly opaque and locks mask=0 pixels with alpha=0', () => {
     // 1. 严格 1/8 覆盖率二值化：32x16 图分左格 [0..8) 与右格 [22..32)，中间 14px 窄缝在 1/8 (4x2 块) 中严格分离不粘连
     const w = 32;
     const h = 16;
@@ -1378,49 +1120,6 @@ describe('V5 img2img hard-lock layout template renderer & AI page upgrades', () 
     }
     expect(revAlpha[4]).toBeGreaterThan(0);
 
-    // 3. Variant C+ 防额外废泡 + 过滤几何形状误导词
-    const draft = createInitialComicDraft('classic-4-121');
-    draft.creationMode = 'ai-page';
-    draft.dialogueMode = 'empty-bubble';
-    draft.aiPage.layoutLockMode = 'infill';
-    draft.aiPage.carveBubbleHoles = true;
-    draft.aiPage.layoutHint = 'circular panel, 4-panel manga page';
-    draft.aiPage.guidePanels = createGuidePanelsFromTemplate('classic-4-121', 832, 1216, 14);
-    draft.aiPage.anchors = [
-      { id: 'c1', kind: 'character', label: '角色', prompt: '1girl, smiling', negativePrompt: '', x: 0.5, y: 0.25, enabled: true },
-      { id: 'b1', kind: 'bubble', label: '硬锁气泡', prompt: 'left tail', negativePrompt: '', x: 0.25, y: 0.2, enabled: true, bubbleShape: 'oval' },
-    ];
-    const plan = planComicAiZones(draft);
-    expect(collectHardLockedZoneBubbles(draft, plan.zones[0].rect, 832, 1216)).toHaveLength(1);
-    const req = buildAiPageZoneRequest(draft, plan.zones[0], 1);
-    expect(req.prompt.toLowerCase()).not.toContain('blank speech bubbles');
-    expect(req.prompt.toLowerCase()).not.toContain('circular panel');
-    expect(req.negative.toLowerCase()).toContain('speech bubble');
-    expect(req.params.characters?.some(c => c.id === 'b1')).toBe(false);
-
-    // 4. 矩形局部重绘掩码：选区外透明 (alpha === 0)，不再误填不透明黑色
-    const rectOps: string[] = [];
-    let cleared = false;
-    const mockCtx = {
-      fillStyle: '',
-      clearRect: () => { cleared = true; },
-      fillRect: () => { rectOps.push(mockCtx.fillStyle); },
-    };
-    const origCreateElement = document.createElement.bind(document);
-    const origGetCtx = HTMLCanvasElement.prototype.getContext;
-    HTMLCanvasElement.prototype.getContext = (() => mockCtx) as unknown as typeof origGetCtx;
-    const origToDataUrl = HTMLCanvasElement.prototype.toDataURL;
-    HTMLCanvasElement.prototype.toDataURL = () => 'data:image/png;base64,MASK';
-    try {
-      const url = createRectInpaintMaskDataUrl(832, 1216, { x: 0.1, y: 0.1, width: 0.5, height: 0.3 });
-      expect(url).toBe('data:image/png;base64,MASK');
-      expect(cleared).toBe(true);
-      expect(rectOps).toEqual(['#ffffff']);
-    } finally {
-      HTMLCanvasElement.prototype.getContext = origGetCtx;
-      HTMLCanvasElement.prototype.toDataURL = origToDataUrl;
-      void origCreateElement;
-    }
   });
 });
 
@@ -1796,83 +1495,8 @@ describe('comicSnapping geometry, polyline slicing, smart snapping, and spread s
     expect(rightPanels.every(p => p.points.every(pt => pt.x > 0.5))).toBe(true);
   });
 
-  it('compiles soft-panel txt2img prompts separately from spoiler-free infill and clamps storyboard anchors inside polygons', () => {
-    const draft = createInitialComicDraft('classic-4-121');
-    draft.creationMode = 'ai-page';
-    draft.dialogueMode = 'ai-text';
-    draft.aiPage.splitMode = 'single';
-    draft.aiPage.sceneAtmosphere = 'golden sunset glow';
-    draft.aiPage.guidePanels = [
-      makeGuidePanelFixture('g-soft-base', '第 1 格', { x: 0.04, y: 0.04, width: 0.92, height: 0.92 }),
-      makeGuidePanelFixture('g-soft-inset-1', '第 2 格', { x: 0.55, y: 0.06, width: 0.39, height: 0.28 }, { inset: true }),
-      makeGuidePanelFixture('g-soft-inset-2', '第 3 格', { x: 0.08, y: 0.60, width: 0.32, height: 0.30 }, { inset: true }),
-    ];
-    draft.aiPage.guidePanels[0].visualNote = 'wide shot, school rooftop, wind';
-    draft.aiPage.guidePanels[1].visualNote = 'close-up, surprised eyes';
-    draft.aiPage.anchors = [
-      {
-        id: 'c1',
-        kind: 'character',
-        label: '主角',
-        prompt: '1boy, source#pointing, rooftop',
-        negativePrompt: '',
-        x: 0.25,
-        y: 0.45,
-        enabled: true,
-      },
-      {
-        id: 'c2',
-        kind: 'character',
-        label: '女主',
-        prompt: '1girl, target#surprised, hair blowing',
-        negativePrompt: '',
-        x: 0.74,
-        y: 0.20,
-        enabled: true,
-      },
-      {
-        id: 'b1',
-        kind: 'bubble',
-        label: '台词',
-        prompt: 'tail pointing left, saying "Wait!"',
-        negativePrompt: '',
-        x: 0.55,
-        y: 0.14,
-        enabled: true,
-        bubbleShape: 'oval',
-        bubbleText: 'Wait!',
-      },
-    ];
-
-    // 1. 精准锁框 infill 保持总词无剧透、角色锚点不加冗余 `panel N` 前缀
-    draft.aiPage.layoutLockMode = 'infill';
-    const infillZone = planComicAiZones(draft).zones[0];
-    const infillReq = buildAiPageZoneRequest(draft, infillZone, 1);
-    expect(infillReq.prompt).not.toContain('Panel 1 (');
-    expect(infillReq.params.characters?.find(c => c.id === 'c1')?.prompt).not.toMatch(/^panel 1\b/i);
-
-    // 2. 自由构图 txt2img 启用软分镜语法：总词带 `comic, multiple views`、`1.4::overlapping panels::` 与有序 `Panel N (...)`，角色槽带 `panel N` 与双人互动词，ai-text 剥离重复台词并保 `Text:` 末尾
-    draft.aiPage.layoutLockMode = 'txt2img';
-    const freeZone = planComicAiZones(draft).zones[0];
-    const freeReq = buildAiPageZoneRequest(draft, freeZone, 1);
-    expect(freeReq.layoutLock).toMatchObject({ mode: 'txt2img', enabled: false });
-    expect(freeReq.prompt).toContain('comic, multiple views');
-    expect(freeReq.prompt).toContain('1.4::overlapping panels::');
-    expect(freeReq.prompt).toContain('Panel 1 (');
-    expect(freeReq.prompt).toContain('Panel 2 (overlapping inset panel in upper right area): close-up, surprised eyes');
-    expect(freeReq.prompt).toContain('golden sunset glow');
-
-    const freeC1 = freeReq.params.characters?.find(c => c.id === 'c1')?.prompt || '';
-    const freeC2 = freeReq.params.characters?.find(c => c.id === 'c2')?.prompt || '';
-    const freeB1 = freeReq.params.characters?.find(c => c.id === 'b1')?.prompt || '';
-    expect(freeC1.startsWith('panel 1,')).toBe(true);
-    expect(freeC1).toContain('source#pointing');
-    expect(freeC2.startsWith('panel 2,')).toBe(true);
-    expect(freeC2).toContain('target#surprised');
-    expect(freeB1.endsWith('Text: Wait!')).toBe(true);
-    expect(freeB1.toLowerCase()).not.toContain('"wait!"');
-
-    // 3. 分镜编排提示词规范 & 锚点防越界：白边/斜切三角形外部的越界锚点被拉回多边形内
+  it('keeps storyboard action syntax and clamps out-of-bounds anchors inside polygon guide panels', () => {
+    // 分镜编排提示词规范 & 锚点防越界：白边/斜切三角形外部的越界锚点被拉回多边形内
     const sysPrompt = buildComicStoryboardSystemPrompt();
     expect(sysPrompt).toContain('source#<action>');
     expect(sysPrompt).toContain('target#<action>');
@@ -1984,6 +1608,68 @@ describe('comicAssets & custom bubble/transparent image layers', () => {
     expect(resolvePanelEdgeResizeCursor({ x: 0, y: 0 }, { x: 0.1, y: 1 }, 2)).toBe('cursor-ew-resize');
     expect(resolvePanelEdgeResizeCursor({ x: 0.2, y: 0.2 }, { x: 0.2, y: 0.2 })).toBe('cursor-move');
   });
+
+  it('compresses bubble images to WebP with longest side <= 512 and falls back to PNG', async () => {
+    const originalImage = globalThis.Image;
+    const originalCreateElement = document.createElement.bind(document);
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    let webpSupported = true;
+    const drawnSizes: Array<{ width: number; height: number }> = [];
+
+    class FakeImage {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 1600;
+      naturalHeight = 800;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+
+    try {
+      globalThis.Image = FakeImage as unknown as typeof Image;
+      Object.defineProperty(URL, 'createObjectURL', { value: () => 'blob:mock-bubble', configurable: true, writable: true });
+      Object.defineProperty(URL, 'revokeObjectURL', { value: () => {}, configurable: true, writable: true });
+      document.createElement = ((tagName: string) => {
+        if (tagName.toLowerCase() !== 'canvas') return originalCreateElement(tagName);
+        const canvas = {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            imageSmoothingEnabled: true,
+            imageSmoothingQuality: 'high',
+            clearRect: () => {},
+            drawImage: () => {},
+          }),
+          toDataURL: (mime: string) => {
+            drawnSizes.push({ width: canvas.width, height: canvas.height });
+            if (mime === 'image/webp' && webpSupported) return 'data:image/webp;base64,AAA';
+            return 'data:image/png;base64,BBB';
+          },
+        };
+        return canvas as unknown as HTMLCanvasElement;
+      }) as typeof document.createElement;
+
+      const file = new File(['bubble'], 'bubble.png', { type: 'image/png' });
+      const webp = await compressBubbleImageToDataUrl(file, 512);
+      expect(webp.dataUrl).toBe('data:image/webp;base64,AAA');
+      expect(webp.width).toBe(512);
+      expect(webp.height).toBe(256);
+      expect(drawnSizes[0]).toEqual({ width: 512, height: 256 });
+
+      webpSupported = false;
+      const png = await compressBubbleImageToDataUrl(file, 512);
+      expect(png.dataUrl).toBe('data:image/png;base64,BBB');
+      expect(png.width).toBe(512);
+      expect(png.height).toBe(256);
+    } finally {
+      globalThis.Image = originalImage;
+      document.createElement = originalCreateElement;
+      Object.defineProperty(URL, 'createObjectURL', { value: originalCreateObjectURL, configurable: true, writable: true });
+      Object.defineProperty(URL, 'revokeObjectURL', { value: originalRevokeObjectURL, configurable: true, writable: true });
+    }
+  });
 });
 
 describe('comicBookshelf 按纸张画幅的默认版式', () => {
@@ -2057,7 +1743,6 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       width: 832,
       height: 1216,
       creationMode: 'manual',
-      colorMode: 'color',
       dialogueMode: 'clean-vector',
       readingDirection: 'rtl',
       defaultBubbleWritingMode: 'vertical',
@@ -2071,6 +1756,7 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       borderColor: '#111827',
       backgroundColor: '#ffffff',
     });
+    expect('colorMode' in portrait).toBe(false);
 
     const webtoon = buildDefaultComicBookSpec('webtoon-strip');
     expect(webtoon).toMatchObject({
@@ -2109,17 +1795,14 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
     });
 
     const spread = buildDefaultComicBookSpec('manga-spread', {
-      creationMode: 'ai-page',
-      colorMode: 'monochrome',
-      dialogueMode: 'ai-text',
+      dialogueMode: 'ai-bubble',
     });
     expect(spread).toMatchObject({
       paperPresetId: 'manga-spread',
       width: 1216,
       height: 832,
-      creationMode: 'ai-page',
-      colorMode: 'monochrome',
-      dialogueMode: 'ai-text',
+      creationMode: 'manual',
+      dialogueMode: 'ai-bubble',
       readingDirection: 'rtl',
       defaultBubbleWritingMode: 'vertical',
       marginX: 0.035,
@@ -2132,6 +1815,10 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       borderColor: '#111827',
       backgroundColor: '#ffffff',
     });
+    expect('colorMode' in spread).toBe(false);
+    // 历史三档气泡方式在规格构建时平滑迁移为 2 档
+    expect(buildDefaultComicBookSpec('manga-portrait', { dialogueMode: 'ai-text' as never }).dialogueMode).toBe('ai-bubble');
+    expect(buildDefaultComicBookSpec('manga-portrait', { dialogueMode: 'empty-bubble' as never }).dialogueMode).toBe('ai-bubble');
   });
 });
 

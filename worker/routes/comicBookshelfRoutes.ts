@@ -6,7 +6,6 @@ import {
   validateComicBook,
   type ComicBook,
 } from '../../services/comic/comicBookshelf';
-import { sweepOrphanComicAssets } from './comicAssetRoutes';
 import { ensureHistoryRecycleSchema } from './historyRecycleSchema';
 import { error, json, type RouteContext } from './types';
 
@@ -306,8 +305,6 @@ export async function handleComicBookshelfRoute({
     const row = await db.prepare('SELECT key FROM settings WHERE key = ?').bind(key).first<{ key: string }>();
     if (!row) return error('漫画作品不存在', 404);
     await db.prepare('DELETE FROM settings WHERE key = ?').bind(key).run();
-    // 删除作品后尝试回收不再被引用的孤儿 R2 素材（非致命）
-    await sweepOrphanComicAssets(env, currentUser.id).catch(() => {});
     return json({ deleted: bookId });
   }
 
@@ -408,9 +405,6 @@ export async function handleComicBookshelfRoute({
     }
     throw cause;
   }
-
-  // 更新作品后可能移除了某些自定义素材引用，尝试回收孤儿 R2 对象（非致命）
-  await sweepOrphanComicAssets(env, currentUser.id).catch(() => {});
 
   return json({ book: saved });
 }

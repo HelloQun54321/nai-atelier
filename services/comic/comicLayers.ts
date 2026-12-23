@@ -51,6 +51,13 @@ const summarizeText = (text: string, fallback: string): string => {
   return clean.length > 14 ? `${clean.slice(0, 14)}…` : clean;
 };
 
+/** 手绘/涂抹遮字层始终插在分镜底图之上、气泡与文字之下。 */
+const insertDrawingNodeBelowAnnotations = (stack: ComicLayerNode[], node: ComicLayerNode): ComicLayerNode[] => {
+  const annotationIndex = stack.findIndex(item => item.kind === 'bubble' || item.kind === 'text');
+  if (annotationIndex < 0) return [...stack, node];
+  return [...stack.slice(0, annotationIndex), node, ...stack.slice(annotationIndex)];
+};
+
 /**
  * 保证草稿拥有完整、一致的 PS 风格图层栈（自动兼容迁移旧版 4 分类草稿与 strokes）。
  * 数组顺序 = 从底到顶（0 在最底层，length - 1 在最顶层）。
@@ -128,6 +135,13 @@ export const syncComicLayerStack = (draft: ComicPageDraft): ComicPageDraft => {
     const key = `${node.kind}:${node.refId}`;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
+    if (node.kind === 'drawing') {
+      const annotationIndex = kept.findIndex(item => item.kind === 'bubble' || item.kind === 'text');
+      if (annotationIndex >= 0) {
+        kept.splice(annotationIndex, 0, node);
+        return;
+      }
+    }
     kept.push(node);
   };
 
@@ -138,7 +152,7 @@ export const syncComicLayerStack = (draft: ComicPageDraft): ComicPageDraft => {
       id: DEFAULT_PANELS_LAYER_ID,
       kind: 'panels',
       refId: 'panels',
-      name: draft.creationMode === 'ai-page' ? 'AI 整页底图' : '分镜画格底图',
+      name: '分镜画格底图',
       visible: legacyLayers?.panels?.visible !== false,
       locked: legacyLayers?.panels?.locked === true,
       opacity: 1,
@@ -424,7 +438,7 @@ export const createDrawingLayerInDraft = (
     draft: {
       ...synced,
       drawingLayers: [...(synced.drawingLayers || []), { id: drawingId, strokes: [] }],
-      layerStack: [...(synced.layerStack || []), layer],
+      layerStack: insertDrawingNodeBelowAnnotations(synced.layerStack || [], layer),
     },
   };
 };

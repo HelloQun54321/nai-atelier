@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { applyComicLayout } from '../../services/comic/comicAgentLayout';
 import { computeAutoFitFontSize } from '../../services/comic/comicArtwork';
 import { resolveBubbleTextBox } from '../../services/comic/comicAssets';
-import { createInitialComicDraft, pointInPolygon } from '../../services/comic/comicGeometry';
+import { createInitialComicDraft } from '../../services/comic/comicGeometry';
 import { syncComicLayerStack } from '../../services/comic/comicLayers';
 import { planComicBubbles } from '../../services/comic/comicBubbleLayout';
 
@@ -79,22 +79,6 @@ describe('智能气泡排版', () => {
     expect(ratio(vertical)).toBeLessThan(1);
     const box = resolveBubbleTextBox(vertical, 0, 0, vertical.width * page.width / 2, vertical.height * page.height / 2);
     expect(box.height).toBeGreaterThanOrEqual(5 * vertical.fontSize * 1.05);
-  });
-
-  it('AI 整页保留斜切分格，长台词缩小字号，旁白不长出尾巴', () => {
-    const { page, args } = fixture('下雨的时候，记得回来。');
-    const b = page.bubbles[0];
-    Object.assign(b, { x: 0.35, y: 0.3, fontSize: 110, shape: 'caption', hasTail: false });
-    const points = [{ x: 0, y: 0 }, { x: 0.65, y: 0 }, { x: 0.35, y: 0.55 }, { x: 0, y: 0.55 }];
-    page.creationMode = 'ai-page';
-    page.aiPage.guidePanels = [{ ...page.aiPage.guidePanels[0], points }];
-    const { items: [item] } = planComicBubbles(page, args);
-    expect(item.fontSize).toBeLessThan(b.fontSize);
-    expect(item.fontSize).toBeGreaterThanOrEqual(12);
-    expect(item.tailX).toBeUndefined();
-    for (const x of [item.x - item.width / 2, item.x + item.width / 2]) {
-      for (const y of [item.y - item.height / 2, item.y + item.height / 2]) expect(pointInPolygon({ x, y }, points)).toBe(true);
-    }
   });
 
   it('手动分格内按图片素材比例缩放，不重绘底图或生成尾巴', () => {

@@ -30,7 +30,7 @@ const makeRectPanel = (id: string, name: string, x: number, y: number, w: number
   zIndex: 1,
   borderColor: '#111827',
   borderWidth: 3,
-  backgroundColor: '#f8fafc',
+  backgroundColor: '#ffffff',
   prompt: '',
   negativePrompt: '',
   anchors: [],

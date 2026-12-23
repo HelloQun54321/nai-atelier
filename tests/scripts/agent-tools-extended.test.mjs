@@ -280,9 +280,21 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
     'apply_comic_storyboard',
     'add_comic_anchor',
     'update_comic_anchor',
+    'read_comic_page',
+    'switch_comic_page',
+    'plan_comic_storyboard',
+    'edit_comic_panel',
+    'apply_comic_layout',
+    'style_comic_bubbles',
+    'layout_comic_bubbles',
+    'generate_and_letter_comic',
+    'inspect_comic_canvas',
   ]);
-  for (const field of ['storyPrompt', 'targetPanelCount', 'colorMode', 'dialogueMode', 'castCharacters', 'existingGuidePanels', 'preserveExistingLayout', 'templateId', 'custom', 'scope', 'category']) {
+  for (const field of ['storyPrompt', 'targetPanelCount', 'width', 'height', 'dialogueMode', 'castCharacters', 'existingGuidePanels', 'preserveExistingLayout', 'templateId', 'custom', 'scope', 'category']) {
     assert.ok(field in comicTool.parameters.properties, `缺少顶层可选字段 ${field}`);
+  }
+  for (const removedField of ['colorMode', 'customAssets', 'aiPromptTags', 'aiDescription', 'meta']) {
+    assert.ok(!(removedField in comicTool.parameters.properties), `不应再暴露过时字段 ${removedField}`);
   }
 
   for (const roCmd of ['get_comic_studio_state', 'list_comic_templates', 'list_comic_anchors']) {
@@ -313,15 +325,16 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
     action: 'plan_storyboard',
     storyPrompt: '顶层剧情',
     targetPanelCount: 4,
-    payload: { storyPrompt: '旧剧情', colorMode: 'monochrome' },
+    dialogueMode: 'clean-vector',
+    payload: { storyPrompt: '旧剧情', dialogueMode: 'ai-bubble' },
   });
-  assert.deepEqual(planInputs[0], { storyPrompt: '顶层剧情', targetPanelCount: 4, colorMode: 'monochrome' });
+  assert.deepEqual(planInputs[0], { storyPrompt: '顶层剧情', targetPanelCount: 4, dialogueMode: 'clean-vector' });
 
   await fullTools.manage_comic_studio.execute('p2', {
     action: 'plan_storyboard',
-    payload: { storyPrompt: '纯 payload 剧情', dialogueMode: 'ai-text' },
+    payload: { storyPrompt: '纯 payload 剧情', dialogueMode: 'ai-bubble' },
   });
-  assert.deepEqual(planInputs[1], { storyPrompt: '纯 payload 剧情', dialogueMode: 'ai-text' });
+  assert.deepEqual(planInputs[1], { storyPrompt: '纯 payload 剧情', dialogueMode: 'ai-bubble' });
 
   await fullTools.manage_comic_studio.execute('t1', {
     action: 'canvas_command',
@@ -339,71 +352,32 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
 
   await assert.rejects(
     () => fullTools.manage_comic_studio.execute('t3', { action: 'canvas_command', command: 'nonexistent_cmd' }),
-    /不支持的漫画画布命令/,
+    /不支持的漫画命令/,
   );
 
-  // 验证素材 AI 元数据 CRUD（update_asset 必须走 PATCH）与 plan_storyboard 自动拉取素材库
-  const assetCalls = [];
-  const metaPlanInputs = [];
-  const metaSvc = createSvc('full');
-  metaSvc.planComicStoryboard = async input => {
-    metaPlanInputs.push(input);
-    return { layoutHint: '4-panel', guidePanels: [], anchors: [] };
+  // 已删除的后端素材库与独立 AI 配置入口不再暴露或执行；plan_storyboard 不再读取 /api/comic-assets
+  const actionEnum = (fullTools.manage_comic_studio.parameters.properties.action.anyOf || []).map(item => item.const);
+  for (const removedAction of ['list_assets', 'create_asset', 'update_asset', 'delete_asset', 'get_ai_config', 'save_ai_config']) {
+    assert.equal(actionEnum.includes(removedAction), false, `不应再暴露已删动作 ${removedAction}`);
+    await assert.rejects(() => fullTools.manage_comic_studio.execute('r-' + removedAction, { action: removedAction }), /不支持的漫画工坊操作/);
+  }
+  const compactPlanInputs = [];
+  const assetPaths = [];
+  const compactSvc = createSvc('full');
+  compactSvc.planComicStoryboard = async input => {
+    compactPlanInputs.push(input);
+    return { layoutHint: '2-panel', guidePanels: [], anchors: [] };
   };
-  const metaTools = Object.fromEntries(metaSvc.createTools({ params: {} }, { clientSettings: {} }, () => {}, {
-    requestJson: async (path, options) => {
-      assetCalls.push({ path, method: options?.method || 'GET', body: options?.body });
-      if (path === '/api/comic-assets' && (!options || options.method === 'GET')) {
-        return {
-          assets: [
-            {
-              id: 'ca_1',
-              kind: 'bubble',
-              name: '尖刺气泡',
-              aiPromptTags: 'spiky bubble',
-              aiDescription: '用于怒吼',
-              tags: ['shout'],
-              url: '/api/assets/comic-assets/owner/ca_1.png',
-            },
-          ],
-        };
-      }
-      return { ok: true };
+  const compactTools = Object.fromEntries(compactSvc.createTools({ params: {} }, { clientSettings: {} }, () => {}, {
+    requestJson: async path => {
+      assetPaths.push(path);
+      return { assets: [{ id: 'ca_1', kind: 'bubble', name: '尖刺气泡' }] };
     },
   }, { imageInput: true }).map(t => [t.name, t]));
-
-  await metaTools.manage_comic_studio.execute('a1', {
-    action: 'create_asset',
-    name: '新气泡',
-    aiPromptTags: 'cloud bubble',
-    aiDescription: '内心独白',
-    tags: ['thought'],
-    meta: { group: 'basic' },
-  });
-  assert.equal(assetCalls[0].method, 'POST');
-  assert.equal(assetCalls[0].body.aiPromptTags, 'cloud bubble');
-  assert.equal(assetCalls[0].body.aiDescription, '内心独白');
-  assert.deepEqual(assetCalls[0].body.tags, ['thought']);
-  assert.deepEqual(assetCalls[0].body.meta, { group: 'basic' });
-
-  await metaTools.manage_comic_studio.execute('a2', {
-    action: 'update_asset',
-    id: 'ca_1',
-    aiPromptTags: 'jagged shout bubble',
-    aiDescription: '强烈愤怒台词',
-    tags: ['shout', 'loud'],
-  });
-  assert.equal(assetCalls[1].method, 'PATCH');
-  assert.equal(assetCalls[1].path, '/api/comic-assets/ca_1');
-  assert.equal(assetCalls[1].body.aiPromptTags, 'jagged shout bubble');
-  assert.deepEqual(assetCalls[1].body.tags, ['shout', 'loud']);
-
-  await metaTools.manage_comic_studio.execute('a3', {
+  await compactTools.manage_comic_studio.execute('a3', {
     action: 'plan_storyboard',
-    storyPrompt: '自动带入自定义素材',
+    storyPrompt: '不再自动带入自定义素材',
   });
-  assert.equal(metaPlanInputs[0].customAssets.length, 1);
-  assert.equal(metaPlanInputs[0].customAssets[0].id, 'ca_1');
-  assert.equal(metaPlanInputs[0].customAssets[0].aiPromptTags, 'spiky bubble');
-  assert.equal('url' in metaPlanInputs[0].customAssets[0], false);
+  assert.deepEqual(compactPlanInputs[0], { storyPrompt: '不再自动带入自定义素材' });
+  assert.equal(assetPaths.some(path => path.includes('comic-assets')), false);
 });

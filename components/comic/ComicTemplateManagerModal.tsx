@@ -137,7 +137,7 @@ export const ComicTemplateManagerModal: React.FC<ComicTemplateManagerModalProps>
 
   if (!open) return null;
 
-  const currentPanelCount = draft.creationMode === 'ai-page' ? draft.aiPage.guidePanels.length : draft.panels.length;
+  const currentPanelCount = draft.panels.length;
 
   const submitNewTemplate = () => {
     const fallback = `${draft.title || t('自定义分镜')} (${t('{0} 格', [currentPanelCount])})`;

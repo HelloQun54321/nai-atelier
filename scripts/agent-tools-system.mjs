@@ -769,7 +769,6 @@ export async function executeExtendedConfirmedProjectAction(action, resourceId, 
       return { ok: true, blocked: true, tag, ...saved, note: '内置画师词库不支持物理删除，已将该画师加入屏蔽列表。' };
     }
     case 'delete_comic_book': return reqWorker(`/api/comic-books/${encoded}`, { method: 'DELETE' });
-    case 'delete_comic_asset': return reqWorker(`/api/comic-assets/${encoded}`, { method: 'DELETE' });
     case 'delete_comic_font': return needGateway()(`/api/comic-fonts/${encoded}`, { method: 'DELETE' });
     case 'pixiv_bookmark': return needGateway()('/api/pixiv/bookmark', { method: 'POST', body: { illustId: payload?.illustId || resourceId, restrict: payload?.restrict === 'private' ? 'private' : 'public' } });
     case 'pixiv_unbookmark': return needGateway()(`/api/pixiv/bookmark?illustId=${encodeURIComponent(payload?.illustId || resourceId)}`, { method: 'DELETE' });

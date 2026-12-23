@@ -146,6 +146,25 @@ describe('comicBookshelfRoutes D1 persistence & recycle-bin reference protection
     expect(afterDel).toHaveLength(0);
   });
 
+  it('persists legacy ai-page / old dialogue mode pages verbatim and deletes books without R2 asset sweep', async () => {
+    const f = createFixture();
+    const legacyPage = {
+      ...createInitialComicDraft('classic-4-121'),
+      creationMode: 'ai-page' as never,
+      dialogueMode: 'ai-text' as never,
+      colorMode: 'monochrome' as never,
+    };
+    const book = createComicBook('旧数据兼容', [legacyPage], { id: 'legacy-1' });
+    const putRes = await f.invoke('/api/comic-books/legacy-1', 'PUT', book);
+    expect(putRes.status).toBe(200);
+    const saved = (await putRes.json() as { book: { pages: Array<Record<string, unknown>> } }).book;
+    expect(saved.pages[0].creationMode).toBe('ai-page');
+    expect(saved.pages[0].dialogueMode).toBe('ai-text');
+
+    const delRes = await f.invoke('/api/comic-books/legacy-1', 'DELETE');
+    expect(delRes.status).toBe(200);
+  });
+
   it('protects history images referenced by comic pages from recycle-bin move and releases protection upon book deletion', async () => {
     const f = createFixture();
     f.addHistory('h-panel');

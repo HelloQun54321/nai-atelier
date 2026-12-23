@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PromptAgentService, UNRESTRICTED_RULES } from '../../scripts/prompt-agent.mjs';
-import { buildComicStoryboardSystemPrompt } from '../../services/comic/comicStoryboardAgent.mjs';
+import { buildComicStoryboardSystemPrompt, buildComicStoryboardUserMessage, normalizeComicDialogueMode, parseComicStoryboardResponse } from '../../services/comic/comicStoryboardAgent.mjs';
 
 const createTempAgent = async () => {
   const dir = await mkdtemp(join(tmpdir(), 'nai-comic-ai-cfg-'));
@@ -40,6 +40,38 @@ test('buildComicStoryboardSystemPrompt injects unrestricted rules only when crea
   const enabled = buildComicStoryboardSystemPrompt({ creativeDirect: true, creativeDirectRules: 'CUSTOM_RULE_BODY' });
   assert.match(enabled, /CUSTOM_RULE_BODY/);
   assert.match(enabled, /漫画分镜 JSON 输出硬约束/);
+});
+
+test('comicStoryboardAgent 收敛为 2 档气泡、兼容旧别名并注入 V5 禁用词与上区坐标约束', () => {
+  const sys = buildComicStoryboardSystemPrompt();
+  assert.match(sys, /ai-bubble/);
+  assert.match(sys, /y ∈ \[0\.15, 0\.35\]/);
+  assert.match(sys, /严禁写 "comic"、"4koma"、"manga page"、"speech bubble"/);
+  assert.doesNotMatch(sys, /customAssetId|用户自定义素材库/);
+
+  const raw = JSON.stringify({
+    title: '测试',
+    layoutHint: '2-panel manga page, clean white gutters',
+    guidePanels: [
+      { label: '第 1 格', summary: '甲', visualNote: 'wide shot', x: 0.04, y: 0.04, width: 0.92, height: 0.44 },
+    ],
+    anchors: [
+      { kind: 'character', label: '甲', prompt: '1girl, standing', x: 0.5, y: 0.25 },
+      { kind: 'bubble', label: '气泡', prompt: 'tail pointing left', x: 0.5, y: 0.2, bubbleShape: 'oval', bubbleText: '你好' },
+    ],
+  });
+  assert.equal(normalizeComicDialogueMode('empty-bubble'), 'ai-bubble');
+  assert.equal(normalizeComicDialogueMode('ai-text'), 'ai-bubble');
+  assert.equal(normalizeComicDialogueMode('ai-bubble'), 'ai-bubble');
+  assert.equal(normalizeComicDialogueMode('clean-vector'), 'clean-vector');
+  assert.equal(parseComicStoryboardResponse(raw, { dialogueMode: 'clean-vector' }).anchors.some(anchor => anchor.kind === 'bubble'), false);
+  const legacyBubble = parseComicStoryboardResponse(raw, { dialogueMode: 'empty-bubble' }).anchors.find(anchor => anchor.kind === 'bubble');
+  assert.ok(legacyBubble);
+  assert.equal('customAssetId' in legacyBubble, false);
+  const userMsg = buildComicStoryboardUserMessage({ storyPrompt: '测试', dialogueMode: 'ai-bubble' });
+  assert.match(userMsg, /y ∈ \[0\.15, 0\.35\]/);
+  assert.match(userMsg, /≤15 字/);
+  assert.doesNotMatch(userMsg, /自定义素材库/);
 });
 
 test('per-model creativeDirect policy overrides global toggle and persists across reload', async () => {
@@ -296,28 +328,16 @@ test('planComicStoryboard, fetchComicStoryboardCustomModels and testComicStorybo
     assert.match(capturedSystemPrompts[0], /PRESET_COMIC_UNRESTRICTED_MARKER/);
     assert.match(capturedSystemPrompts[0], /漫画分镜 JSON 输出硬约束/);
 
-    // 5. 切回跟随全局默认规则时注入 UNRESTRICTED_RULES，并验证 customAssets 透传
+    // 5. 切回跟随全局默认规则时注入 UNRESTRICTED_RULES，旧气泡别名归入 ai-bubble
     await agent.saveComicStoryboardConfig({ creativeDirectRuleSource: 'global' });
     capturedSystemPrompts.length = 0;
     capturedUserPrompts.length = 0;
-    await agent.planComicStoryboard({
-      storyPrompt: '雨中递伞的温馨两格',
-      customAssets: [
-        {
-          id: 'ca_shout_1',
-          kind: 'bubble',
-          name: '爆炸喊叫泡',
-          aiDescription: '用于怒吼台词',
-          aiPromptTags: 'spiky speech bubble',
-          tags: ['shout'],
-        },
-      ],
-    });
+    await agent.planComicStoryboard({ storyPrompt: '雨中递伞的温馨两格', dialogueMode: 'ai-text' });
     assert.ok(capturedSystemPrompts[0].includes(UNRESTRICTED_RULES.slice(0, 30)));
     assert.ok(capturedAuthHeaders.every(h => h === 'Bearer sk-local-comic-key'));
     assert.equal(capturedUserPrompts.length, 1);
-    assert.match(capturedUserPrompts[0], /ca_shout_1/);
-    assert.match(capturedUserPrompts[0], /spiky speech bubble/);
+    assert.match(capturedUserPrompts[0], /ai-bubble/);
+    assert.doesNotMatch(capturedUserPrompts[0], /\bai-text\b|\bempty-bubble\b/);
   } finally {
     await mock.close();
     await rm(dir, { recursive: true, force: true });

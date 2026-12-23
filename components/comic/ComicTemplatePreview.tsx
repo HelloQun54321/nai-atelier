@@ -39,7 +39,7 @@ interface ComicTemplatePreviewProps {
 const VIEW_W = 60;
 const VIEW_H = 84;
 
-/** 渲染分镜布局的微缩 SVG 纸张预览图（常规格、叠框画中画、无框格区分展示）。 */
+/** 渲染分镜布局的微缩 SVG 纸张预览图（常规格、叠框、无框格区分展示）。 */
 export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
   panels,
   className = 'h-14 w-auto',

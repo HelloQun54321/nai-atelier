@@ -77,11 +77,10 @@ describe('漫画画风页签', () => {
     // 高级参数摘要：Variety+ 开启时追加显示
     expect(advancedToggle.textContent).toContain('23步 · CFG 5.0 · Variety+');
 
-    // V5 模型档位：High 不再带步数，仅 Medium 保留锁死的 14 步说明
-    expect(screen.getByRole('button', { name: 'High' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Curated' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Medium (14步)' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /High \(23步\)/ })).toBeNull();
+    // 高级参数折叠时模型档位与参数控件不渲染
+    expect(screen.queryByRole('button', { name: 'High' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Curated' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Medium (14步)' })).toBeNull();
 
     // 受控模式点击只通过回调上报新状态
     fireEvent.click(positiveToggle);
@@ -92,13 +91,13 @@ describe('漫画画风页签', () => {
     expect(onAdvancedOpenChange).toHaveBeenCalledWith(true);
   });
 
-  it('在生成方式顶部渲染创作模式直切并回调 onChangeMode', () => {
-    const onChangeMode = vi.fn();
+  it('顶层只保留 2 档气泡方式，不再渲染创作模式、色彩模式与页面底色', () => {
+    const onUpdateDraft = vi.fn();
     render(
       <ComicInspectorStyleTab
         {...styleTabProps}
-        draft={{ ...baseDraft, creationMode: 'manual' }}
-        onChangeMode={onChangeMode}
+        onUpdateDraft={onUpdateDraft}
+        draft={{ ...baseDraft, dialogueMode: 'clean-vector' }}
         positiveWarningTags={new Map()}
         positiveWarningCount={0}
         positiveOpen={false}
@@ -109,13 +108,52 @@ describe('漫画画风页签', () => {
         onAdvancedOpenChange={vi.fn()}
       />,
     );
-    const specSection = screen.getByText('生成方式').closest('section') as HTMLElement;
-    const modeGroup = within(specSection).getByRole('group', { name: '创作模式' });
-    const modelGroup = within(specSection).getByRole('group', { name: 'V5 模型档位' });
-    expect(modeGroup.compareDocumentPosition(modelGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(modeGroup).getByRole('button', { name: '逐格' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(within(modeGroup).getByRole('button', { name: 'AI 整页' }));
-    expect(onChangeMode).toHaveBeenCalledWith('ai-page');
+    expect(screen.queryByText('创作模式')).toBeNull();
+    expect(screen.queryByText('色彩模式')).toBeNull();
+    expect(screen.queryByText('页面底色')).toBeNull();
+    expect(screen.queryByRole('button', { name: /逐格|AI 整页/ })).toBeNull();
+    const bubbleGroup = screen.getByRole('group', { name: '气泡方式' });
+    expect(within(bubbleGroup).getByRole('button', { name: '后期加气泡' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' }).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' }));
+    expect(onUpdateDraft).toHaveBeenCalledTimes(1);
+    const updater = onUpdateDraft.mock.calls[0][0] as (current: ComicPageDraft) => ComicPageDraft;
+    expect(updater(baseDraft).dialogueMode).toBe('ai-bubble');
+    expect(onUpdateDraft.mock.calls[0][1]).toBe(true);
+  });
+
+  it('高级生图参数折叠区顶部保留 V5 模型档位，并保留强制置空开关', () => {
+    const onUpdateDraft = vi.fn();
+    const onForceEmptySeedChange = vi.fn();
+    render(
+      <ComicInspectorStyleTab
+        {...styleTabProps}
+        onUpdateDraft={onUpdateDraft}
+        onForceEmptySeedChange={onForceEmptySeedChange}
+        draft={baseDraft}
+        positiveWarningTags={new Map()}
+        positiveWarningCount={0}
+        positiveOpen={false}
+        onPositiveOpenChange={vi.fn()}
+        negativeOpen={false}
+        onNegativeOpenChange={vi.fn()}
+        advancedOpen
+        onAdvancedOpenChange={vi.fn()}
+      />,
+    );
+    const advancedSection = screen.getByRole('button', { name: /^高级生图参数/ }).closest('section') as HTMLElement;
+    const modelGroup = within(advancedSection).getByRole('group', { name: 'V5 模型档位' });
+    const qualityLabel = within(advancedSection).getByText('质量预设');
+    expect(modelGroup.compareDocumentPosition(qualityLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(modelGroup).getByRole('button', { name: 'High' })).toBeTruthy();
+    expect(within(modelGroup).getByRole('button', { name: 'Curated' })).toBeTruthy();
+    expect(within(modelGroup).getByRole('button', { name: 'Medium (14步)' })).toBeTruthy();
+    expect(within(advancedSection).queryByRole('button', { name: /High \(23步\)/ })).toBeNull();
+
+    const forceEmpty = within(advancedSection).getByRole('switch', { name: '强制置空' });
+    expect(forceEmpty.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(forceEmpty);
+    expect(onForceEmptySeedChange).toHaveBeenCalledWith(true);
   });
 
   it('精准参考未选图时不渲染冗余小标题并保持紧凑单行入口', () => {

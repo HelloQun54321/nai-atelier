@@ -52,7 +52,10 @@ describe('ComicBookSpecModal', () => {
     expect(within(dialog).queryByText(/边距 \d+% · 格距/)).toBeNull();
     expect(within(dialog).queryAllByRole('slider')).toHaveLength(0);
     expect(within(dialog).queryByText('原稿版式细节')).toBeNull();
-    expect(within(dialog).getByRole('combobox', { name: '气泡方式' })).toBeTruthy();
+    expect(within(dialog).queryByRole('combobox', { name: '气泡方式' })).toBeNull();
+    const bubbleGroup = within(dialog).getByRole('group', { name: '气泡方式' });
+    expect(within(bubbleGroup).getByRole('button', { name: '后期加气泡' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' })).toBeTruthy();
     expect(within(dialog).queryByText('页面底色')).toBeNull();
   });
 
@@ -71,7 +74,7 @@ describe('ComicBookSpecModal', () => {
     expect((within(dialog).getByLabelText('自定义画幅高度') as HTMLInputElement).value).toBe('1024');
 
     fireEvent.click(within(dialog).getByRole('button', { name: /竖条漫/ }));
-    fireEvent.change(within(dialog).getByRole('combobox', { name: '气泡方式' }), { target: { value: 'ai-text' } });
+    fireEvent.click(within(within(dialog).getByRole('group', { name: '气泡方式' })).getByRole('button', { name: 'AI 出气泡' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '创建作品' }));
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
@@ -95,7 +98,7 @@ describe('ComicBookSpecModal', () => {
       borderWidth: 2,
       borderColor: '#111827',
       backgroundColor: '#ffffff',
-      dialogueMode: 'ai-text',
+      dialogueMode: 'ai-bubble',
     });
   });
 
@@ -127,5 +130,14 @@ describe('ComicBookSpecModal', () => {
     expect(within(dialog).getByRole('slider', { name: '纵向格间距' })).toBeTruthy();
     const gutterLink = within(dialog).getByRole('button', { name: '联动横竖格间距' });
     expect(gutterLink.getAttribute('aria-pressed')).toBe('false');
+
+    // 编辑模式同样统一为 2 档气泡方式，且不再提供创作模式、色彩模式与页面底色切换
+    expect(within(dialog).queryByText('创作模式')).toBeNull();
+    expect(within(dialog).queryByText('色彩模式')).toBeNull();
+    expect(within(dialog).queryByText('页面底色')).toBeNull();
+    expect(within(dialog).queryByRole('combobox', { name: '气泡方式' })).toBeNull();
+    const bubbleGroup = within(dialog).getByRole('group', { name: '气泡方式' });
+    expect(within(bubbleGroup).getByRole('button', { name: '后期加气泡' })).toBeTruthy();
+    fireEvent.click(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' }));
   });
 });

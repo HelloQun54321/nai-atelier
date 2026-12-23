@@ -150,16 +150,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect((screen.getByRole('combobox', { name: '本格画面描述' }) as HTMLInputElement).value).toBe('sun');
     await edit({ mode: 'manual', panelId: panels[0].id });
     expect((screen.getByRole('combobox', { name: '本格画面描述' }) as HTMLInputElement).value).toBe('rain');
-    await expect(edit({ mode: 'ai-page' }, true)).rejects.toThrow('只读');
-    await edit({ mode: 'ai-page' });
-    const applied = await apply({ mode: 'ai-page', templateId: 'two-vertical' }) as { panelIds: string[] };
-    await edit({ mode: 'ai-page', panelId: applied.panelIds[1], summary: '第二格', visualNote: 'wide shot' });
-    expect((screen.getByRole('textbox', { name: '镜头剧情（中文）' }) as HTMLInputElement).value).toBe('第二格');
-    expect((screen.getByRole('textbox', { name: '机位与光影（英文）' }) as HTMLInputElement).value).toBe('wide shot');
-    await expect(edit({ mode: 'manual', panelId: 'stale' })).rejects.toThrow('画格');
-    await expect(apply({ mode: 'manual', templateId: 'two-horizontal' })).rejects.toThrow('模式');
-    await expect(edit({ pageId: 'old-page', mode: 'manual' })).rejects.toThrow('切换');
-    expect((await read()).creationMode).toBe('ai-page');
+    await expect(edit({ panelId: panels[0].id }, true)).rejects.toThrow('只读');
+    await expect(edit({ panelId: 'stale' })).rejects.toThrow('画格');
+    await expect(edit({ pageId: 'old-page', panelId: panels[0].id })).rejects.toThrow('切换');
+    expect((await read()).creationMode).toBe('manual');
   });
 
   it('助手只读观察无字底图，按人脸框排版，整批撤销不丢台词', async () => {
@@ -248,72 +242,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     await expect(command('apply_comic_layout', args)).rejects.toThrow('切换');
   });
 
-  it('generates one page and applies lettering exactly once after a successful generation', async () => {
-    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
-    const draft = createInitialComicDraft();
-    draft.creationMode = 'ai-page';
-    draft.globalBasePrompt = 'comic';
-    draft.aiPage.splitMode = 'single';
-    draft.aiPage.layoutLockMode = 'txt2img';
-    saveComicDraft(draft);
-    vi.spyOn(naiKeyPool, 'prepareGenerationWithPool').mockResolvedValue({ pooled: true, ok: true, key: 'test' } as Awaited<ReturnType<typeof naiKeyPool.prepareGenerationWithPool>>);
-    vi.spyOn(naiService, 'buildGenerationJobDescriptor').mockResolvedValue({} as Awaited<ReturnType<typeof naiService.buildGenerationJobDescriptor>>);
-    const generate = vi.spyOn(generationSeries, 'beginGenerationSeries').mockReturnValue({
-      session: { lastSavedItem: { id: 'img', imageUrl: '/test.png', params: {} } },
-      settle: Promise.resolve({ success: true }),
-    } as ReturnType<typeof generationSeries.beginGenerationSeries>);
-    renderStudio();
-    const args = { requestId: 'first', pageId: draft.id, agentPermissionMode: 'full', items: [{ kind: 'bubble', x: 0.2, y: 0.3, text: '你好' }] };
-    const start = () => executeAgentCommand('generate_and_letter_comic', args, false);
-    const read = () => executeAgentCommand('read_comic_page', {}, true);
-    await start();
-    await waitFor(async () => expect(await read()).toMatchObject({ hasGeneratedImage: true, generation: { state: 'succeeded' }, bubbles: [{ text: '你好', x: 0.2, y: 0.3 }] }));
-    await start();
-    expect(generate).toHaveBeenCalledTimes(1);
-  });
-
-  it('plans a template from the assistant in one call and discards a result after a page switch', async () => {
-    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
-    const response = {
-      layoutHint: 'two panels', model: 'test', anchors: [], guidePanels: [
-        { label: '近景', summary: '雨景', x: 0.1, y: 0.1, width: 0.8, height: 0.4 },
-        { label: '远景', summary: '放晴', x: 0.1, y: 0.5, width: 0.8, height: 0.4 },
-      ],
-    };
-    const plan = vi.spyOn(promptAgentService, 'planComicStoryboard').mockResolvedValue(response);
-    const generate = vi.spyOn(generationSeries, 'beginGenerationSeries');
-    renderStudio();
-    const run = (args: Record<string, unknown>, readOnly = false) => executeAgentCommand('plan_comic_storyboard', args, readOnly);
-    const args = { storyPrompt: '山中阵雨', templateId: 'two-horizontal', operationId: 's/test' };
-    await expect(run(args, true)).rejects.toThrow('只读');
-    await expect(run({ ...args, targetPanelCount: 4 })).rejects.toThrow('不一致');
-    expect(plan).not.toHaveBeenCalled();
-    const receipt = await run(args);
-    expect(receipt).toMatchObject({ model: 'test', panels: [{ summary: '雨景' }, { summary: '放晴' }] });
-    expect(plan.mock.calls[0][0]).toMatchObject({ storyPrompt: '山中阵雨', preserveExistingLayout: true, targetPanelCount: 2 });
-    expect(plan.mock.calls[0][0].existingGuidePanels).toHaveLength(2);
-    expect(await run(args)).toEqual(receipt);
-    expect(plan).toHaveBeenCalledTimes(1);
-    expect((screen.getByRole('textbox', { name: '漫画整页剧情描述' }) as HTMLTextAreaElement).value).toBe('山中阵雨');
-    let finish!: (value: typeof response) => void;
-    plan.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const controller = new AbortController();
-    const cancelled = executeAgentCommand('plan_comic_storyboard', { storyPrompt: '取消' }, false, controller.signal);
-    controller.abort();
-    finish(response);
-    await expect(cancelled).rejects.toThrow();
-    expect(await executeAgentCommand('read_comic_page', {}, true)).toMatchObject({ story: '山中阵雨' });
-
-    plan.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    const pending = run({ storyPrompt: '旧页', targetPanelCount: 3 });
-    expect(plan.mock.calls[2][0]).toMatchObject({ preserveExistingLayout: false, targetPanelCount: 3 });
-    fireEvent.click(within(screen.getByLabelText('作品组漫画列表')).getByRole('button', { name: '新建页' }));
-    finish(response);
-    await expect(pending).rejects.toThrow('未写入');
-    expect(await executeAgentCommand('read_comic_page', {}, true)).toMatchObject({ story: '' });
-    expect(generate).not.toHaveBeenCalled();
-  });
-
   it('starts at Step 1 style tab for blank pages, steps into panel generation with anchors, and supports left page strip & Delete/Undo', () => {
     renderStudio();
     // 空白新页先停在步骤 1「画风设定」，顶栏无返回实验室按钮，且画布默认不选中任何格
@@ -327,17 +255,23 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
     expect(within(pageStrip).getByText('02')).toBeTruthy();
 
-    // Tab 1 空白页正面词按方案 A 默认展开，负面词默认折叠；通过底部下一步按钮推进到「分镜生图」
+    // Tab 1 空白页正面词按方案 A 默认展开，负面词默认折叠；多格页面未选格时主生成按钮禁用并提示点选
     expect(screen.getByRole('button', { name: /^正面词/ }).getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
-    expect(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: '逐格' }).getAttribute('aria-pressed')).toBe('true');
-    expect((screen.getByRole('button', { name: /生成第 1 格/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('请先填写全页画风或本格画面描述')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /下一步：分镜/ }));
+    expect(screen.queryByRole('group', { name: '创作模式' })).toBeNull();
+    const styleGenerateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    expect(styleGenerateButton.disabled).toBe(true);
+    expect(screen.getByText('请先点选一格')).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('button', { name: '生成与模式设置' })).toBeNull();
-    const panelGenerateButton = screen.getByRole('button', { name: /生成第 1 格/ }) as HTMLButtonElement;
-    expect(panelGenerateButton).toBeTruthy();
+    expect(screen.getByText('请点选画格或顶部格号条')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '上传本地图片填入' })).toBeNull();
+
+    // 选中第 1 格后才显示该格编辑属性与单生成按钮
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    expect(screen.getByText('第 1 格')).toBeTruthy();
+    const panelGenerateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
     expect(panelGenerateButton.disabled).toBe(true);
     expect(screen.getByText('请先填写全页画风或本格画面描述')).toBeTruthy();
     // 复用 Atelier 提示词框外操作（提示词为空时不渲染 Tag 单元区与翻译栏）
@@ -356,9 +290,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
     expect(screen.getByText('已用 2 / 建议 12')).toBeTruthy();
 
-    // 点击格号条切换到第 2 格，Delete 键删除，撤销恢复
+    // 点击格号条切换到第 2 格，只展示「第 2 格」标题文本且不再有可编辑格名输入框；Delete 键删除，撤销恢复
     fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
-    expect((screen.getByRole('textbox', { name: '分镜格名称' }) as HTMLInputElement).value).toBe('第 2 格');
+    expect(screen.getByText('第 2 格')).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: '分镜格名称' })).toBeNull();
     fireEvent.keyDown(window, { key: 'Delete' });
     expect(screen.queryByRole('button', { name: '切换到第 4 格' })).toBeNull();
     fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
@@ -379,13 +314,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: /清透日漫风/ }));
     expect(notify).toHaveBeenCalled();
 
-    // 画风「生图规格」直切黑白网点漫：编辑态空分镜格与页条缩略图同步叠加网点纸纹理
-    fireEvent.click(screen.getByRole('button', { name: '黑白网点漫' }));
-    expect(screen.getByRole('button', { name: '黑白网点漫' }).getAttribute('aria-pressed')).toBe('true');
-    expect(document.querySelectorAll('[data-halftone-overlay="panel"]').length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole('button', { name: '全彩漫画' }));
-    expect(document.querySelector('[data-halftone-overlay="panel"]')).toBeNull();
-
     // 顶栏工具条只保留核心工具：不再有「更多画布工具」与工具选项浮动条
     expect(screen.queryByRole('button', { name: '更多画布工具' })).toBeNull();
     expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
@@ -402,93 +330,12 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.keyDown(window, { key: 'v' });
     expect(stage.className).toContain('cursor-default');
 
-    // 切到步骤 3「嵌字」，右上不再出现浮动图层抽屉
+    // 切到步骤 3「后期」，右上不再出现浮动图层抽屉
     fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
     expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('region', { name: 'PS 图层面板' })).toBeNull();
     expect(screen.queryByText('图层与叠加图片')).toBeNull();
-  });
-
-  it('supports Phase 2 AI whole-page storyboard orchestration, collapsible advanced lock controls, and bubble-to-vector conversion', async () => {
-    saveComicDraft({ ...createInitialComicDraft(), aiPage: { ...createInitialComicDraft().aiPage, guidePanels: createGuidePanelsFromTemplate('two-horizontal') } });
-    const planSpy = vi.spyOn(promptAgentService, 'planComicStoryboard').mockResolvedValue({
-      title: '雨中递伞',
-      layoutHint: '4-panel manga page, clean white gutters',
-      guidePanels: [
-        { label: '第 1 格', summary: '雨中教室门口', x: 0.04, y: 0.04, width: 0.92, height: 0.44 },
-        { label: '第 2 格', summary: '递出透明雨伞', x: 0.04, y: 0.52, width: 0.92, height: 0.44 },
-      ],
-      anchors: [
-        { kind: 'character', label: '银发女主-格1', prompt: '1girl, silver hair, umbrella', negativePrompt: '', x: 0.35, y: 0.25, enabled: true },
-        { kind: 'bubble', label: '台词-格2', prompt: 'tail pointing left', negativePrompt: '', x: 0.72, y: 0.65, enabled: true, bubbleShape: 'oval', bubbleText: '一起走吧' },
-      ],
-      model: 'mock-llm',
-    });
-
-    const { notify } = renderStudio();
-
-    // 在设定页切到黑底并确认同步，再进入步骤 2「分镜」（手动模式的画格快捷条必须自动隐藏）
-    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
-    expect(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('tab', { name: /^设定/ }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: '黑底' }));
-    expect(screen.getByRole('button', { name: '黑底' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    // 展开底部折叠设置条，验证按框线出图、光照词控制，且底色不再重复出现
-    const aiSettingsSummary = screen.getByRole('button', { name: /^整页出图/ });
-    expect(aiSettingsSummary.textContent).toContain('按框线出图');
-    expect(aiSettingsSummary.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(aiSettingsSummary);
-    expect(aiSettingsSummary.getAttribute('aria-expanded')).toBe('true');
-    const lockSwitch = screen.getByRole('switch', { name: '严格按画布框线出图' });
-    expect(lockSwitch.getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(lockSwitch);
-    expect(lockSwitch.getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(lockSwitch);
-    expect(lockSwitch.getAttribute('aria-checked')).toBe('true');
-    expect(screen.queryByText('页面底色')).toBeNull();
-    const atmosInput = screen.getByRole('textbox', { name: '全页统一环境光照词' }) as HTMLInputElement;
-    fireEvent.change(atmosInput, { target: { value: 'warm afternoon library sunlight' } });
-    expect(atmosInput.value).toBe('warm afternoon library sunlight');
-    // 黑底从设定页同步带到 AI 整页，未生成时画布呈 #08080a
-    const stageEl = screen.getByRole('application', { name: '漫画分镜画布' });
-    expect((stageEl as HTMLElement).style.backgroundColor).toBe('rgb(8, 8, 10)');
-
-    expect(screen.queryByRole('toolbar', { name: '分镜格快捷操作' })).toBeNull();
-    expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
-    const aiGenerateButton = screen.getByRole('button', { name: /生成整页/ }) as HTMLButtonElement;
-    expect(aiGenerateButton.disabled).toBe(true);
-    expect(screen.getByText('请先填写全页画风或编排定位点')).toBeTruthy();
-
-    // 勾选出场角色并输入剧情，点击 AI 编排分镜与锚点
-    fireEvent.click(screen.getByRole('button', { name: /选择出场角色/ }));
-    fireEvent.click(screen.getByRole('button', { name: /银发女主/ }));
-    fireEvent.change(screen.getByRole('textbox', { name: '漫画整页剧情描述' }), {
-      target: { value: '放学后下雨，银发少女递伞给少年' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /AI 编排分镜与定位点/ }));
-
-    await waitFor(() => {
-      expect(planSpy).toHaveBeenCalledTimes(1);
-    });
-    expect(planSpy.mock.calls[0][0].castCharacters?.[0]?.name).toBe('银发女主');
-    expect(planSpy.mock.calls[0][0].preserveExistingLayout).toBe(true);
-    expect(planSpy.mock.calls[0][0].existingGuidePanels?.length).toBeGreaterThan(0);
-
-    // 画布渲染整页可拖定位点，且气泡定位直接在漫画上可视化显示真实台词气泡（而非盲猜橙色圆点）
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '整页定位点 银发女主-格1' })).toBeTruthy();
-      expect(screen.getByText('一起走吧')).toBeTruthy();
-      expect(screen.getByText('AI 气泡')).toBeTruthy();
-    });
-    await waitFor(() => {
-      expect((screen.getByRole('button', { name: /生成整页/ }) as HTMLButtonElement).disabled).toBe(false);
-    });
-
-    // 一键将气泡定位转为可编辑气泡
-    fireEvent.click(screen.getByRole('button', { name: /气泡定位转为可编辑气泡/ }));
-    expect(screen.getByText('当前对白气泡')).toBeTruthy();
-    expect(notify).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '涂抹遮字' })).toBeTruthy();
   });
 
   it('supports Phase 4 two-level comic bookshelf (create book, add page, reorder, open reader)', async () => {
@@ -530,7 +377,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: /打包导出 ZIP/ })).toBeTruthy();
   });
 
-  it('exposes batch panel generation, full V5 parameter tuning, rich bubble styling, and custom layout templates', () => {
+  it('exposes single generate action, full V5 parameter tuning, rich bubble styling, and custom layout templates', () => {
     const onForceEmptySeedChange = vi.fn();
     renderStudio({ forceEmptySeed: false, onForceEmptySeedChange });
 
@@ -543,7 +390,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(tuningToggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('combobox', { name: '全页公共负面词' })).toBeNull();
     expect(screen.queryByRole('spinbutton', { name: '种子' })).toBeNull();
-    expect(screen.getByRole('button', { name: /下一步：分镜/ }).closest('.flex-none')?.contains(tuningToggle)).toBe(false);
     fireEvent.click(tuningToggle);
     const guidanceLabel = screen.getByText('引导控制');
     expect(tuningToggle.getAttribute('aria-expanded')).toBe('true');
@@ -574,18 +420,21 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('switch', { name: 'Variety+（多样性）' }).getAttribute('aria-checked')).toBe('true');
     expect(screen.getByRole('slider', { name: 'CFG Scale' })).toBeTruthy();
     expect(screen.getByRole('slider', { name: 'CFG Rescale' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /下一步：分镜/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /下一步：分镜/ })).toBeNull();
 
-    // 生成方式、页面/气泡设置与气泡方式入口可用，顶栏不再设生成弹窗
-    expect(screen.getByText('生成方式')).toBeTruthy();
-    expect(screen.getByText('页面与气泡')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '黑白网点漫' })).toBeTruthy();
-    expect(screen.getByRole('combobox', { name: '气泡方式' })).toBeTruthy();
+    // 顶层仅保留 2 档气泡方式，不再提供创作模式/色彩模式/页面底色
+    const bubbleGroup = screen.getByRole('group', { name: '气泡方式' });
+    expect(within(bubbleGroup).getByRole('button', { name: '后期加气泡' })).toBeTruthy();
+    expect(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' })).toBeTruthy();
+    expect(screen.queryByText('创作模式')).toBeNull();
+    expect(screen.queryByText('色彩模式')).toBeNull();
+    expect(screen.queryByText('页面底色')).toBeNull();
     expect(screen.queryByRole('dialog', { name: '生成与模式设置' })).toBeNull();
 
-    // 进入步骤 2「分镜生图」确认手动逐格提供「整页生成」一键顺序生图入口
+    // 进入步骤 2「分镜生图」：底部只保留单颗主生成按钮，不再提供批量生成按钮
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    expect(screen.getByRole('button', { name: /生成剩余 \d+ 格/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '生成' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /生成剩余|全部重新生成/ })).toBeNull();
 
     // 顶栏「分镜模板」快捷弹层支持存为模板，模板管理中删除自定义模板
     fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
@@ -624,22 +473,24 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('slider', { name: '气泡旋转角度' })).toBeTruthy();
     expect(screen.getByRole('slider', { name: '气泡边框粗细' })).toBeTruthy();
     expect(screen.getByLabelText('气泡底色')).toBeTruthy();
-    // Tab 3 顶部快捷新建栏支持一键添加气泡 / 文字 / 贴纸并展示可视化贴纸网格
+    // Tab 3 使用极简「涂抹遮字」区块，不再有旧四宫格添加入口与贴纸网格
     const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
-    expect(within(inspectorAside).getByRole('button', { name: '添加气泡' })).toBeTruthy();
-    expect(within(inspectorAside).getByRole('button', { name: '添加文字' })).toBeTruthy();
-    fireEvent.click(within(inspectorAside).getByRole('button', { name: '添加贴纸' }));
-    expect(screen.getByText('当前贴纸')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '青筋' })).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: '速度线' }).length).toBeGreaterThanOrEqual(2);
+    expect(within(inspectorAside).getByRole('button', { name: '涂抹遮字' })).toBeTruthy();
+    for (const label of ['添加气泡', '添加文字', '添加贴纸', '添加图片']) {
+      expect(within(inspectorAside).queryByRole('button', { name: label })).toBeNull();
+    }
+    expect(screen.queryByText('当前贴纸')).toBeNull();
+    expect(screen.queryByText('素材库')).toBeNull();
+    expect(screen.queryByText('独立图片图层')).toBeNull();
   });
 
   it('renders live WYSIWYG bubble anchor with floating toolbar and keeps canvas free of floating options/drawer', () => {
     renderStudio();
 
-    // 先在画风「生图规格」开启「空白气泡直出 + 后期嵌字」，再切到步骤 2「分镜生图」验证手动模式气泡点所见即所得交互
-    fireEvent.change(screen.getByRole('combobox', { name: '气泡方式' }), { target: { value: 'empty-bubble' } });
+    // 顶层气泡方式切 AI 出气泡，进入步骤 2「分镜」选中画格后添加气泡定位点
+    fireEvent.click(within(screen.getByRole('group', { name: '气泡方式' })).getByRole('button', { name: 'AI 出气泡' }));
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     fireEvent.click(screen.getByRole('button', { name: '添加气泡定位' }));
     expect(screen.getByText('气泡预演')).toBeTruthy();
     expect(screen.getByRole('toolbar', { name: '气泡快捷编辑条' })).toBeTruthy();
@@ -650,17 +501,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.change(inlineBox, { target: { value: '原地改词成功' } });
     fireEvent.keyDown(inlineBox, { key: 'Enter', ctrlKey: true });
     expect(screen.getByText('原地改词成功')).toBeTruthy();
-
-    // 切到 AI 整页时，手动模式气泡快捷条不得悬空残留
-    fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
-    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
-    expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
-    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: '逐格' }));
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
-    const bubbleTextEl = screen.getByText('原地改词成功');
-    fireEvent.pointerDown(bubbleTextEl, { button: 0, clientX: 200, clientY: 200 });
-    fireEvent.pointerUp(bubbleTextEl);
 
     // 一键转为可编辑气泡，右侧自动切到步骤 3「后期」
     fireEvent.click(within(screen.getByRole('toolbar', { name: '气泡快捷编辑条' })).getByRole('button', { name: '转为可编辑气泡' }));
@@ -753,15 +593,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect(screen.getByRole('button', { name: '切换到定位点 2：女主乙' }).getAttribute('aria-expanded')).toBe('true');
     });
 
-    // 切到 AI 整页模式同样支持结构化添加、切换与按序号更新锚点
-    fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
-    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色一', prompt: '1girl, red scarf' }, false);
-    await executeAgentCommand('add_comic_anchor', { kind: 'character', label: '整页角色二', prompt: '1boy, glasses' }, false);
-    const aiSwitch1 = await screen.findByRole('button', { name: '切换到定位点 1：整页角色一' });
-    fireEvent.click(aiSwitch1);
-    expect(aiSwitch1.getAttribute('aria-expanded')).toBe('true');
+    // AI 整页相关命令已下线
+    const removedCommands = getAgentCommands().map(cmd => cmd.name);
+    expect(removedCommands).not.toContain('plan_comic_storyboard');
+    expect(removedCommands).not.toContain('apply_comic_storyboard');
+    expect(removedCommands).not.toContain('generate_and_letter_comic');
   });
 
   it('registers state, template listing/apply, and storyboard apply canvas commands for the AI assistant', async () => {
@@ -804,7 +640,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(byName.get('get_comic_studio_state')?.readOnly).toBe(true);
     expect(byName.get('list_comic_templates')?.readOnly).toBe(true);
     expect(byName.get('apply_comic_template')?.readOnly).toBe(false);
-    expect(byName.get('apply_comic_storyboard')?.readOnly).toBe(false);
+    expect(byName.has('apply_comic_storyboard')).toBe(false);
 
     // 1. 读取漫画工坊状态摘要
     const initialState = await executeAgentCommand('get_comic_studio_state', {}, true) as {
@@ -873,67 +709,15 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     });
     expect(appliedCustom.panelCount).toBeGreaterThanOrEqual(2);
 
-    // 5. 应用 AI 整页分镜编排（切换至 ai-page，写入引导格、锚点与可选气泡，并支持追加模式）
-    const appliedBoard = await executeAgentCommand('apply_comic_storyboard', {
-      title: '雨夜偶遇',
-      summary: '女主在雨夜街头奔跑并遇见撑伞的少年。',
-      layoutHint: '2-panel vertical manga page, crisp white gutters',
-      guidePanels: [
-        { label: '第 1 格', summary: '雨夜街景远景', visualNote: 'wide shot, rainy street', x: 0.04, y: 0.04, width: 0.92, height: 0.44 },
-        { label: '第 2 格', summary: '转角回眸特写', visualNote: 'close-up, looking back', x: 0.04, y: 0.52, width: 0.92, height: 0.44 },
-      ],
-      anchors: [
-        { kind: 'character', label: '女主·雨中奔跑', prompt: '1girl, silver hair, running in rain', x: 0.5, y: 0.25 },
-      ],
-      bubbles: [
-        { shape: 'oval', text: '等等！', x: 0.72, y: 0.16 },
-      ],
-    }, false) as {
-      ok: boolean;
-      creationMode: string;
-      title: string;
-      guidePanelCount: number;
-      anchorCount: number;
-      bubbleCount: number;
-    };
-    expect(appliedBoard).toMatchObject({
-      ok: true,
-      creationMode: 'ai-page',
-      title: '雨夜偶遇',
-      guidePanelCount: 2,
-      anchorCount: 1,
-      bubbleCount: 1,
-    });
-
-    const appendedBoard = await executeAgentCommand('apply_comic_storyboard', {
-      replaceExisting: false,
-      anchors: [
-        { kind: 'character', label: '少年·撑伞', prompt: '1boy, black hair, holding umbrella', x: 0.48, y: 0.72 },
-      ],
-    }, false) as { anchorCount: number; guidePanelCount: number; bubbleCount: number };
-    expect(appendedBoard).toMatchObject({ guidePanelCount: 2, anchorCount: 2, bubbleCount: 1 });
-
-    // 验证只读状态查询已反映最新编排结果，且锚点命令可读取新编排的锚点
+    // 5. 状态摘要保持手动单画布分镜，模板应用后可继续读取当前格
     const finalState = await executeAgentCommand('get_comic_studio_state', {}, true) as {
       creationMode: string;
-      page: { title: string };
-      guidePanels: { count: number };
-      anchorCount: number;
-      bubbleCount: number;
+      panels: { count: number };
+      templates: { customCount: number };
     };
-    expect(finalState).toMatchObject({
-      creationMode: 'ai-page',
-      page: { title: '雨夜偶遇' },
-      guidePanels: { count: 2 },
-      anchorCount: 2,
-      bubbleCount: 1,
-    });
-    const anchors = await executeAgentCommand('list_comic_anchors', {}, true) as {
-      creationMode: string;
-      anchors: Array<{ label: string }>;
-    };
-    expect(anchors.creationMode).toBe('ai-page');
-    expect(anchors.anchors.map(a => a.label)).toEqual(['女主·雨中奔跑', '少年·撑伞']);
+    expect(finalState.creationMode).toBe('manual');
+    expect(finalState.panels.count).toBe(appliedCustom.panelCount);
+    expect(finalState.templates.customCount).toBe(1);
   });
 
   it('handles cross-tab clean sync, revision conflict dialog with 3 recovery actions, and templates refresh', async () => {
@@ -988,6 +772,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       },
     });
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
     // 切换页面/触发持久化前等待防抖保存触发
     await waitFor(() => {
@@ -1011,6 +796,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(saveSpy.mock.calls[1]?.[1]).toEqual({ forceOverwrite: true });
 
     // 动作 B：脏状态下跨标签页广播 -> 再次弹出冲突弹窗 -> 点「加载最新」恢复
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
     const remoteV5 = { ...remoteBook, revision: 5, pages: [{ ...remotePage, title: '远端第5版' }] };
     loadSpy.mockResolvedValueOnce({ books: [remoteV5], syncedToServer: true });
@@ -1025,6 +811,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     });
 
     // 动作 C：另存为副本 -> 新建副本作品并清除冲突态
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
     crossTabListener!({ type: 'book-saved', bookId: 'book-sync-1', revision: 6, updatedAt: Date.now() + 600 });
     await waitFor(() => {
@@ -1064,170 +851,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
         custom: Array<{ label: string }>;
       };
       expect(tplList.custom.some(item => item.label === '跨标签新模板')).toBe(true);
-    });
-  });
-
-  it('wires custom asset AI metadata into asset library, bubble anchor editor (12 shapes + custom asset), storyboard request, and polygon preservation', async () => {
-    const customBubble: comicAssets.ComicCustomAsset = {
-      id: 'asset-bubble-1',
-      kind: 'bubble',
-      name: '电波锯齿泡',
-      url: 'data:image/png;base64,iVBORw0KGgo=',
-      mimeType: 'image/png',
-      sizeBytes: 120,
-      width: 300,
-      height: 200,
-      aiPromptTags: 'jagged speech bubble, radio static',
-      aiDescription: '用于电话或广播对白',
-      tags: ['radio', 'sfx'],
-      createdAt: 1,
-    };
-    vi.spyOn(comicAssets, 'fetchComicAssets').mockResolvedValue([customBubble]);
-    const updateAssetSpy = vi.spyOn(comicAssets, 'updateComicAsset').mockResolvedValue([
-      { ...customBubble, aiPromptTags: 'spiked speech bubble, electric' },
-    ]);
-
-    const slantedPts = [
-      { x: 0.04, y: 0.04 },
-      { x: 0.96, y: 0.04 },
-      { x: 0.96, y: 0.42 },
-      { x: 0.04, y: 0.50 },
-    ];
-    const planSpy = vi.spyOn(promptAgentService, 'planComicStoryboard').mockResolvedValue({
-      title: '斜切电波页',
-      layoutHint: 'slanted manga panels',
-      guidePanels: [
-        {
-          label: '第 1 格',
-          summary: '接听电话',
-          visualNote: 'close-up, phone',
-          x: 0.04,
-          y: 0.04,
-          width: 0.92,
-          height: 0.46,
-          points: slantedPts,
-          bleed: true,
-          inset: false,
-          borderless: true,
-          speedlines: true,
-          fillColor: '#111827',
-          meta: { customTag: 'keep-me' },
-        },
-      ],
-      anchors: [
-        {
-          kind: 'bubble',
-          label: '电话对白',
-          prompt: '',
-          negativePrompt: '',
-          x: 0.6,
-          y: 0.25,
-          enabled: true,
-          bubbleShape: 'concentration',
-          bubbleText: '喂？',
-          customAssetId: 'asset-bubble-1',
-          aiPromptTags: 'radio static bubble',
-        },
-      ],
-    });
-
-    renderStudio();
-    await waitFor(() => {
-      expect(comicAssets.fetchComicAssets).toHaveBeenCalled();
-    });
-
-    // 步骤 3 素材库：显示 AI 徽标并支持编辑保存 AI 识别字段
-    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^素材库/ }));
-    expect(screen.getByText('电波锯齿泡')).toBeTruthy();
-    expect(screen.getByText('AI')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '编辑素材 电波锯齿泡' }));
-    fireEvent.change(screen.getByRole('textbox', { name: '英文生图特征词' }), {
-      target: { value: 'spiked speech bubble, electric' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: '保存' }));
-    await waitFor(() => {
-      expect(updateAssetSpy).toHaveBeenCalledWith('asset-bubble-1', expect.objectContaining({
-        aiPromptTags: 'spiked speech bubble, electric',
-        aiDescription: '用于电话或广播对白',
-        tags: ['radio', 'sfx'],
-      }));
-    });
-
-    // 步骤 2 AI 整页：先在画风「生图规格」切到 AI 整页，再进入分镜页向 storyboard 请求传入 customAssets 摘要，并保留斜切 points/样式 与 customAssetId/aiPromptTags
-    fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
-    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.change(screen.getByRole('textbox', { name: '漫画整页剧情描述' }), {
-      target: { value: '接听神秘电话' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /AI 编排分镜与定位点/ }));
-
-    await waitFor(() => {
-      expect(planSpy).toHaveBeenCalledTimes(1);
-    });
-    expect(planSpy.mock.calls[0][0].customAssets).toEqual([
-      expect.objectContaining({
-        id: 'asset-bubble-1',
-        name: '电波锯齿泡',
-        aiPromptTags: 'spiked speech bubble, electric',
-        aiDescription: '用于电话或广播对白',
-      }),
-    ]);
-
-    // 验证气泡锚点编辑器支持展开全部 12 种内置样式 + 自定义气泡选择 + 识别词编辑
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: '选择自定义气泡 电波锯齿泡' })).toBeTruthy();
-    });
-    const customBtn = screen.getByRole('button', { name: '选择自定义气泡 电波锯齿泡' });
-    expect(customBtn.getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: /更多样式/ }));
-    expect(screen.getByRole('button', { name: '意识放射' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '心理双线' })).toBeTruthy();
-    const tagsInput = screen.getByRole('textbox', { name: '气泡英文生图特征词' }) as HTMLInputElement;
-    expect(tagsInput.value).toBe('radio static bubble');
-
-    // 验证 apply_comic_storyboard 完整保留 points、bleed、borderless、speedlines、fillColor、meta 与锚点字段
-    await executeAgentCommand('apply_comic_storyboard', {
-      title: '代理斜切页',
-      guidePanels: [
-        {
-          label: '斜格',
-          summary: '测试斜格',
-          x: 0.04,
-          y: 0.04,
-          width: 0.92,
-          height: 0.46,
-          points: slantedPts,
-          bleed: true,
-          borderless: true,
-          speedlines: true,
-          fillColor: '#111827',
-          meta: { ext: 1 },
-        },
-      ],
-      anchors: [
-        {
-          kind: 'bubble',
-          label: '代理气泡',
-          prompt: '',
-          x: 0.5,
-          y: 0.3,
-          bubbleShape: 'double-strokes',
-          bubbleText: '收到',
-          customAssetId: 'asset-bubble-1',
-          aiPromptTags: 'double outline bubble',
-        },
-      ],
-    }, false);
-
-    const listed = await executeAgentCommand('list_comic_anchors', {}, true) as {
-      anchors: Array<{ label: string; bubbleText?: string }>;
-    };
-    expect(listed.anchors.map(a => a.label)).toEqual(['代理气泡']);
-    await waitFor(() => {
-      const tagsAfterAgent = screen.getByRole('textbox', { name: '气泡英文生图特征词' }) as HTMLInputElement;
-      expect(tagsAfterAgent.value).toBe('double outline bubble');
     });
   });
 
@@ -1414,12 +1037,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'PS 图层面板' })).toBeNull();
 
-    const modeGroup = screen.getByRole('group', { name: '创作模式' });
-    expect(within(modeGroup).getByRole('button', { name: '逐格' })).toBeTruthy();
-    expect(within(modeGroup).getByRole('button', { name: 'AI 整页' })).toBeTruthy();
-    expect(within(header).queryByRole('group', { name: '创作模式' })).toBeNull();
-    expect(within(header).queryByRole('button', { name: '逐格' })).toBeNull();
-    expect(within(header).queryByRole('button', { name: 'AI 整页' })).toBeNull();
+    expect(within(header).queryByRole('group', { name: '气泡方式' })).toBeNull();
+    const bubbleGroup = screen.getByRole('group', { name: '气泡方式' });
+    expect(within(bubbleGroup).getByRole('button', { name: '后期加气泡' })).toBeTruthy();
+    expect(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: '创作模式' })).toBeNull();
   });
 
   it('keeps the floating bottom tool dock with mobile edit button under the mobile viewport', () => {
@@ -1447,6 +1069,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   });
 
   it('keeps the third inspector tab named 后期 and reorders overlay layers with undo history', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({ ok: true, book, syncedToServer: true }));
     renderStudio();
     const layersTab = screen.getByRole('tab', { name: /^后期/ });
@@ -1455,13 +1078,21 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(layersTab.getAttribute('aria-selected')).toBe('true');
 
     const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
+    expect(within(inspectorAside).getByRole('button', { name: '涂抹遮字' })).toBeTruthy();
     for (const label of ['添加气泡', '添加文字', '添加贴纸', '添加图片']) {
-      expect(within(inspectorAside).getByRole('button', { name: label })).toBeTruthy();
+      expect(within(inspectorAside).queryByRole('button', { name: label })).toBeNull();
     }
 
-    // 依次添加文字与气泡：列表按真实 z-order（顶层在上）排列
-    fireEvent.click(within(inspectorAside).getByRole('button', { name: '添加文字' }));
-    fireEvent.click(within(inspectorAside).getByRole('button', { name: '添加气泡' }));
+    // 通过 AI 嵌字命令先加文字、再加气泡（后加者位于顶层）：列表按真实 z-order（顶层在上）排列
+    const { pageId } = await executeAgentCommand('read_comic_page', {}, true) as { pageId: string };
+    await executeAgentCommand('apply_comic_layout', {
+      pageId,
+      items: [{ kind: 'text', x: 0.2, y: 0.2, text: '标题' }],
+    }, false);
+    await executeAgentCommand('apply_comic_layout', {
+      pageId,
+      items: [{ kind: 'bubble', x: 0.6, y: 0.5, text: '对白' }],
+    }, false);
     const rows = () => Array.from(inspectorAside.querySelectorAll<HTMLElement>('[data-overlay-kind]'));
     const readOverlayOrder = () => rows().map(row => row.dataset.overlayKind);
     const readStackOrder = () => readLocalBookshelfCache()
@@ -1476,7 +1107,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect((within(rows()[0]).getByRole('button', { name: '上移一层' }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(rows()[1]).getByRole('button', { name: '下移一层' }) as HTMLButtonElement).disabled).toBe(true);
 
-    // 底层气泡上移一层：与相邻文字节点交换真实 layerStack 顺序并写入撤销历史
+    // 底层文字上移一层：与相邻气泡节点交换真实 layerStack 顺序并写入撤销历史
     fireEvent.click(within(rows()[1]).getByRole('button', { name: '上移一层' }));
     expect(readOverlayOrder()).toEqual(['text', 'bubble']);
     await waitFor(() => expect(readStackOrder()).toEqual(['bubble', 'text']));
@@ -1485,22 +1116,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
     expect(readOverlayOrder()).toEqual(['bubble', 'text']);
     await waitFor(() => expect(readStackOrder()).toEqual(['text', 'bubble']));
-  });
-
-  it('places the creation mode inside the style generation spec and keeps the style tab after switching mode', () => {
-    renderStudio();
-    expect(screen.getByRole('tab', { name: /^设定/ }).getAttribute('aria-selected')).toBe('true');
-    const stepTablist = screen.getByRole('tablist', { name: '漫画创作步骤' });
-    expect(stepTablist.parentElement?.children.length).toBe(1);
-    expect(within(stepTablist).getAllByRole('tab')).toHaveLength(3);
-    const specSection = screen.getByText('生成方式').closest('section') as HTMLElement;
-    const modeGroup = within(specSection).getByRole('group', { name: '创作模式' });
-    expect(screen.getAllByRole('group', { name: '创作模式' })).toHaveLength(1);
-    expect(stepTablist.contains(modeGroup)).toBe(false);
-    fireEvent.click(within(modeGroup).getByRole('button', { name: 'AI 整页' }));
-    expect(screen.getByRole('tab', { name: /^设定/ }).getAttribute('aria-selected')).toBe('true');
-    const modeGroupAfter = within(specSection).getByRole('group', { name: '创作模式' });
-    expect(within(modeGroupAfter).getByRole('button', { name: 'AI 整页' }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('aligns the top toolbar rail to the canvas center and clamps within the center track', () => {
@@ -1666,96 +1281,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(positiveToggle().textContent).toContain('5 词');
   });
 
-  it('syncs page background both ways from the style spec, echoes status on the generate bar, and wires the AI assistant capsule', async () => {
-    renderStudio();
-    const stageEl = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
-
-    // 逐格模式：画风「页面底色」切黑底回忆杀 → 画布底色与 AI 格缝同步落盘，页条缩略图同呈深底
-    fireEvent.click(screen.getByRole('button', { name: '黑底' }));
-    expect(screen.getByRole('button', { name: '黑底' }).getAttribute('aria-pressed')).toBe('true');
-    expect(stageEl.style.backgroundColor).toBe('rgb(15, 23, 42)');
-    // 切回白底常规恢复
-    fireEvent.click(screen.getByRole('button', { name: '白底' }));
-    expect(stageEl.style.backgroundColor).toBe('rgb(255, 255, 255)');
-
-    // V5 档位直切 Medium 后步数锁定 14 的因果就近可见（高级参数摘要与底部状态回显同步）
-    fireEvent.click(screen.getByRole('button', { name: /Medium \(14步\)/ }));
-    fireEvent.click(screen.getByRole('button', { name: '黑白网点漫' }));
-    // 先填写全页画风，让底栏信息行的警告让位给状态回显。
-    fireEvent.change(screen.getByRole('combobox', { name: '全页公共画风提示词' }), { target: { value: 'artist:example, clean manga' } });
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    const statusEcho = screen.getByRole('button', { name: '逐格 · V5 Medium · 黑白' });
-    expect(statusEcho).toBeTruthy();
-    fireEvent.click(statusEcho);
-    expect(screen.getByRole('tab', { name: /^设定/ }).getAttribute('aria-selected')).toBe('true');
-
-    // 设定页切黑底后进入 AI 整页：底色沿用，整页出图设置不再重复底色控件
-    fireEvent.click(screen.getByRole('button', { name: '黑底' }));
-    expect(stageEl.style.backgroundColor).toBe('rgb(15, 23, 42)');
-    fireEvent.click(within(screen.getByRole('group', { name: '创作模式' })).getByRole('button', { name: 'AI 整页' }));
-    expect(screen.getByRole('tab', { name: /^设定/ }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    expect(screen.getByRole('button', { name: '配置漫画 AI 编排模型' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^整页出图/ }));
-    expect(screen.queryByText('页面底色')).toBeNull();
-    expect(stageEl.style.backgroundColor).toBe('rgb(8, 8, 10)');
-    // 黑白模式未生成引导格同步叠加网点纸纹理，页条缩略图在快照同步后同呈网点
-    expect(document.querySelectorAll('[data-halftone-overlay="guide"]').length).toBeGreaterThan(0);
-    await waitFor(() => {
-      expect(document.querySelector('[data-halftone-thumb="guide"]')).toBeTruthy();
-    }, { timeout: 3000 });
-
-    // 回设定页确认底色已同步为黑底（AI 模式以格缝风格为准、逐格以页面底色为准，同源一致）
-    fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
-    expect(screen.getByRole('button', { name: '黑底' }).getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('offers next-step navigation, post-processing bubble detection, and confirms clearing the AI page image', async () => {
-    const base = createInitialComicDraft();
-    saveComicDraft({
-      ...base,
-      creationMode: 'ai-page',
-      globalBasePrompt: 'artist:example, clean manga',
-      aiPage: {
-        ...base.aiPage,
-        guidePanels: createGuidePanelsFromTemplate('two-horizontal'),
-        generatedPageImage: { url: 'data:image/png;base64,iVBORw0KGgo=', width: 832, height: 1216 },
-      },
-    });
-    renderStudio();
-
-    expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: '下一步：后期' }));
-    expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
-    expect(screen.getByRole('button', { name: /重新生成整页/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /回到分镜/ })).toBeTruthy();
-    const detectButton = screen.getByRole('button', { name: '识别空白气泡' }) as HTMLButtonElement;
-    expect(detectButton.disabled).toBe(false);
-
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(screen.getByRole('button', { name: '清成图' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('清空当前页成图？')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(screen.getByText('成图精修')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: '清成图' }));
-    const confirmDialog = await screen.findByRole('alertdialog');
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: '清空成图' }));
-    await waitFor(() => expect(screen.queryByText('成图精修')).toBeNull());
-    expect(screen.queryByRole('button', { name: '清成图' })).toBeNull();
-  });
-
-  it('disables bubble detection in post-processing until an AI page image exists', () => {
-    saveComicDraft({ ...createInitialComicDraft(), creationMode: 'ai-page' });
-    renderStudio();
-    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
-    const detectButton = screen.getByRole('button', { name: '识别空白气泡' }) as HTMLButtonElement;
-    expect(detectButton.disabled).toBe(true);
-    expect(screen.getByText('先生成画面后可识别空白气泡')).toBeTruthy();
-  });
-
   it('加格拖拽经 stageRef 冒泡到 scrollRef 只提交一次（逐格模式）', async () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     renderStudio();
@@ -1847,46 +1372,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect((await read()).panels).toHaveLength(4);
     fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
     expect((await read()).panels).toHaveLength(3);
-  });
-
-  it('加格拖拽经 stageRef 冒泡到 scrollRef 只提交一次（AI 整页模式）', async () => {
-    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
-    renderStudio();
-    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
-      creationMode: string; guidePanels: Array<{ id: string }>;
-    }>;
-    await read();
-    await executeAgentCommand('apply_comic_storyboard', {
-      title: 'AI 加格回归',
-      guidePanels: [
-        { label: '第 1 格', summary: '', x: 0.04, y: 0.04, width: 0.40, height: 0.30 },
-        { label: '第 2 格', summary: '', x: 0.52, y: 0.04, width: 0.40, height: 0.30 },
-      ],
-    }, false);
-    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
-    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
-      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
-    });
-    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
-    fireEvent.click(within(rail).getByRole('button', { name: '添加分镜格' }));
-    const before = await read();
-    expect(before.creationMode).toBe('ai-page');
-    expect(before.guidePanels).toHaveLength(2);
-    const pointer = (type: string, nx: number, ny: number) => {
-      fireEvent(stage, new MouseEvent(type, {
-        bubbles: true,
-        button: 0,
-        clientX: nx * 1000,
-        clientY: ny * 1000,
-        altKey: true,
-      }));
-    };
-    pointer('pointerdown', 0.20, 0.55);
-    pointer('pointermove', 0.70, 0.85);
-    pointer('pointerup', 0.70, 0.85);
-    expect((await read()).guidePanels).toHaveLength(3);
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
-    expect((await read()).guidePanels).toHaveLength(2);
   });
 
   it('2×2 四格上拖拽新格自动消除/收缩旧格并保持全局格间距，一步撤销完整恢复', async () => {
@@ -2312,226 +1797,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     }
   });
 
-  it('AI 整页模式支持跨多引导格连续切与 1 步撤销，短线不切且不报错', async () => {
-    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
-    const base = createInitialComicDraft();
-    const makeGuide = (id: string, x: number, y: number, w: number, h: number) => ({
-      id,
-      label: id,
-      summary: '',
-      x,
-      y,
-      width: w,
-      height: h,
-      points: rectToPolygon(x, y, w, h),
-    });
-    const guides = [
-      makeGuide('ga', 0.05, 0.15, 0.25, 0.50),
-      makeGuide('gb', 0.35, 0.15, 0.25, 0.50),
-      makeGuide('gc', 0.65, 0.15, 0.30, 0.50),
-      makeGuide('far', 0.35, 0.72, 0.25, 0.22),
-    ];
-    saveComicDraft({
-      ...base,
-      creationMode: 'ai-page',
-      readingDirection: 'ltr',
-      aiPage: { ...base.aiPage, guidePanels: guides },
-    });
-    const { notify } = renderStudio();
-    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
-      guidePanels: Array<{ id: string; points?: Array<{ x: number; y: number }> }>;
-    }>;
-    const before = await read();
-    expect(before.guidePanels).toHaveLength(4);
-
-    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
-    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
-      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
-    });
-    const pointer = (type: string, nx: number, ny: number) => {
-      fireEvent(stage, new MouseEvent(type, {
-        bubbles: true,
-        button: 0,
-        clientX: nx * 1000,
-        clientY: ny * 1000,
-      }));
-    };
-    const previewBands = () => (
-      Array.from(stage.querySelectorAll('line')).filter(el => (
-        el.getAttribute('stroke') === '#ef4444'
-        && el.getAttribute('stroke-width') === '14'
-      )).length
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: '切分画格' }));
-
-    // 右侧引导格内短斜线：不触发任何切分
-    pointer('pointerdown', 0.72, 0.30);
-    pointer('pointermove', 0.74, 0.34);
-    expect(previewBands()).toBe(0);
-    pointer('pointerup', 0.74, 0.34);
-    expect((await read()).guidePanels).toHaveLength(4);
-    expect(notify.mock.calls.some(call => call[1] === 'error')).toBe(false);
-
-    // 完整长线横穿前 3 个引导格
-    pointer('pointerdown', 0.05, 0.40);
-    pointer('pointermove', 0.95, 0.40);
-    expect(previewBands()).toBe(3);
-    pointer('pointerup', 0.95, 0.40);
-    const after = await read();
-    expect(after.guidePanels).toHaveLength(7);
-    const farAfter = after.guidePanels.find(gp => gp.id === 'far')!;
-    expect(farAfter.points).toEqual(before.guidePanels.find(gp => gp.id === 'far')!.points);
-
-    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
-    const restored = await read();
-    expect(restored.guidePanels).toHaveLength(4);
-    const restoredById = new Map(restored.guidePanels.map(gp => [gp.id, gp]));
-    for (const gp of before.guidePanels) {
-      expect(restoredById.get(gp.id)?.points).toEqual(gp.points);
-    }
-  });
-
-  it('AI 整页出血格被新格避让裁切后不再被出血外扩重新吃掉让出的格缝', async () => {
-    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
-    const base = createInitialComicDraft();
-    saveComicDraft({
-      ...base,
-      creationMode: 'ai-page',
-      readingDirection: 'ltr',
-      aiPage: {
-        ...base.aiPage,
-        guidePanels: [{
-          id: 'bleedFull',
-          label: '出血格',
-          summary: '',
-          x: 0,
-          y: 0,
-          width: 1,
-          height: 1,
-          points: rectToPolygon(0, 0, 1, 1),
-          bleed: true,
-        }],
-      },
-    });
-    renderStudio();
-    const read = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
-      guidePanels: Array<{
-        id: string;
-        bleed?: boolean;
-        bleedCarved?: boolean;
-        points?: Array<{ x: number; y: number }>;
-      }>;
-    }>;
-
-    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
-    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
-      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
-    });
-    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
-    fireEvent.click(within(rail).getByRole('button', { name: '添加分镜格' }));
-    const pointer = (type: string, nx: number, ny: number) => {
-      fireEvent(stage, new MouseEvent(type, {
-        bubbles: true,
-        button: 0,
-        clientX: nx * 1000,
-        clientY: ny * 1000,
-        altKey: true,
-      }));
-    };
-    // 新格覆盖绝大部分页面，只给出血旧格左侧留下约 44px 宽的整退残条（maxX≈0.053，落在旧出血外扩阈值 0.065 内）
-    pointer('pointerdown', 0.07, 0.04);
-    pointer('pointermove', 0.99, 0.96);
-    pointer('pointerup', 0.99, 0.96);
-
-    const after = await read();
-    const carved = after.guidePanels.find(gp => gp.id === 'bleedFull');
-    expect(carved).toBeTruthy();
-    expect(carved!.bleed).toBe(true);
-    expect(carved!.bleedCarved).toBe(true);
-    const carvedPts = carved!.points || [];
-    const carvedMaxX = Math.max(...carvedPts.map(pt => pt.x));
-    expect(carvedMaxX).toBeGreaterThan(0.04);
-    expect(carvedMaxX).toBeLessThan(0.065);
-    // 渲染取多边形时不再被出血外扩压成零宽（保持让出的格缝）
-    const renderedPoly = getGuidePanelPolygon({
-      id: carved!.id,
-      label: carved!.id,
-      summary: '',
-      x: 0,
-      y: 0,
-      width: carvedMaxX,
-      height: 1,
-      points: carvedPts,
-      bleed: true,
-      bleedCarved: carved!.bleedCarved,
-    });
-    expect(Math.max(...renderedPoly.map(pt => pt.x))).toBeCloseTo(carvedMaxX, 4);
-    expect(Math.max(...renderedPoly.map(pt => pt.x))).toBeGreaterThan(0.04);
-  });
-
-  it('AI 分镜重排改写引导格 points 时清除旧的 bleedCarved 标记', async () => {
-    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
-    const base = createInitialComicDraft();
-    const oldPoints = [
-      { x: 0.04, y: 0.04 },
-      { x: 0.62, y: 0.04 },
-      { x: 0.62, y: 0.96 },
-      { x: 0.04, y: 0.96 },
-    ];
-    const newPoints = [
-      { x: 0.04, y: 0.04 },
-      { x: 0.72, y: 0.04 },
-      { x: 0.72, y: 0.96 },
-      { x: 0.04, y: 0.96 },
-    ];
-    saveComicDraft({
-      ...base,
-      creationMode: 'ai-page',
-      aiPage: {
-        ...base.aiPage,
-        guidePanels: [{
-          id: 'g-bleed',
-          label: '出血引导格',
-          summary: '',
-          x: 0.04,
-          y: 0.04,
-          width: 0.58,
-          height: 0.92,
-          points: oldPoints,
-          bleed: true,
-          bleedCarved: true,
-        }],
-      },
-    });
-    vi.spyOn(promptAgentService, 'planComicStoryboard').mockResolvedValue({
-      layoutHint: 'two panels',
-      anchors: [],
-      guidePanels: [{
-        label: '出血引导格',
-        summary: '重排后的格',
-        x: 0.04,
-        y: 0.04,
-        width: 0.68,
-        height: 0.92,
-        points: newPoints,
-        bleed: true,
-      }],
-    });
-    renderStudio();
-    await executeAgentCommand('plan_comic_storyboard', {
-      storyPrompt: '重排引导格',
-      preserveLayout: true,
-    }, false);
-    const after = await executeAgentCommand('read_comic_page', {}, true) as {
-      guidePanels: Array<{ id: string; points?: Array<{ x: number; y: number }>; bleed?: boolean; bleedCarved?: boolean }>;
-    };
-    const guide = after.guidePanels[0];
-    expect(guide.points).toEqual(newPoints);
-    expect(guide.bleed).toBe(true);
-    expect(guide.bleedCarved).toBeUndefined();
-  });
-
   it('StrictMode 下撤销 / 重做在事件处理器内单次推进，不污染 undo/redo 栈', async () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     renderStudio({ strict: true });
@@ -2838,4 +2103,120 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     await waitFor(() => expect(saveSpy.mock.calls.length).toBeGreaterThanOrEqual(3));
   });
 
+  it('多格页面未选中时不静默回退第 1 格；单满页格自动指向唯一格', () => {
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    expect(screen.getByText('请点选画格或顶部格号条')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '上传本地图片填入' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '从生成历史选图填入' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '清图' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '分镜格更多操作' })).toBeNull();
+    cleanup();
+
+    saveComicDraft(createInitialComicDraft('single-splash'));
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    expect(screen.getByText('第 1 格')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
+    expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
+  });
+
+  it('底部生成栏只有单颗实验室主按钮，随选中格切换生成/重新生成且无批量或步骤引导', () => {
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    expect(screen.queryByRole('button', { name: /下一步|回到分镜/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /生成第 \d+ 格/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /生成剩余|全部重新生成/ })).toBeNull();
+    expect(screen.queryByText(/状态摘要|步骤引导/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    let generateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    expect(generateButton.disabled).toBe(true);
+    expect(generateButton.title).toBe('请先填写全页画风或本格画面描述');
+    fireEvent.change(screen.getByRole('combobox', { name: '本格画面描述' }), { target: { value: '1girl, rain' } });
+    generateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    expect(generateButton.disabled).toBe(false);
+    cleanup();
+
+    const withImage = createInitialComicDraft();
+    withImage.panels[0] = {
+      ...withImage.panels[0],
+      image: { url: 'https://example.test/panel.png', offsetX: 0, offsetY: 0, scale: 1 },
+    };
+    saveComicDraft(withImage);
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    expect(screen.getByRole('button', { name: '重新生成' })).toBeTruthy();
+  });
+
+  it('选中画格不再在画布上弹出旧选格悬浮条', () => {
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    expect(screen.queryByRole('toolbar', { name: '分镜格快捷操作' })).toBeNull();
+    expect(screen.queryByText('从历史选图填入该格')).toBeNull();
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    for (const label of ['上传', '选图', '画中画']) {
+      expect(within(stage).queryByRole('button', { name: label })).toBeNull();
+    }
+  });
+
+  it('后期页提供极简涂抹遮字：纯白/纯黑、粗细滑块、橡皮、清空与快捷键', () => {
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
+    expect(screen.queryByRole('slider', { name: '笔刷粗细' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '涂抹遮字' }));
+    const sizeSlider = screen.getByRole('slider', { name: '笔刷粗细' }) as HTMLInputElement;
+    expect(sizeSlider.value).toBe('20');
+    expect(screen.getByRole('button', { name: '纯白' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '纯黑' }));
+    expect(screen.getByRole('button', { name: '纯黑' }).getAttribute('aria-pressed')).toBe('true');
+    const eyedropper = screen.getByRole('button', { name: '吸管取色' });
+    fireEvent.click(eyedropper);
+    expect(eyedropper.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '纯白' }));
+    fireEvent.change(sizeSlider, { target: { value: '36' } });
+    expect(sizeSlider.value).toBe('36');
+    fireEvent.keyDown(window, { key: ']' });
+    expect((screen.getByRole('slider', { name: '笔刷粗细' }) as HTMLInputElement).value).toBe('38');
+    fireEvent.keyDown(window, { key: '[' });
+    expect((screen.getByRole('slider', { name: '笔刷粗细' }) as HTMLInputElement).value).toBe('36');
+    const eraser = screen.getByRole('button', { name: '橡皮' });
+    fireEvent.click(eraser);
+    expect(eraser.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '清空遮字笔迹' }));
+    expect(screen.getByRole('button', { name: '清空遮字笔迹' })).toBeTruthy();
+    // Esc 自动退出涂抹遮字
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('slider', { name: '笔刷粗细' })).toBeNull();
+  });
+
+  it('选中气泡可通过极简自定义气泡图压缩写入 customImageUrl 并支持换图/恢复矢量', async () => {
+    const compressSpy = vi.spyOn(comicAssets, 'compressBubbleImageToDataUrl').mockResolvedValue({
+      dataUrl: 'data:image/webp;base64,AAAA',
+      width: 64,
+      height: 64,
+    });
+    renderStudio();
+    fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 500, bottom: 700, width: 500, height: 700, toJSON: () => ({}),
+    });
+    fireEvent(stage, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 250, clientY: 300 }));
+    expect(screen.getByText('当前对白气泡')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '添加贴纸' })).toBeNull();
+    const input = document.querySelector('input[aria-label="自定义气泡图"]') as HTMLInputElement;
+    expect(input).toBeTruthy();
+    const file = new File(['xx'], 'bubble.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+    await waitFor(() => expect(compressSpy).toHaveBeenCalledWith(file, 512));
+    await waitFor(() => expect(screen.getByRole('button', { name: '换图' })).toBeTruthy());
+    expect(screen.getByRole('button', { name: '恢复矢量' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '水平翻转' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '垂直翻转' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '恢复矢量' }));
+    expect(screen.getByRole('button', { name: '自定义气泡图' })).toBeTruthy();
+  });
 });

@@ -386,7 +386,7 @@ export const instantiateCustomTemplatePanels = (template: ComicCustomTemplate): 
       zIndex: item.zIndex || idx + 1,
       borderColor: '#111827',
       borderWidth: item.borderless === true ? 0 : (item.borderWidth ?? 3),
-      backgroundColor: item.fillColor || '#f8fafc',
+      backgroundColor: item.fillColor || '#ffffff',
       ...(item.bleed ? { bleed: true } : {}),
       ...(item.inset ? { inset: true } : {}),
       ...(item.borderless ? { borderless: true } : {}),

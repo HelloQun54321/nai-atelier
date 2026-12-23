@@ -7,7 +7,20 @@ import {
 } from './comicArtwork';
 import { getPanelBoundingBox, pointInPolygon, rectToPolygon } from './comicGeometry';
 import { resolveEffectiveLayerProps, syncComicLayerStack } from './comicLayers';
-import type { ComicAiCompiledZone, ComicAiZoneRect } from './comicAiPageEngine';
+
+/** 分区矩形（整页归一化 0..1 坐标）。 */
+export interface ComicAiZoneRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 版式锁框渲染所需的最小分区信息。 */
+export interface ComicAiCompiledZone {
+  resolution: { width: number; height: number };
+  rect: ComicAiZoneRect;
+}
 import type {
   ComicAiGuidePanel,
   ComicAiGutterStyle,
@@ -679,18 +692,13 @@ export const renderComicZoneLayoutTemplate = (
 
   const aiPage = page.aiPage;
   const isFlashback = aiPage.gutterStyle === 'black-flashback';
-  const isMono = page.colorMode === 'monochrome';
   const defaultBreakoutFill = isFlashback
     ? LAYOUT_LOCK_COLORS.breakoutFillFlashback
-    : isMono
-      ? LAYOUT_LOCK_COLORS.breakoutFillMono
-      : LAYOUT_LOCK_COLORS.breakoutFillWhite;
+    : LAYOUT_LOCK_COLORS.breakoutFillWhite;
   const panelBorderColor = isFlashback ? LAYOUT_LOCK_COLORS.borderColorFlashback : LAYOUT_LOCK_COLORS.borderColorWhite;
   const panelBorderWidth = isFlashback
     ? LAYOUT_LOCK_DEFAULTS.borderWidthFlashback
-    : isMono
-      ? LAYOUT_LOCK_DEFAULTS.borderWidthMonochrome
-      : LAYOUT_LOCK_DEFAULTS.borderWidthColor;
+    : LAYOUT_LOCK_DEFAULTS.borderWidthColor;
   const zoneScale = Math.min(
     width / Math.max(1, page.width * zone.rect.width),
     height / Math.max(1, page.height * zone.rect.height),
@@ -736,7 +744,7 @@ export const renderComicZoneLayoutTemplate = (
     // 2. 格内填充分区渐变色阶（相邻格冷暖/明暗拉开反差）或自定义氛围底色
     ctx.save();
     tracePolygon(ctx, pxPts);
-    ctx.fillStyle = resolveLockPanelFillStyle(ctx, pxPts, gp.fillColor, colorIdx, isInset, isFlashback, isMono);
+    ctx.fillStyle = resolveLockPanelFillStyle(ctx, pxPts, gp.fillColor, colorIdx, isInset, isFlashback, false);
     ctx.fill();
 
     // 3. 格内可选增强层（裁剪在对应分镜多边形内）
@@ -1044,7 +1052,7 @@ export const collectHardLockedZoneBubbles = (
   width: number,
   height: number,
 ): HardLockedZoneBubbleSpec[] => {
-  if (page.aiPage.carveBubbleHoles === false || page.dialogueMode === 'ai-text') {
+  if (page.aiPage.carveBubbleHoles === false || page.dialogueMode === 'ai-bubble') {
     return [];
   }
   const margin = 0.08;

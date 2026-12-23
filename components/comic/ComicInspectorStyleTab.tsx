@@ -1,18 +1,13 @@
 import React, { useMemo } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { SegmentedControl } from '../DesignSystem';
-import {
-  SETTINGS_INPUT_CLASS,
-  SettingsSelect,
-} from '../SettingsUI';
+import { SETTINGS_INPUT_CLASS, SettingsSelect } from '../SettingsUI';
 import { StyleChainPickerField } from '../StyleChainPickerDialog';
 import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
 import { parsePromptTags } from '../../services/tagTranslations';
 import { COMIC_V5_MODELS } from '../../services/comic/comicPromptBuilder';
 import type {
-  ComicColorMode,
-  ComicCreationMode,
   ComicDialogueMode,
   ComicPageDraft,
   ComicV5ModelId,
@@ -20,13 +15,9 @@ import type {
 import { getNaiRuntimeModelCapability, useNaiRuntime } from '../../services/naiRuntime';
 import { ComicReferenceField } from './ComicReferenceField';
 import {
-  applyComicPageGutterTheme,
   COMIC_FIELD_LABEL_CLASS,
   ComicInspectorSection,
   ComicPromptField,
-  type ComicPageGutterTheme,
-  GutterStylePreviewIcon,
-  isComicFlashbackPage,
   NEGATIVE_LIBRARY_FIELD,
   POSITIVE_LIBRARY_FIELD,
   shortModelLabel,
@@ -40,7 +31,6 @@ interface ComicInspectorStyleTabProps {
   notify?: (message: string, type?: 'success' | 'error') => void;
   onApplyStyleChain: (chain: PromptChain) => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
-  onChangeMode?: (mode: ComicCreationMode) => void;
   /** 正面词防呆标红（角色/主体词 → 提示文案）。 */
   positiveWarningTags: ReadonlyMap<string, string>;
   /** 正面词防呆命中数量（用于标题栏警示徽章与自动展开保护）。 */
@@ -53,7 +43,7 @@ interface ComicInspectorStyleTabProps {
   onAdvancedOpenChange: (open: boolean) => void;
 }
 
-/** 漫画工作台步骤 1：全页画风设定（风格串/参考/生图规格/公共正负面词/高级参数）。 */
+/** 漫画工作台步骤 1：全页画风设定（风格串/精准参考/气泡方式/公共正负面词/高级参数）。 */
 export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   draft,
   chains,
@@ -62,7 +52,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   notify,
   onApplyStyleChain,
   onUpdateDraft,
-  onChangeMode,
   positiveWarningTags,
   positiveWarningCount,
   positiveOpen,
@@ -154,126 +143,19 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           <ComicReferenceField draft={draft} notify={notify} onUpdateDraft={onUpdateDraft} />
         </ComicInspectorSection>
 
-        <ComicInspectorSection title={t('生成方式')}>
-          <div className="space-y-2.5">
-            <div className="space-y-1">
-              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('创作模式')}</span>
-              <SegmentedControl<ComicCreationMode>
-                mode="buttons"
-                size="sm"
-                ariaLabel={t('创作模式')}
-                value={draft.creationMode}
-                onChange={mode => onChangeMode?.(mode)}
-                className="w-full [&>button]:min-w-0 [&>button]:flex-1"
-                options={[
-                  { value: 'manual', label: t('逐格') },
-                  { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页按定位点一图成型（自动分半页生成）') },
-                ]}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('V5 模型档位')}</span>
-              <SegmentedControl<ComicV5ModelId>
-                mode="buttons"
-                size="sm"
-                ariaLabel={t('V5 模型档位')}
-                value={draft.v5Model}
-                onChange={modelId => onUpdateDraft(cur => ({
-                  ...cur,
-                  v5Model: modelId,
-                  steps: modelId === 'nai-diffusion-5-full-medium' ? 14 : 23,
-                }), true)}
-                className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
-                options={COMIC_V5_MODELS.map(model => ({
-                  value: model.id,
-                  label: shortModelLabel(model.id),
-                }))}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('色彩模式')}</span>
-              <SegmentedControl<ComicColorMode>
-                mode="buttons"
-                size="sm"
-                ariaLabel={t('色彩模式')}
-                value={draft.colorMode}
-                onChange={colorMode => onUpdateDraft(cur => ({ ...cur, colorMode }), true)}
-                className="w-full [&>button]:min-w-0 [&>button]:flex-1"
-                options={[
-                  {
-                    value: 'color',
-                    label: (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-tr from-rose-400 via-amber-300 to-sky-400 ring-1 ring-black/10" />
-                        <span>{t('全彩漫画')}</span>
-                      </span>
-                    ),
-                  },
-                  {
-                    value: 'monochrome',
-                    label: (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-r from-gray-900 from-50% to-white to-50% ring-1 ring-gray-400" />
-                        <span>{t('黑白网点漫')}</span>
-                      </span>
-                    ),
-                  },
-                ]}
-              />
-            </div>
-          </div>
-        </ComicInspectorSection>
-
-        <ComicInspectorSection title={t('页面与气泡')}>
-          <div className="space-y-2.5">
-            <div className="space-y-1">
-              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('页面底色')}</span>
-              <SegmentedControl<ComicPageGutterTheme>
-                mode="buttons"
-                size="sm"
-                ariaLabel={t('页面底色')}
-                value={isComicFlashbackPage(draft) ? 'black-flashback' : 'white'}
-                onChange={style => onUpdateDraft(cur => applyComicPageGutterTheme(cur, style), true)}
-                className="w-full [&>button]:min-w-0 [&>button]:flex-1"
-                options={[
-                  {
-                    value: 'white',
-                    label: (
-                      <span className="inline-flex items-center gap-1.5">
-                        <GutterStylePreviewIcon />
-                        <span>{t('白底')}</span>
-                      </span>
-                    ),
-                  },
-                  {
-                    value: 'black-flashback',
-                    label: (
-                      <span className="inline-flex items-center gap-1.5">
-                        <GutterStylePreviewIcon flashback />
-                        <span>{t('黑底')}</span>
-                      </span>
-                    ),
-                  },
-                ]}
-              />
-            </div>
-
-            <label className="block">
-              <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('气泡方式')}</span>
-              <SettingsSelect
-                containerClassName="w-full"
-                aria-label={t('气泡方式')}
-                value={draft.dialogueMode}
-                onChange={e => onUpdateDraft(cur => ({ ...cur, dialogueMode: e.target.value as ComicDialogueMode }), true)}
-              >
-                <option value="clean-vector">{t('不画气泡，我后期加')}</option>
-                <option value="empty-bubble">{t('AI 画空泡，我填台词')}</option>
-                <option value="ai-text">{t('AI 直接画气泡和短台词')}</option>
-              </SettingsSelect>
-            </label>
-          </div>
+        <ComicInspectorSection title={t('气泡方式')}>
+          <SegmentedControl<ComicDialogueMode>
+            mode="buttons"
+            size="sm"
+            ariaLabel={t('气泡方式')}
+            value={draft.dialogueMode === 'ai-bubble' ? 'ai-bubble' : 'clean-vector'}
+            onChange={mode => onUpdateDraft(cur => ({ ...cur, dialogueMode: mode }), true)}
+            className="w-full [&>button]:min-w-0 [&>button]:flex-1"
+            options={[
+              { value: 'clean-vector', label: t('后期加气泡') },
+              { value: 'ai-bubble', label: t('AI 出气泡') },
+            ]}
+          />
         </ComicInspectorSection>
 
         <ComicInspectorSection
@@ -328,6 +210,26 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           onOpenChange={onAdvancedOpenChange}
         >
           <div className="space-y-2.5">
+            <div className="space-y-1">
+              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('V5 模型档位')}</span>
+              <SegmentedControl<ComicV5ModelId>
+                mode="buttons"
+                size="sm"
+                ariaLabel={t('V5 模型档位')}
+                value={draft.v5Model}
+                onChange={modelId => onUpdateDraft(cur => ({
+                  ...cur,
+                  v5Model: modelId,
+                  steps: modelId === 'nai-diffusion-5-full-medium' ? 14 : 23,
+                }), true)}
+                className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
+                options={COMIC_V5_MODELS.map(model => ({
+                  value: model.id,
+                  label: shortModelLabel(model.id),
+                }))}
+              />
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <label className="block min-w-0">
                 <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('质量预设')}</span>

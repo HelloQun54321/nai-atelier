@@ -1,4 +1,4 @@
-import { isAgentTaskRunning, promptAgentService, type AgentPageRequest, type PromptAgentEvent, type PromptAgentTask, type PromptAgentSession } from './promptAgent';
+import { isAgentTaskRunning, promptAgentService, type AgentPageRequest, type PromptAgentEvent, type PromptAgentMode, type PromptAgentTask, type PromptAgentSession } from './promptAgent';
 import type { PromptAgentDraft } from '../types';
 import { diffAgentClientDraft } from './agentLabSync.mjs';
 import {
@@ -164,9 +164,9 @@ const handleClientRequest = async (sessionId: string, request: AgentPageRequest)
 export const promptAgentCoordinator = {
   selectedSessionId: () => selectedSession?.id || '',
   selectSession(session?: PromptAgentSession) { selectedSession = session; },
-  async ensureSession(items: PromptAgentSession[]) {
+  async ensureSession(items: PromptAgentSession[], initialAgentMode?: PromptAgentMode) {
     if (!selectedSession) {
-      initialSession ||= promptAgentService.createSession().then(created => {
+      initialSession ||= promptAgentService.createSession(initialAgentMode ? { agentMode: initialAgentMode } : {}).then(created => {
         selectedSession ||= created;
         return created;
       }).finally(() => { initialSession = undefined; });
@@ -181,12 +181,17 @@ export const promptAgentCoordinator = {
   run(input: RunInput, onEvent: (event: PromptAgentEvent) => void, getDraft: () => PromptAgentDraft = () => input.draft) {
     if (active.has(input.sessionId)) return Promise.reject(new Error('这个会话已有任务在执行'));
     attachClient(input.sessionId, input.draft, getDraft);
+    const agentMode: PromptAgentMode = input.agentMode
+      || (selectedSession?.id === input.sessionId ? selectedSession.agentMode : undefined)
+      || 'default';
     const nextInput = {
       ...input,
+      agentMode,
       context: {
         ...input.context,
         clientSettings: {
           ...input.context.clientSettings,
+          agentMode,
           pageClientId: getAgentPageClientId(),
           currentPage: currentViewSummary(),
         },

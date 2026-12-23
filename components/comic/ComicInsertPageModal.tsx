@@ -20,14 +20,13 @@ import {
   COMIC_CUSTOM_ASSET_ACCEPT,
   readImageDimensionsFromUrl,
   readImageFileDimensions,
-  uploadComicAsset,
 } from '../../services/comic/comicAssets';
 import {
   clampInsertOffset,
   clampInsertScale,
   computeInsertPageDrawRect,
   createDefaultInsertTransform,
-  renderInsertPageToPngFile,
+  renderInsertPageToWebpDataUrl,
   type ComicInsertPageBgMode,
   type ComicInsertPageTransform,
   type ComicInsertPosition,
@@ -76,7 +75,7 @@ const CHECKER_BG_STYLE: React.CSSProperties = {
  * 漫画「导入图片为插入页」交互式统一尺寸裁剪/缩放窗口（类社交媒体上传头像/封面体验）。
  * - 严格按当前漫画话画幅比例显示取景框，框外半透明遮罩标出裁切边界；
  * - 支持指针拖拽平移、滚轮/滑块缩放、填满/完整显示切换、90° 旋转、留边底色（白/黑/透明）与多张队列批量微调；
- * - 确认后按当前话像素尺寸统一导出高质 PNG 并持久化到 R2，插入为可继续嵌字与叠框的标准漫画页。
+ * - 确认后按当前话像素尺寸统一导出压缩 WebP dataURL，直接作为可继续嵌字与叠框的标准漫画页。
  */
 export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
   open,
@@ -328,17 +327,15 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
       for (let i = 0; i < items.length; i += 1) {
         const item = items[i];
         setProgressText(items.length > 1 ? t('正在处理第 {0}/{1} 页…', [i + 1, items.length]) : t('正在统一尺寸并保存…'));
-        const rendered = await renderInsertPageToPngFile(
+        const rendered = await renderInsertPageToWebpDataUrl(
           item.previewUrl,
           targetWidth,
           targetHeight,
           item.transform,
-          item.title,
         );
-        const uploaded = await uploadComicAsset(rendered.file, 'image', { name: item.title || `插页 ${i + 1}` });
         results.push({
           title: item.title.trim() || `插页 ${i + 1}`,
-          imageUrl: uploaded.asset.url,
+          imageUrl: rendered.dataUrl,
           width: rendered.width,
           height: rendered.height,
           background: item.transform.background,

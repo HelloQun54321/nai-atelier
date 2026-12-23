@@ -236,6 +236,13 @@ export const agentStopInfo = reason => {
   return { code: 'aborted', message: '任务已中断，尚未收到完整结果；请核对工具回执后继续。' };
 };
 
+export const AGENT_MODES = Object.freeze(['default', 'cartoonist']);
+export const normalizeAgentMode = (value, fallback = 'default') => (value === 'cartoonist' || value === 'default' ? value : fallback);
+/** 各显式助手模式需要确保启用的工具组；漫画家模式聚焦 library（含 manage_comic_studio）。 */
+export const AGENT_MODE_TOOL_GROUPS = {
+  default: [],
+  cartoonist: ['library'],
+};
 export const AGENT_TOOL_GROUPS = {
   creative: [
     'get_lab_state', 'update_prompts', 'set_characters', 'set_generation_params', 'set_references',

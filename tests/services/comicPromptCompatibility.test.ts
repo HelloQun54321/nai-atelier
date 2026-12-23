@@ -1,31 +1,34 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
-import { createInitialComicDraft } from '../../services/comic/comicGeometry';
-import { buildComicInpaintRequest } from '../../services/comic/comicInpaintEngine';
-import { buildAiPageZoneRequest, planComicAiZones } from '../../services/comic/comicAiPageEngine';
 import {
-  buildComicPanelGenerationInput,
   COMIC_BUBBLE_SHAPE_PROMPT_MAP as REEXPORTED_BUBBLE_MAP,
-  MONOCHROME_NEGATIVE_TAGS as REEXPORTED_MONO_NEG,
+  buildComicPanelGenerationInput,
+  evaluateAnchorGuard,
 } from '../../services/comic/comicPromptBuilder';
 import {
   assembleV5TextSafePrompt,
-  buildComicCustomAssetCatalogForAi,
   cleanCommaList,
+  COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS,
+  COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS,
+  COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS,
   COMIC_BUBBLE_SHAPE_PROMPT_MAP,
-  MONOCHROME_NEGATIVE_TAGS,
+  COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
+  COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
+  COMIC_EMPTY_BUBBLE_CAPTION,
+  COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
   registerComicBubbleShapePromptTags,
-  resolveComicAssetPromptTags,
   resolveComicBubblePromptTags,
-  type ComicAssetLookup,
+  resolveComicQualityPreset,
+  resolveComicTailDirection,
 } from '../../services/comic/comicPromptShared';
+import { createInitialComicDraft } from '../../services/comic/comicGeometry';
 import { normalizeComicDraft } from '../../services/comic/comicStorage';
 import {
   buildComicStoryboardSystemPrompt,
   buildComicStoryboardUserMessage,
   parseComicStoryboardResponse,
 } from '../../services/comic/comicStoryboardAgent.mjs';
-import type { ComicBubbleShape } from '../../services/comic/comicTypes';
+import type { ComicAnchor, ComicBubbleShape } from '../../services/comic/comicTypes';
 
 const ALL_12_BUBBLE_SHAPES: ComicBubbleShape[] = [
   'soft',
@@ -42,20 +45,32 @@ const ALL_12_BUBBLE_SHAPES: ComicBubbleShape[] = [
   'double-strokes',
 ];
 
-describe('comicPromptShared 12-shape map, custom asset resolution & re-exports', () => {
-  it('maps all 12 built-in bubble shapes and supports extensible registration', () => {
+const makeAnchor = (overrides: Partial<ComicAnchor> & { id: string }): ComicAnchor => ({
+  kind: 'character',
+  label: overrides.id,
+  prompt: '',
+  negativePrompt: '',
+  x: 0.5,
+  y: 0.5,
+  enabled: true,
+  ...overrides,
+});
+
+describe('comicPromptShared 12-shape map & bubble appearance recipe', () => {
+  it('maps all 12 built-in bubble shapes with black outline + solid white fill and supports extensible registration', () => {
     expect(Object.keys(COMIC_BUBBLE_SHAPE_PROMPT_MAP).sort()).toEqual([...ALL_12_BUBBLE_SHAPES].sort());
     expect(REEXPORTED_BUBBLE_MAP).toBe(COMIC_BUBBLE_SHAPE_PROMPT_MAP);
-    expect(REEXPORTED_MONO_NEG).toBe(MONOCHROME_NEGATIVE_TAGS);
 
     for (const shape of ALL_12_BUBBLE_SHAPES) {
-      const tags = resolveComicBubblePromptTags({ shape });
-      expect(tags.length).toBeGreaterThan(5);
-      expect(tags).toBe(COMIC_BUBBLE_SHAPE_PROMPT_MAP[shape]);
+      const tags = COMIC_BUBBLE_SHAPE_PROMPT_MAP[shape];
+      expect(tags).toContain('black outline, solid white fill');
+      expect(resolveComicBubblePromptTags({ shape })).toBe(tags);
     }
 
-    // 未知形状兜底为 'speech bubble'
-    expect(resolveComicBubblePromptTags({ shape: 'unknown-legacy-bubble' })).toBe('speech bubble');
+    // 未知形状兜底同样带黑描边白底
+    expect(resolveComicBubblePromptTags({ shape: 'unknown-legacy-bubble' })).toBe(
+      'speech bubble, black outline, solid white fill',
+    );
 
     // 支持动态注册新形状提示词
     registerComicBubbleShapePromptTags('custom-neon-hex', 'hexagonal speech bubble, glowing border');
@@ -64,362 +79,245 @@ describe('comicPromptShared 12-shape map, custom asset resolution & re-exports',
     );
   });
 
-  it('resolves bubble and asset tags in strict priority order without leaking pure CJK tags', () => {
-    const assets = new Map([
-      ['ca_full', { id: 'ca_full', kind: 'bubble', name: '心形气泡', aiPromptTags: 'heart shaped speech bubble, pastel pink', tags: ['love'] }],
-      ['ca_tags_only', { id: 'ca_tags_only', kind: 'bubble', name: '中文气泡', tags: ['可爱', 'vintage parchment frame', '边框'] }],
-      ['ca_cjk_only', { id: 'ca_cjk_only', kind: 'bubble', name: '纯中文素材', tags: ['纯中文'] }],
-      ['ca_mixed_name', { id: 'ca_mixed_name', kind: 'image', name: '复古星尘 star dust overlay.png' }],
-    ]);
-    const lookup: ComicAssetLookup = id => assets.get(id);
-
-    // 1. 显式 aiPromptTags 优先级最高
-    expect(resolveComicBubblePromptTags({
-      shape: 'shout',
-      customAssetId: 'ca_full',
-      aiPromptTags: '  custom jagged bubble , ink splatter  ',
-      assetLookup: lookup,
-    })).toBe('custom jagged bubble, ink splatter');
-
-    // 2. 自定义素材 aiPromptTags
-    expect(resolveComicBubblePromptTags({
-      shape: 'oval',
-      customAssetId: 'ca_full',
-      assetLookup: lookup,
-    })).toBe('heart shaped speech bubble, pastel pink');
-
-    // 3. 自定义素材 tags 仅提取英文安全线索
-    expect(resolveComicBubblePromptTags({
-      shape: 'oval',
-      customAssetId: 'ca_tags_only',
-      assetLookup: lookup,
-    })).toBe('vintage parchment frame');
-
-    // 4. 纯中文素材无英文线索时自动回退到形状映射
-    expect(resolveComicBubblePromptTags({
-      shape: 'harsh',
-      customAssetId: 'ca_cjk_only',
-      assetLookup: lookup,
-    })).toBe(COMIC_BUBBLE_SHAPE_PROMPT_MAP.harsh);
-
-    // 5. 通用素材解析可安全提取混合文件名中的英文词
-    expect(resolveComicAssetPromptTags(assets.get('ca_mixed_name'))).toBe('star dust overlay');
-    expect(resolveComicAssetPromptTags(undefined)).toBe('');
+  it('keeps V5 Text: clause strictly at the end and cleans comma lists', () => {
+    expect(assembleV5TextSafePrompt(['crimson coat, Text: HI', 'monochrome'], { explicitText: 'WAIT' })).toBe(
+      'crimson coat, monochrome\nText: HI\nText: WAIT',
+    );
     expect(cleanCommaList('  a , ,  b   c , ')).toBe('a, b c');
+  });
 
-    // 6. AI 目录摘要过滤无效项并保留结构化信息
-    const catalog = buildComicCustomAssetCatalogForAi([
-      { id: 'ca_full', kind: 'bubble', name: '心形气泡', aiDescription: '告白专用气泡', aiPromptTags: 'heart shaped speech bubble', tags: ['love', '告白'] },
-      { id: '', name: '无效素材' },
-      { id: 'ca_mixed_name', kind: 'image', name: '复古星尘 star dust overlay.png' },
-    ]);
-    expect(catalog).toHaveLength(2);
-    expect(catalog[0]).toEqual({
-      id: 'ca_full',
-      kind: 'bubble',
-      name: '心形气泡',
-      aiDescription: '告白专用气泡',
-      aiPromptTags: 'heart shaped speech bubble',
-      tags: ['love', '告白'],
+  it('only strips quality preset no-text when ai-bubble has dialogue text', () => {
+    expect(resolveComicQualityPreset('standard', 'ai-bubble', true)).toEqual({
+      qualityPresetId: 'none',
+      extraQualityTags: 'very aesthetic, masterpiece',
+    });
+    expect(resolveComicQualityPreset('light', 'ai-bubble', true)).toEqual({
+      qualityPresetId: 'none',
+      extraQualityTags: 'very aesthetic, amazing quality',
+    });
+    expect(resolveComicQualityPreset('standard', 'ai-bubble', false)).toEqual({
+      qualityPresetId: 'standard',
+      extraQualityTags: '',
+    });
+    expect(resolveComicQualityPreset('standard', 'clean-vector', false)).toEqual({
+      qualityPresetId: 'standard',
+      extraQualityTags: '',
     });
   });
 });
 
-describe('unified V5 compilers & inpaint Text: tail-only bug fix', () => {
-  const assetLookup: ComicAssetLookup = id => {
-    if (id === 'ca_heart') {
-      return { id: 'ca_heart', kind: 'bubble', name: '心形气泡', aiPromptTags: 'heart shaped speech bubble, red border' };
-    }
-    if (id === 'ca_frame') {
-      return { id: 'ca_frame', kind: 'image', name: '花纹框', aiPromptTags: 'ornate floral border frame, golden' };
-    }
-    return undefined;
-  };
-
-  it('recognizes all 12 shapes and custom assets in manual panel, AI page, and inpaint compilers', () => {
-    const manual = createInitialComicDraft('single-splash');
-    manual.dialogueMode = 'empty-bubble';
-    manual.panels[0].customAssetId = 'ca_frame';
-    manual.panels[0].anchors = [
-      { id: 'b1', kind: 'bubble', label: '尖刺', prompt: '', negativePrompt: '', x: 0.3, y: 0.2, enabled: true, bubbleShape: 'harsh' },
-      { id: 'b2', kind: 'bubble', label: '自定义', prompt: '', negativePrompt: '', x: 0.6, y: 0.2, enabled: true, bubbleShape: 'oval', customAssetId: 'ca_heart' },
-      { id: 'b3', kind: 'bubble', label: '覆盖', prompt: '', negativePrompt: '', x: 0.8, y: 0.2, enabled: true, bubbleShape: 'oval', customAssetId: 'ca_heart', aiPromptTags: 'diamond bubble' },
-    ];
-    const manualCompiled = buildComicPanelGenerationInput(manual, manual.panels[0], { assetLookup });
-    expect(manualCompiled.prompt).toContain('ornate floral border frame');
-    expect(manualCompiled.params.characters?.find(c => c.id === 'b1')?.prompt).toContain('spiky starburst speech bubble');
-    expect(manualCompiled.params.characters?.find(c => c.id === 'b2')?.prompt).toContain('heart shaped speech bubble');
-    expect(manualCompiled.params.characters?.find(c => c.id === 'b3')?.prompt).toContain('diamond bubble');
-
-    // AI 整页自由构图同样识别自定义气泡与非内置默认形状
-    const aiDraft = createInitialComicDraft('classic-4-121');
-    aiDraft.creationMode = 'ai-page';
-    aiDraft.dialogueMode = 'ai-text';
-    aiDraft.aiPage.layoutLockMode = 'txt2img';
-    aiDraft.aiPage.splitMode = 'single';
-    aiDraft.aiPage.guidePanels = [{ id: 'g1', label: '第 1 格', summary: '', x: 0.04, y: 0.04, width: 0.92, height: 0.92 }];
-    aiDraft.aiPage.anchors = [
-      { id: 'ab1', kind: 'bubble', label: '双线', prompt: '', negativePrompt: '', x: 0.3, y: 0.25, enabled: true, bubbleShape: 'double-strokes', bubbleText: 'Hmm...' },
-      { id: 'ab2', kind: 'bubble', label: '心形', prompt: '', negativePrompt: '', x: 0.7, y: 0.25, enabled: true, bubbleShape: 'oval', customAssetId: 'ca_heart', bubbleText: 'Love!' },
-    ];
-    const zone = planComicAiZones(aiDraft).zones[0];
-    const aiReq = buildAiPageZoneRequest(aiDraft, zone, 1, { assetLookup });
-    expect(aiReq.params.characters?.find(c => c.id === 'ab1')?.prompt).toContain('double-outlined speech bubble');
-    expect(aiReq.params.characters?.find(c => c.id === 'ab1')?.prompt.endsWith('Text: Hmm...')).toBe(true);
-    expect(aiReq.params.characters?.find(c => c.id === 'ab2')?.prompt).toContain('heart shaped speech bubble');
-    expect(aiReq.params.characters?.find(c => c.id === 'ab2')?.prompt.endsWith('Text: Love!')).toBe(true);
-  });
-
-  it('fixes comicInpaintEngine Text: placement so Text: stays strictly at the end in monochrome + quality framing', () => {
+describe('clean-vector 模式：压死爆泡，忽略气泡锚点，不再注入黑白模式', () => {
+  it('adds no speech bubbles/no text framing + negative and ignores bubble anchors in slots & guard', () => {
     const draft = createInitialComicDraft('single-splash');
-    draft.creationMode = 'ai-page';
+    draft.dialogueMode = 'clean-vector';
+    draft.globalBasePrompt = 'crimson coat, forest';
+    draft.panels[0].anchors = [
+      makeAnchor({ id: 'hero', kind: 'character', prompt: '1girl, crimson coat, laughing' }),
+      makeAnchor({ id: 'b1', kind: 'bubble', prompt: 'ignore me', x: 0.3, y: 0.2 }),
+      makeAnchor({ id: 'b2', kind: 'bubble', prompt: 'ignore me too', x: 0.6, y: 0.2 }),
+    ];
+
+    const compiled = buildComicPanelGenerationInput(draft, draft.panels[0]);
+    expect(compiled.prompt).toContain(COMIC_CLEAN_VECTOR_POSITIVE_TAGS);
+    expect(compiled.prompt).toContain('crimson coat');
+    expect(compiled.negative).toContain(COMIC_CLEAN_VECTOR_NEGATIVE_TAGS);
+    expect(compiled.prompt).not.toContain('Text:');
+    expect(compiled.params.characters).toHaveLength(1);
+    expect(compiled.params.characters?.[0].id).toBe('hero');
+    expect(compiled.guard.activeCount).toBe(1);
+    expect(evaluateAnchorGuard(draft.panels[0].anchors, 'clean-vector').activeCount).toBe(1);
+  });
+
+  it('does not force monochrome framing or strip color words even when legacy colorMode=monochrome is present', () => {
+    const draft = createInitialComicDraft('single-splash');
     draft.colorMode = 'monochrome';
-    draft.dialogueMode = 'ai-text';
+    draft.globalBasePrompt = 'blue sky, crimson coat, colorful festival';
+    draft.panels[0].anchors = [
+      makeAnchor({ id: 'hero', kind: 'character', prompt: '1girl, crimson coat, blue eyes' }),
+    ];
+
+    const compiled = buildComicPanelGenerationInput(draft, draft.panels[0]);
+    expect(compiled.prompt).toContain('crimson coat');
+    expect(compiled.params.characters?.[0]?.prompt).toContain('blue eyes');
+    expect(compiled.prompt).not.toContain('monochrome, greyscale, manga, screentone');
+    expect(compiled.negative).not.toContain('vibrant colors');
+  });
+});
+
+describe('ai-bubble 模式：空泡 / 含字 / 混合 / 抗裂格 / 尾巴自动定向', () => {
+  it('computes 8-way tail direction from nearest speaker anchor', () => {
+    expect(resolveComicTailDirection({ x: 0.5, y: 0.3 }, { x: 0.3, y: 0.6 })).toBe('down-left');
+    expect(resolveComicTailDirection({ x: 0.5, y: 0.3 }, { x: 0.7, y: 0.6 })).toBe('down-right');
+    expect(resolveComicTailDirection({ x: 0.5, y: 0.2 }, { x: 0.5, y: 0.7 })).toBe('down');
+    expect(resolveComicTailDirection({ x: 0.3, y: 0.3 }, { x: 0.6, y: 0.3 })).toBe('right');
+    expect(resolveComicTailDirection({ x: 0.6, y: 0.3 }, { x: 0.3, y: 0.3 })).toBe('left');
+    expect(resolveComicTailDirection({ x: 0.5, y: 0.6 }, { x: 0.3, y: 0.3 })).toBe('up-left');
+    expect(resolveComicTailDirection({ x: 0.5, y: 0.2 }, undefined)).toBeUndefined();
+  });
+
+  it('empty bubble recipe: blank bubble prompt + slot/global text negatives + anti-split, keeps quality preset', () => {
+    const draft = createInitialComicDraft('single-splash');
+    draft.dialogueMode = 'ai-bubble';
     draft.qualityPresetId = 'standard';
-    draft.globalBasePrompt = 'blue sky, manga page, Text: CH1';
+    draft.panels[0].anchors = [
+      makeAnchor({ id: 'hero', kind: 'character', prompt: '1girl standing', x: 0.3, y: 0.7 }),
+      makeAnchor({
+        id: 'b1',
+        kind: 'bubble',
+        label: '空泡',
+        prompt: 'light ink splatter',
+        x: 0.6,
+        y: 0.3,
+        bubbleShape: 'oval',
+        bubbleText: '   ',
+      }),
+    ];
 
-    const compiled = buildComicInpaintRequest(
-      draft,
-      {
-        rect: { x: 0.1, y: 0.1, width: 0.8, height: 0.8 },
-        prompt: 'red explosion, dynamic angle, Text: BOOM!',
-        negativePrompt: '',
-        strength: 0.85,
-        focused: false,
-        anchors: [
-          {
-            id: 'ib1',
-            kind: 'bubble',
-            label: '心形气泡',
-            prompt: 'blue sparkles, tail pointing left, Text: Wait!',
-            negativePrompt: '',
-            x: 0.4,
-            y: 0.4,
-            enabled: true,
-            bubbleShape: 'concentration',
-            bubbleText: 'Wait!',
-            customAssetId: 'ca_heart',
-          },
-          {
-            id: 'ic1',
-            kind: 'character',
-            label: '角色',
-            prompt: '1girl, crimson coat, shouting, Text: RUN!',
-            negativePrompt: '',
-            x: 0.5,
-            y: 0.6,
-            enabled: true,
-            aiPromptTags: 'dramatic rim lighting',
-          },
-        ],
-      },
-      { assetLookup },
-    );
+    const compiled = buildComicPanelGenerationInput(draft, draft.panels[0]);
+    expect(compiled.prompt).toContain(COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS);
+    expect(compiled.prompt).not.toContain('Text:');
 
-    // 主提示词：monochrome / greyscale / 质量词必须在 Text: 前面，且红蓝等色相词已剥离
-    expect(compiled.prompt).toContain('monochrome');
+    expect(compiled.negative).toContain(COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS);
+    expect(compiled.negative).toContain(COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS);
+    expect(compiled.params.qualityPresetId).toBe('standard');
+
+    const bubbleSlot = compiled.params.characters?.find(c => c.id === 'b1');
+    expect(bubbleSlot?.prompt).toContain(COMIC_BUBBLE_SHAPE_PROMPT_MAP.oval);
+    expect(bubbleSlot?.prompt).toContain(COMIC_EMPTY_BUBBLE_CAPTION);
+    expect(bubbleSlot?.prompt).toContain('speech bubble tail pointing down-left toward speaker');
+    expect(bubbleSlot?.negativePrompt).toContain(COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS);
+  });
+
+  it('text bubble recipe: V5 Text protocol, stripped no-text quality preset, no global text negative', () => {
+    const draft = createInitialComicDraft('single-splash');
+    draft.dialogueMode = 'ai-bubble';
+    draft.qualityPresetId = 'standard';
+    draft.panels[0].anchors = [
+      makeAnchor({ id: 'hero', kind: 'character', prompt: '1girl waving', x: 0.5, y: 0.7 }),
+      makeAnchor({
+        id: 'b1',
+        kind: 'bubble',
+        label: '对白',
+        prompt: '',
+        x: 0.5,
+        y: 0.3,
+        bubbleShape: 'shout',
+        bubbleText: '  Hello!  ',
+      }),
+    ];
+
+    const compiled = buildComicPanelGenerationInput(draft, draft.panels[0]);
+    expect(compiled.prompt).toContain(COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS);
     expect(compiled.prompt).toContain('very aesthetic, masterpiece');
-    expect(compiled.prompt.toLowerCase()).not.toContain('red');
-    expect(compiled.prompt.toLowerCase()).not.toContain('blue');
-    expect(compiled.prompt.indexOf('monochrome')).toBeLessThan(compiled.prompt.indexOf('Text: CH1'));
-    expect(compiled.prompt.endsWith('Text: BOOM!')).toBe(true);
+    expect(compiled.prompt).not.toContain('Text: Hello!');
+    expect(compiled.negative).toContain(COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS);
+    expect(compiled.negative).not.toContain('speech text');
+    expect(compiled.params.qualityPresetId).toBe('none');
 
-    // 气泡锚点：自定义心形素材已识别 + 色相词剥离 + Text: 严格位于末尾
-    const bubbleChar = compiled.params.characters?.find(c => c.id === 'ib1')?.prompt || '';
-    expect(bubbleChar).toContain('heart shaped speech bubble');
-    expect(bubbleChar.toLowerCase()).not.toContain('red');
-    expect(bubbleChar.toLowerCase()).not.toContain('blue');
-    expect(bubbleChar.endsWith('Text: Wait!')).toBe(true);
-
-    // 角色锚点：aiPromptTags 生效 + Text: 严格位于末尾
-    const heroChar = compiled.params.characters?.find(c => c.id === 'ic1')?.prompt || '';
-    expect(heroChar).toContain('dramatic rim lighting');
-    expect(heroChar.toLowerCase()).not.toContain('crimson');
-    expect(heroChar.endsWith('Text: RUN!')).toBe(true);
-
-    // 校验底层 assembleV5TextSafePrompt 行为一致
-    expect(assembleV5TextSafePrompt(['red scarf, Text: HI', 'monochrome'], { monochrome: true })).toBe(
-      'scarf, monochrome\nText: HI',
-    );
+    const bubbleSlot = compiled.params.characters?.find(c => c.id === 'b1');
+    expect(bubbleSlot?.prompt).toContain(COMIC_BUBBLE_SHAPE_PROMPT_MAP.shout);
+    expect(bubbleSlot?.prompt).toContain('speech bubble tail pointing down toward speaker');
+    expect(bubbleSlot?.prompt.endsWith('Text: Hello!')).toBe(true);
   });
 
-  it('resolves customAssetId and aiPromptTags on non-bubble anchors, ComicPanel, and ComicAiGuidePanel across all three compilers', () => {
-    const assets = new Map([
-      ['ca_overlay', { id: 'ca_overlay', kind: 'image', name: '雪花叠层', aiPromptTags: 'falling snow overlay, sparkle' }],
-      ['ca_prop', { id: 'ca_prop', kind: 'image', name: '古书道具', aiPromptTags: 'ancient leather grimoire' }],
-      ['ca_inset_fx', { id: 'ca_inset_fx', kind: 'image', name: '闪光框', aiPromptTags: 'radial shimmer border' }],
-      ['ca_panel_bg', { id: 'ca_panel_bg', kind: 'image', name: '复古花框', aiPromptTags: 'vintage floral border' }],
-    ]);
-    const lookup: ComicAssetLookup = id => assets.get(id);
-
-    // 1. 手动模式：ComicPanel + character/scene/inset 锚点均识别自定义素材与显式 aiPromptTags
-    const manual = createInitialComicDraft('single-splash');
-    manual.panels[0].customAssetId = 'ca_panel_bg';
-    manual.panels[0].anchors = [
-      { id: 'c1', kind: 'character', label: '角色', prompt: '1girl', negativePrompt: '', x: 0.3, y: 0.5, enabled: true, customAssetId: 'ca_overlay' },
-      { id: 's1', kind: 'scene', label: '道具', prompt: 'on wooden desk', negativePrompt: '', x: 0.6, y: 0.6, enabled: true, customAssetId: 'ca_prop' },
-      { id: 'i1', kind: 'inset', label: '特写', prompt: 'close-up eyes', negativePrompt: '', x: 0.8, y: 0.25, enabled: true, customAssetId: 'ca_inset_fx', aiPromptTags: 'dramatic lens flare' },
+  it('mixed bubbles: text bubble enables global Text protocol while empty bubble keeps its own text negative', () => {
+    const draft = createInitialComicDraft('single-splash');
+    draft.dialogueMode = 'ai-bubble';
+    draft.qualityPresetId = 'standard';
+    draft.panels[0].anchors = [
+      makeAnchor({ id: 'hero', kind: 'character', prompt: '1girl', x: 0.2, y: 0.8 }),
+      makeAnchor({
+        id: 'b-text',
+        kind: 'bubble',
+        label: '含字',
+        prompt: '',
+        x: 0.4,
+        y: 0.25,
+        bubbleShape: 'rounded',
+        bubbleText: 'Run!',
+      }),
+      makeAnchor({
+        id: 'b-empty',
+        kind: 'bubble',
+        label: '空泡',
+        prompt: '',
+        x: 0.7,
+        y: 0.55,
+        bubbleShape: 'thought',
+        bubbleText: '',
+      }),
     ];
-    const manualRes = buildComicPanelGenerationInput(manual, manual.panels[0], { assetLookup: lookup });
-    expect(manualRes.prompt).toContain('vintage floral border');
-    expect(manualRes.params.characters?.find(c => c.id === 'c1')?.prompt).toContain('falling snow overlay');
-    expect(manualRes.params.characters?.find(c => c.id === 's1')?.prompt).toContain('ancient leather grimoire');
-    expect(manualRes.params.characters?.find(c => c.id === 'i1')?.prompt).toContain('dramatic lens flare');
 
-    // 2. AI 整页模式：ComicAiGuidePanel 的 customAssetId（无锚点自动合成 & 注入现有锚点）与非气泡锚点
-    const aiDraft = createInitialComicDraft('classic-4-121');
-    aiDraft.creationMode = 'ai-page';
-    aiDraft.aiPage.splitMode = 'single';
-    aiDraft.aiPage.layoutLockMode = 'txt2img';
-    aiDraft.aiPage.guidePanels = [
-      { id: 'gp-empty', label: '第 1 格', summary: '', x: 0.04, y: 0.04, width: 0.92, height: 0.42, customAssetId: 'ca_panel_bg' },
-      { id: 'gp-with-char', label: '第 2 格', summary: '', x: 0.04, y: 0.52, width: 0.92, height: 0.42, aiPromptTags: 'moody lantern glow' },
-    ];
-    aiDraft.aiPage.anchors = [
-      { id: 'ac2', kind: 'character', label: '女主', prompt: '1girl', negativePrompt: '', x: 0.5, y: 0.72, enabled: true, customAssetId: 'ca_prop' },
-    ];
-    const aiZone = planComicAiZones(aiDraft).zones[0];
-    const aiRes = buildAiPageZoneRequest(aiDraft, aiZone, 1, { assetLookup: lookup });
-    expect(aiRes.prompt).toContain('vintage floral border');
-    expect(aiRes.prompt).toContain('moody lantern glow');
-    // 第 1 格无锚点但关联了自定义素材，自动合成带素材特征的场景引导槽
-    expect(aiRes.params.characters?.find(c => c.id === 'guide-cue-gp-empty')?.prompt).toContain('vintage floral border');
-    // 第 2 格角色同时合并引导格 aiPromptTags 与自身 customAssetId
-    const char2Prompt = aiRes.params.characters?.find(c => c.id === 'ac2')?.prompt || '';
-    expect(char2Prompt).toContain('ancient leather grimoire');
-    expect(char2Prompt).toContain('moody lantern glow');
+    const compiled = buildComicPanelGenerationInput(draft, draft.panels[0]);
+    expect(compiled.prompt).toContain('very aesthetic, masterpiece');
+    expect(compiled.negative).not.toContain('speech text');
+    expect(compiled.params.qualityPresetId).toBe('none');
+    expect(compiled.params.characters).toHaveLength(3);
 
-    // 3. 局部重绘模式：inpaint.guidePanelId 关联的 ComicAiGuidePanel + 非气泡锚点 customAssetId
-    const inpaintRes = buildComicInpaintRequest(
-      aiDraft,
-      {
-        rect: { x: 0.04, y: 0.04, width: 0.92, height: 0.42 },
-        guidePanelId: 'gp-empty',
-        prompt: 'soft vignette',
-        negativePrompt: '',
-        strength: 0.85,
-        focused: false,
-        anchors: [
-          { id: 'is1', kind: 'scene', label: '书', prompt: 'table', negativePrompt: '', x: 0.5, y: 0.5, enabled: true, customAssetId: 'ca_prop' },
-          { id: 'ii1', kind: 'inset', label: '闪光', prompt: 'eyes', negativePrompt: '', x: 0.8, y: 0.3, enabled: true, customAssetId: 'ca_inset_fx' },
-        ],
-      },
-      { assetLookup: lookup },
-    );
-    expect(inpaintRes.prompt).toContain('vintage floral border');
-    expect(inpaintRes.params.characters?.find(c => c.id === 'is1')?.prompt).toContain('ancient leather grimoire');
-    expect(inpaintRes.params.characters?.find(c => c.id === 'ii1')?.prompt).toContain('radial shimmer border');
+    const textSlot = compiled.params.characters?.find(c => c.id === 'b-text');
+    expect(textSlot?.prompt).toContain(COMIC_BUBBLE_SHAPE_PROMPT_MAP.rounded);
+    expect(textSlot?.prompt.endsWith('Text: Run!')).toBe(true);
+
+    const emptySlot = compiled.params.characters?.find(c => c.id === 'b-empty');
+    expect(emptySlot?.prompt).toContain(COMIC_BUBBLE_SHAPE_PROMPT_MAP.thought);
+    expect(emptySlot?.prompt).toContain(COMIC_EMPTY_BUBBLE_CAPTION);
+    expect(emptySlot?.negativePrompt).toContain(COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS);
+  });
+
+  it('omits tail direction when no character anchor is present and avoids palette-shaped color outline words', () => {
+    const draft = createInitialComicDraft('single-splash');
+    draft.dialogueMode = 'ai-bubble';
+    draft.panels[0].anchors = [
+      makeAnchor({ id: 'scene', kind: 'scene', prompt: 'sunset sky', x: 0.5, y: 0.5 }),
+      makeAnchor({ id: 'b1', kind: 'bubble', label: '空泡', prompt: '', x: 0.5, y: 0.3, bubbleShape: 'soft' }),
+    ];
+
+    const compiled = buildComicPanelGenerationInput(draft, draft.panels[0]);
+    const bubbleSlot = compiled.params.characters?.find(c => c.id === 'b1');
+    expect(bubbleSlot?.prompt).not.toContain('speech bubble tail pointing');
+    expect(bubbleSlot?.prompt).not.toContain('white opaque');
+    expect(bubbleSlot?.prompt).toContain('black outline, solid white fill');
   });
 });
 
-describe('comicStoryboardAgent polygon/style preservation & custom asset awareness', () => {
-  it('teaches all 12 bubble shapes and injects custom assets catalog into storyboard prompts', () => {
-    const customAssets = [
-      { id: 'ca_b1', kind: 'bubble', name: '尖刺爆裂', aiDescription: '吼叫专用', aiPromptTags: 'spiky shout bubble', tags: ['action'] },
-    ];
-    const sys = buildComicStoryboardSystemPrompt({ customAssets });
-    for (const shape of ALL_12_BUBBLE_SHAPES) {
-      expect(sys).toContain(shape);
-    }
-    expect(sys).toContain('ca_b1');
-
-    const userMsg = buildComicStoryboardUserMessage({
-      storyPrompt: '主角怒吼冲锋',
-      dialogueMode: 'ai-text',
-      customAssets,
-    });
-    expect(userMsg).toContain('用户自定义素材库');
-    expect(userMsg).toContain('id="ca_b1"');
-    expect(userMsg).toContain('用途=吼叫专用');
-    expect(userMsg).toContain('tags_en=spiky shout bubble');
-  });
-
-  it('preserves locked panel geometry/style/meta, supports non-locked points, all 12 shapes, and anchor customAssetId', () => {
-    const poly = [
-      { x: 0.04, y: 0.04 },
-      { x: 0.96, y: 0.08 },
-      { x: 0.92, y: 0.46 },
-      { x: 0.04, y: 0.40 },
-    ];
-    const existingGuidePanels = [
-      {
-        id: 'gp-locked-1',
-        label: '原格1',
-        x: 0.04,
-        y: 0.04,
-        width: 0.92,
-        height: 0.42,
-        points: poly,
-        bleed: true,
-        inset: true,
-        borderless: true,
-        speedlines: true,
-        fillColor: '#6d7380',
-        meta: { originTemplate: 'action-slash', extraFlag: 42 },
-        futurePanelProp: 'keep-me',
+describe('旧数据迁移与扩展字段保留（comicStorage）', () => {
+  it('migrates empty-bubble/ai-text to ai-bubble and ai-page drafts to single-canvas panels preserving legacy full-page image', () => {
+    const base = createInitialComicDraft();
+    const raw = {
+      ...base,
+      version: 1,
+      dialogueMode: 'empty-bubble',
+      colorMode: 'monochrome',
+      creationMode: 'ai-page',
+      panels: [],
+      aiPage: {
+        ...base.aiPage,
+        generatedPageImage: { url: '/api/assets/legacy-page.png', width: 1080, height: 1920 },
       },
-    ];
-    const rawLocked = JSON.stringify({
-      title: '斜切保留',
-      layoutHint: '1-panel diagonal page',
-      guidePanels: [
-        { label: '新格1', summary: '速度线冲击特写', visualNote: 'dutch angle, speedlines', x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
-      ],
-      anchors: [
-        {
-          kind: 'bubble',
-          label: '意识放射',
-          prompt: 'tail pointing down',
-          x: 0.5,
-          y: 0.22,
-          bubbleShape: 'double-strokes',
-          bubbleText: '不对…',
-          customAssetId: 'ca_b1',
-          aiPromptTags: 'psychological double border bubble',
-          meta: { source: 'ai' },
-        },
-      ],
+    };
+
+    const migrated = normalizeComicDraft(raw);
+    expect(migrated.dialogueMode).toBe('ai-bubble');
+    expect(migrated.creationMode).toBe('manual');
+    expect(migrated.colorMode).toBe('monochrome');
+    expect(migrated.panels).toHaveLength(1);
+    expect(migrated.panels[0].bleed).toBe(true);
+    expect(migrated.panels[0].borderWidth).toBe(0);
+    expect(migrated.panels[0].image).toMatchObject({
+      url: '/api/assets/legacy-page.png',
+      width: 1080,
+      height: 1920,
+      offsetX: 0,
+      offsetY: 0,
+      scale: 1,
     });
 
-    const parsedLocked = parseComicStoryboardResponse(rawLocked, {
-      dialogueMode: 'ai-text',
-      preserveExistingLayout: true,
-      existingGuidePanels,
-    });
-    const gp = parsedLocked.guidePanels[0] as Record<string, unknown>;
-    expect(gp.id).toBe('gp-locked-1');
-    expect(gp.label).toBe('新格1');
-    expect(gp.summary).toBe('速度线冲击特写');
-    expect(gp.visualNote).toBe('dutch angle, speedlines');
-    expect(gp.points).toEqual(poly);
-    expect(gp.bleed).toBe(true);
-    expect(gp.inset).toBe(true);
-    expect(gp.borderless).toBe(true);
-    expect(gp.speedlines).toBe(true);
-    expect(gp.fillColor).toBe('#6d7380');
-    expect(gp.meta).toEqual({ originTemplate: 'action-slash', extraFlag: 42 });
-    expect(gp.futurePanelProp).toBe('keep-me');
-
-    expect(parsedLocked.anchors[0].bubbleShape).toBe('double-strokes');
-    expect(parsedLocked.anchors[0].customAssetId).toBe('ca_b1');
-    expect(parsedLocked.anchors[0].aiPromptTags).toBe('psychological double border bubble');
-    expect(parsedLocked.anchors[0].meta).toEqual({ source: 'ai' });
-
-    // 非锁定 AI 面板允许返回合法 points
-    const nonLocked = parseComicStoryboardResponse(JSON.stringify({
-      guidePanels: [
-        { label: 'AI斜格', summary: '自由多边形', x: 0.04, y: 0.04, width: 0.92, height: 0.5, points: poly },
-      ],
-      anchors: [
-        { kind: 'bubble', label: '尖刺', prompt: '', x: 0.4, y: 0.2, bubbleShape: 'harsh', bubbleText: '啊!' },
-      ],
-    }), { dialogueMode: 'ai-text', preserveExistingLayout: false });
-    expect(nonLocked.guidePanels[0].points).toEqual(poly);
-    expect(nonLocked.anchors[0].bubbleShape).toBe('harsh');
+    expect(normalizeComicDraft({ ...base, version: 1, dialogueMode: 'ai-text' }).dialogueMode).toBe('ai-bubble');
+    expect(normalizeComicDraft({ ...base, version: 1, dialogueMode: 'whatever' }).dialogueMode).toBe('clean-vector');
+    // 旧默认底色 #f8fafc 统一归一到 #ffffff
+    expect(normalizeComicDraft({ ...base, version: 1, backgroundColor: '#f8fafc' }).backgroundColor).toBe('#ffffff');
   });
-});
 
-describe('comicStorage forward/backward extension field preservation', () => {
   it('preserves unknown extension fields and meta across draft, panels, guidePanels, anchors, bubbles, texts, stickers, and imageLayers', () => {
     const raw = {
       version: 1,
@@ -585,5 +483,120 @@ describe('comicStorage forward/backward extension field preservation', () => {
     expect(normalized.stickers[0].futureStickerKey).toBe('keep-s');
     expect(normalized.imageLayers[0].futureImageKey).toBe('keep-i');
     expect(normalized.imageLayers[0].aiPromptTags).toBe('halftone texture');
+  });
+});
+
+describe('comicStoryboardAgent polygon/style preservation', () => {
+  it('teaches all 12 bubble shapes and two-tier ai-bubble constraints in storyboard prompts', () => {
+    const sys = buildComicStoryboardSystemPrompt();
+    for (const shape of ALL_12_BUBBLE_SHAPES) {
+      expect(sys).toContain(shape);
+    }
+    expect(sys).toContain('dialogueMode 为 ai-bubble');
+    expect(sys).toContain('clean-vector');
+    expect(sys).toContain('y ∈ [0.15, 0.35]');
+
+    const aiBubbleMsg = buildComicStoryboardUserMessage({
+      storyPrompt: '主角怒吼冲锋',
+      dialogueMode: 'ai-bubble',
+    });
+    expect(aiBubbleMsg).toContain('ai-bubble');
+    expect(aiBubbleMsg).toContain('y ∈ [0.15, 0.35]');
+
+    const cleanVectorMsg = buildComicStoryboardUserMessage({
+      storyPrompt: '主角怒吼冲锋',
+      dialogueMode: 'clean-vector',
+    });
+    expect(cleanVectorMsg).toContain('clean-vector');
+    expect(cleanVectorMsg).not.toContain('bubbleText 留空');
+  });
+
+  it('preserves locked panel geometry/style/meta, supports non-locked points, all 12 shapes, and dialogue-mode bubble filtering', () => {
+    const poly = [
+      { x: 0.04, y: 0.04 },
+      { x: 0.96, y: 0.08 },
+      { x: 0.92, y: 0.46 },
+      { x: 0.04, y: 0.40 },
+    ];
+    const existingGuidePanels = [
+      {
+        id: 'gp-locked-1',
+        label: '原格1',
+        x: 0.04,
+        y: 0.04,
+        width: 0.92,
+        height: 0.42,
+        points: poly,
+        bleed: true,
+        inset: true,
+        borderless: true,
+        speedlines: true,
+        fillColor: '#6d7380',
+        meta: { originTemplate: 'action-slash', extraFlag: 42 },
+        futurePanelProp: 'keep-me',
+      },
+    ];
+    const rawLocked = JSON.stringify({
+      title: '斜切保留',
+      layoutHint: '1-panel diagonal page',
+      guidePanels: [
+        { label: '新格1', summary: '速度线冲击特写', visualNote: 'dutch angle, speedlines', x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
+      ],
+      anchors: [
+        {
+          kind: 'bubble',
+          label: '意识放射',
+          prompt: 'tail pointing down',
+          x: 0.5,
+          y: 0.22,
+          bubbleShape: 'double-strokes',
+          bubbleText: '不对…',
+          aiPromptTags: 'psychological double border bubble',
+          meta: { source: 'ai' },
+        },
+      ],
+    });
+
+    const parsedLocked = parseComicStoryboardResponse(rawLocked, {
+      dialogueMode: 'ai-bubble',
+      preserveExistingLayout: true,
+      existingGuidePanels,
+    });
+    const gp = parsedLocked.guidePanels[0] as Record<string, unknown>;
+    expect(gp.id).toBe('gp-locked-1');
+    expect(gp.label).toBe('新格1');
+    expect(gp.summary).toBe('速度线冲击特写');
+    expect(gp.visualNote).toBe('dutch angle, speedlines');
+    expect(gp.points).toEqual(poly);
+    expect(gp.bleed).toBe(true);
+    expect(gp.inset).toBe(true);
+    expect(gp.borderless).toBe(true);
+    expect(gp.speedlines).toBe(true);
+    expect(gp.fillColor).toBe('#6d7380');
+    expect(gp.meta).toEqual({ originTemplate: 'action-slash', extraFlag: 42 });
+    expect(gp.futurePanelProp).toBe('keep-me');
+
+    expect(parsedLocked.anchors[0].bubbleShape).toBe('double-strokes');
+    expect(parsedLocked.anchors[0].aiPromptTags).toBe('psychological double border bubble');
+    expect(parsedLocked.anchors[0].meta).toEqual({ source: 'ai' });
+
+    // 非锁定 AI 面板允许返回合法 points
+    const nonLocked = parseComicStoryboardResponse(JSON.stringify({
+      guidePanels: [
+        { label: 'AI斜格', summary: '自由多边形', x: 0.04, y: 0.04, width: 0.92, height: 0.5, points: poly },
+      ],
+      anchors: [
+        { kind: 'bubble', label: '尖刺', prompt: '', x: 0.4, y: 0.2, bubbleShape: 'harsh', bubbleText: '啊!' },
+      ],
+    }), { dialogueMode: 'ai-bubble', preserveExistingLayout: false });
+    expect(nonLocked.guidePanels[0].points).toEqual(poly);
+    expect(nonLocked.anchors[0].bubbleShape).toBe('harsh');
+
+    // clean-vector 档位下解析结果必须剔除全部气泡锚点
+    const cleanVector = parseComicStoryboardResponse(rawLocked, {
+      dialogueMode: 'clean-vector',
+      preserveExistingLayout: false,
+    });
+    expect(cleanVector.anchors.some(anchor => anchor.kind === 'bubble')).toBe(false);
   });
 });

@@ -16,7 +16,6 @@ import { handleArtistSampleRoute } from './routes/artistSampleRoutes';
 import { handlePromptLibraryCoverRoute } from './routes/promptLibraryCoverRoutes';
 import { handleStyleRollRoute } from './routes/styleRollRoutes';
 import { handleComicBookshelfRoute } from './routes/comicBookshelfRoutes';
-import { handleComicAssetRoute } from './routes/comicAssetRoutes';
 import { handlePromptLibraryLinkRoute } from './routes/promptLibraryLinkRoutes';
 import { handleAppearancePresetRoute } from './routes/appearancePresetRoutes';
 import { handleChainFolderRoute } from './routes/chainFolderRoutes';
@@ -254,9 +253,6 @@ export default {
 
       const comicBookshelfResult = await handleComicBookshelfRoute(routeContext);
       if (comicBookshelfResult) return comicBookshelfResult;
-
-      const comicAssetResult = await handleComicAssetRoute(routeContext);
-      if (comicAssetResult) return comicAssetResult;
 
       const keyVaultResult = await handleNaiKeyVaultRoute(routeContext);
       if (keyVaultResult) return keyVaultResult;

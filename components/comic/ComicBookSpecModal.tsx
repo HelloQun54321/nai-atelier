@@ -7,13 +7,11 @@ import { COMIC_PAPER_PRESETS } from '../../services/comic/comicGeometry';
 import type {
   ComicBookSpec,
   ComicPaperPreset,
-  ComicColorMode,
-  ComicCreationMode,
   ComicDialogueMode,
   ComicReadingDirection,
 } from '../../services/comic/comicTypes';
 import { CloseButton, SegmentedControl, ToolbarButton } from '../DesignSystem';
-import { SETTINGS_INPUT_CLASS, SettingsDisclosure, SettingsSelect } from '../SettingsUI';
+import { SETTINGS_INPUT_CLASS, SettingsDisclosure } from '../SettingsUI';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
 
@@ -166,7 +164,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
     updateSpec({ [field]: next, paperPresetId: 'custom' } as Partial<ComicBookSpec>);
   };
 
-  const isWhiteBackground = spec.backgroundColor.toLowerCase() !== '#0f172a';
   const marginSummary = t('边距 {0}%', [marginXPct]);
   const gutterSummary = spec.gutterLinked
     ? t('格距 {0}px', [spec.gutterX])
@@ -175,7 +172,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
   // 展开态只保留标题，折叠态才展示摘要，避免标题行重复信息
   const detailsSummary = detailsOpen
     ? t('原稿版式细节')
-    : `${t('原稿版式细节')} · ${layoutSummary} · ${isWhiteBackground ? t('白底') : t('黑底')}`;
+    : `${t('原稿版式细节')} · ${layoutSummary}`;
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== 'Enter') return;
@@ -273,72 +270,21 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
             </div>
           </div>
 
-          {mode === 'create' && (
-            <label className="block">
-              <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('气泡方式')}</span>
-              <SettingsSelect
-                containerClassName="w-full"
-                aria-label={t('气泡方式')}
-                value={spec.dialogueMode}
-                onChange={e => updateSpec({ dialogueMode: e.target.value as ComicDialogueMode })}
-              >
-                <option value="clean-vector">{t('不画气泡，我后期加')}</option>
-                <option value="empty-bubble">{t('AI 画空泡，我填台词')}</option>
-                <option value="ai-text">{t('AI 直接画气泡和短台词')}</option>
-              </SettingsSelect>
-            </label>
-          )}
-
-          {mode === 'edit' && (
-          <div className="grid grid-cols-2 gap-3">
-            <div className="min-w-0 space-y-1">
-              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('创作模式')}</span>
-              <SegmentedControl<ComicCreationMode>
-                mode="buttons"
-                size="sm"
-                ariaLabel={t('创作模式')}
-                value={spec.creationMode}
-                onChange={value => updateSpec({ creationMode: value })}
-                className="w-full [&>button]:min-w-0 [&>button]:flex-1"
-                options={[
-                  { value: 'manual', label: t('逐格') },
-                  { value: 'ai-page', label: t('AI 整页') },
-                ]}
-              />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('色彩模式')}</span>
-              <SegmentedControl<ComicColorMode>
-                mode="buttons"
-                size="sm"
-                ariaLabel={t('色彩模式')}
-                value={spec.colorMode}
-                onChange={value => updateSpec({ colorMode: value })}
-                className="w-full [&>button]:min-w-0 [&>button]:flex-1"
-                options={[
-                  {
-                    value: 'color',
-                    label: (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-tr from-rose-400 via-amber-300 to-sky-400 ring-1 ring-black/10" />
-                        <span>{t('全彩漫画')}</span>
-                      </span>
-                    ),
-                  },
-                  {
-                    value: 'monochrome',
-                    label: (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span aria-hidden="true" className="h-3 w-3 flex-none rounded-full bg-gradient-to-r from-gray-900 from-50% to-white to-50% ring-1 ring-gray-400" />
-                        <span>{t('黑白网点漫')}</span>
-                      </span>
-                    ),
-                  },
-                ]}
-              />
-            </div>
+          <div className="space-y-1">
+            <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('气泡方式')}</span>
+            <SegmentedControl<ComicDialogueMode>
+              mode="buttons"
+              size="sm"
+              ariaLabel={t('气泡方式')}
+              value={spec.dialogueMode === 'ai-bubble' ? 'ai-bubble' : 'clean-vector'}
+              onChange={value => updateSpec({ dialogueMode: value })}
+              className="w-full [&>button]:min-w-0 [&>button]:flex-1"
+              options={[
+                { value: 'clean-vector', label: t('后期加气泡') },
+                { value: 'ai-bubble', label: t('AI 出气泡') },
+              ]}
+            />
           </div>
-          )}
 
           {mode === 'edit' && (
           <SettingsDisclosure
@@ -510,49 +456,32 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
                 />
               </div>
 
-              {/* 默认框线与页面底色 */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <label className="space-y-1">
-                  <span className="flex items-center justify-between text-micro font-medium text-gray-600 dark:text-gray-300">
-                    <span>{t('默认框线')}</span>
-                    <span className="font-mono tabular-nums text-gray-400">{spec.borderWidth}px</span>
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="range"
-                      aria-label={t('默认框线粗细')}
-                      min={0}
-                      max={6}
-                      step={0.5}
-                      value={spec.borderWidth}
-                      onChange={e => updateSpec({ borderWidth: Number(e.target.value) })}
-                      className="min-w-0 flex-1 accent-indigo-600"
-                    />
-                    <input
-                      type="color"
-                      aria-label={t('默认框线颜色')}
-                      value={spec.borderColor}
-                      onChange={e => updateSpec({ borderColor: e.target.value })}
-                      className="h-6 w-6 flex-none cursor-pointer rounded-md border border-gray-300 bg-transparent p-0.5 dark:border-gray-700"
-                    />
-                  </div>
-                </label>
-                <div className="space-y-1">
-                  <span className="block text-micro font-medium text-gray-600 dark:text-gray-300">{t('页面底色')}</span>
-                  <SegmentedControl<'#ffffff' | '#0f172a'>
-                    mode="buttons"
-                    size="sm"
-                    ariaLabel={t('页面底色')}
-                    value={isWhiteBackground ? '#ffffff' : '#0f172a'}
-                    onChange={bg => updateSpec({ backgroundColor: bg })}
-                    className="w-full [&>button]:min-w-0 [&>button]:flex-1"
-                    options={[
-                      { value: '#ffffff', label: t('白底') },
-                      { value: '#0f172a', label: t('黑底') },
-                    ]}
+              {/* 默认框线 */}
+              <label className="block space-y-1">
+                <span className="flex items-center justify-between text-micro font-medium text-gray-600 dark:text-gray-300">
+                  <span>{t('默认框线')}</span>
+                  <span className="font-mono tabular-nums text-gray-400">{spec.borderWidth}px</span>
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="range"
+                    aria-label={t('默认框线粗细')}
+                    min={0}
+                    max={6}
+                    step={0.5}
+                    value={spec.borderWidth}
+                    onChange={e => updateSpec({ borderWidth: Number(e.target.value) })}
+                    className="min-w-0 flex-1 accent-indigo-600"
+                  />
+                  <input
+                    type="color"
+                    aria-label={t('默认框线颜色')}
+                    value={spec.borderColor}
+                    onChange={e => updateSpec({ borderColor: e.target.value })}
+                    className="h-6 w-6 flex-none cursor-pointer rounded-md border border-gray-300 bg-transparent p-0.5 dark:border-gray-700"
                   />
                 </div>
-              </div>
+              </label>
 
               {/* 默认气泡文字 */}
               <div className="space-y-1">
@@ -571,20 +500,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
                 />
               </div>
 
-              {/* 对白与气泡策略 */}
-              <label className="block">
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('气泡方式')}</span>
-                <SettingsSelect
-                  containerClassName="w-full"
-                  aria-label={t('气泡方式')}
-                  value={spec.dialogueMode}
-                  onChange={e => updateSpec({ dialogueMode: e.target.value as ComicDialogueMode })}
-                >
-                  <option value="clean-vector">{t('不画气泡，我后期加')}</option>
-                  <option value="empty-bubble">{t('AI 画空泡，我填台词')}</option>
-                  <option value="ai-text">{t('AI 直接画气泡和短台词')}</option>
-                </SettingsSelect>
-              </label>
             </div>
           </SettingsDisclosure>
           )}

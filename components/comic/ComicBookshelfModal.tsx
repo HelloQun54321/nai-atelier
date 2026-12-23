@@ -153,9 +153,6 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
 
   if (!open || !selectedBook) return null;
 
-  // 页面与作品默认创作模式不一致时，才在页卡上显示紧凑例外角标。
-  const defaultCreationMode = selectedBook.spec?.creationMode ?? selectedBook.pages[0]?.creationMode ?? 'manual';
-
   const submitCreateBook = () => {
     const clean = newBookTitle.trim();
     if (!clean) return;
@@ -464,7 +461,6 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
               <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3 lg:grid-cols-4">
                 {selectedBook.pages.map((page, index) => {
                   const isCurrent = selectedBook.id === activeBookId && page.id === activePageId;
-                  const isModeException = page.creationMode !== defaultCreationMode;
                   return (
                     <div
                       key={page.id}
@@ -485,12 +481,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                         className="relative aspect-[3/4] w-full overflow-hidden bg-gray-100 ring-1 ring-inset ring-black/5 dark:bg-gray-900 dark:ring-white/10"
                       >
                         <PageThumbnail page={page} />
-                        {isModeException && (
-                          <span className="absolute top-2 right-2 rounded-md bg-gray-100/95 px-1.5 py-0.5 text-micro font-semibold text-gray-600 ring-1 ring-gray-200/80 backdrop-blur-xs dark:bg-gray-900/90 dark:text-gray-300 dark:ring-gray-700/80">
-                            {page.creationMode === 'ai-page' ? t('AI 整页') : t('逐格')}
-                          </span>
-                        )}
-                        {page.creationMode === 'manual' && page.panels.some(panel => panel.image?.url) && (
+                        {page.panels.some(panel => panel.image?.url) && (
                           <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded-md bg-white/90 px-1.5 py-0.5 text-micro font-bold tabular-nums text-indigo-600 ring-1 ring-black/5 backdrop-blur-xs dark:bg-gray-900/90 dark:text-indigo-300">
                             {`${page.panels.filter(panel => panel.image?.url).length}/${page.panels.length}`}
                           </span>

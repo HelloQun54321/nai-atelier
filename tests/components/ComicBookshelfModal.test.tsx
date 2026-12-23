@@ -5,27 +5,24 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { ComicBookshelfModal } from '../../components/comic/ComicBookshelfModal';
 import { buildDefaultComicBookSpec, createComicBook } from '../../services/comic/comicBookshelf';
 import { createInitialComicDraft } from '../../services/comic/comicGeometry';
-import type { ComicCreationMode } from '../../services/comic/comicTypes';
 
-const makePage = (id: string, title: string, creationMode: ComicCreationMode = 'manual') => {
+const makePage = (id: string, title: string) => {
   const page = createInitialComicDraft('classic-4-121');
   page.id = id;
   page.title = title;
-  page.creationMode = creationMode;
   return page;
 };
 
 const makeBooks = () => {
   const manualSpec = buildDefaultComicBookSpec('manga-portrait');
-  const aiSpec = { ...buildDefaultComicBookSpec('manga-portrait'), creationMode: 'ai-page' as const };
   const bookA = createComicBook('雨夜车站', [
-    makePage('page-1', '第一页', 'manual'),
-    makePage('page-2', '第二页', 'ai-page'),
-    makePage('page-3', '第三页', 'manual'),
+    makePage('page-1', '第一页'),
+    makePage('page-2', '第二页'),
+    makePage('page-3', '第三页'),
   ], { id: 'book-a', spec: manualSpec });
   const bookB = createComicBook('星海日常', [
-    makePage('page-4', '手动页', 'manual'),
-  ], { id: 'book-b', spec: aiSpec });
+    makePage('page-4', '手动页'),
+  ], { id: 'book-b', spec: buildDefaultComicBookSpec('manga-portrait') });
   return { bookA, bookB };
 };
 
@@ -112,16 +109,15 @@ describe('ComicBookshelfModal 书架层级与页卡体验', () => {
     expect(screen.getByRole('button', { name: '删除作品 星海日常' })).toBeTruthy();
   });
 
-  it('同模式页卡不渲染手动逐格角标，异模式页卡显示例外角标且不渲染压图当前编辑胶囊', () => {
+  it('页卡不再渲染逐格/AI 整页模式角标，也不渲染压图当前编辑胶囊', () => {
     const { props, bookB, rerender } = renderModal();
     expect(screen.queryByText('手动逐格')).toBeNull();
     expect(screen.queryByText('逐格')).toBeNull();
-    expect(screen.getAllByText('AI 整页')).toHaveLength(1);
+    expect(screen.queryByText('AI 整页')).toBeNull();
     expect(screen.queryByText('当前编辑')).toBeNull();
 
-    // 默认 AI 整页的作品中，手动页改为显示「逐格」例外角标
     rerender(<ComicBookshelfModal {...props} activeBookId={bookB.id} activePageId="page-4" />);
-    expect(screen.getAllByText('逐格')).toHaveLength(1);
+    expect(screen.queryByText('逐格')).toBeNull();
     expect(screen.queryByText('AI 整页')).toBeNull();
     expect(screen.queryByText('当前编辑')).toBeNull();
   });

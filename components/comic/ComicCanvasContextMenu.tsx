@@ -1,21 +1,12 @@
 import React from 'react';
 import { Copy, Image as ImageIcon, Layers, Maximize2, MessageCircle, RotateCcw, Scissors, Trash2, Upload } from 'lucide-react';
 import { t } from '../../services/i18n';
-import type {
-  ComicAiGuidePanel,
-  ComicCreationMode,
-  ComicPanel,
-  ComicSelection,
-  ComicTool,
-} from '../../services/comic/comicTypes';
+import type { ComicPanel, ComicTool } from '../../services/comic/comicTypes';
 
-/** 轻量化右键快捷菜单：围绕选定画格/引导格与高频画布操作提供就手动作。 */
+/** 轻量化右键快捷菜单：围绕选定画格与高频画布操作提供就手动作。 */
 export const ComicCanvasContextMenu: React.FC<{
   contextMenu: { x: number; y: number };
-  creationMode: ComicCreationMode;
-  selection: ComicSelection;
   selectedPanel?: ComicPanel;
-  selectedGuidePanel?: ComicAiGuidePanel;
   canUndo?: boolean;
   canRedo?: boolean;
   onClose: () => void;
@@ -27,20 +18,13 @@ export const ComicCanvasContextMenu: React.FC<{
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
   onDuplicatePanel?: (panelId: string) => void;
   onDeletePanel?: (panelId: string) => void;
-  onToggleGuidePanelFlag?: (guideId: string, flag: 'inset' | 'borderless' | 'bleed') => void;
-  onDuplicateGuidePanel?: (guideId: string) => void;
-  onDeleteGuidePanel?: (guideId: string) => void;
-  onToggleLayersDrawer?: () => void;
   onZoomFit: () => void;
   onZoomChange: (nextZoom: number) => void;
   onUndo?: () => void;
   onRedo?: () => void;
 }> = ({
   contextMenu,
-  creationMode,
-  selection,
   selectedPanel,
-  selectedGuidePanel,
   canUndo,
   canRedo,
   onClose,
@@ -52,10 +36,6 @@ export const ComicCanvasContextMenu: React.FC<{
   onBringPanelOrder,
   onDuplicatePanel,
   onDeletePanel,
-  onToggleGuidePanelFlag,
-  onDuplicateGuidePanel,
-  onDeleteGuidePanel,
-  onToggleLayersDrawer,
   onZoomFit,
   onZoomChange,
   onUndo,
@@ -72,7 +52,7 @@ export const ComicCanvasContextMenu: React.FC<{
     }}
     className="appearance-panel appearance-popover fixed z-[2101] min-w-48 rounded-xl border border-gray-200 bg-white p-1.5 text-xs shadow-xl dark:border-gray-800 dark:bg-gray-900"
   >
-    {creationMode === 'manual' && selection?.kind === 'panel' && selectedPanel && (
+    {selectedPanel && (
       <>
         <div className="px-2 py-1 text-micro font-semibold text-gray-400">
           {selectedPanel.name}
@@ -116,7 +96,7 @@ export const ComicCanvasContextMenu: React.FC<{
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Layers className="h-3.5 w-3.5 text-amber-500" />
-            <span>{selectedPanel.inset ? t('恢复为普通分镜格') : t('转为画中画')}</span>
+            <span>{selectedPanel.inset ? t('取消叠框') : t('叠框')}</span>
           </button>
         )}
         {onTogglePanelBorderless && (
@@ -130,7 +110,7 @@ export const ComicCanvasContextMenu: React.FC<{
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Maximize2 className="h-3.5 w-3.5 text-indigo-500" />
-            <span>{selectedPanel.borderWidth === 0 ? t('恢复黑色边框') : t('切换无边框效果')}</span>
+            <span>{selectedPanel.borderWidth === 0 ? t('恢复边框') : t('无边框')}</span>
           </button>
         )}
         {onSelectTool && (
@@ -158,7 +138,7 @@ export const ComicCanvasContextMenu: React.FC<{
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Layers className="h-3.5 w-3.5 text-gray-500" />
-            <span>{t('画中画置顶')}</span>
+            <span>{t('置于顶层')}</span>
           </button>
         )}
         {onDuplicatePanel && (
@@ -193,97 +173,6 @@ export const ComicCanvasContextMenu: React.FC<{
       </>
     )}
 
-    {creationMode === 'ai-page' && selectedGuidePanel && (
-      <>
-        <div className="px-2 py-1 text-micro font-semibold text-gray-400">
-          {selectedGuidePanel.label}
-        </div>
-        {onToggleGuidePanelFlag && (
-          <>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onToggleGuidePanelFlag(selectedGuidePanel.id, 'inset');
-                onClose();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
-            >
-              <Layers className="h-3.5 w-3.5 text-amber-500" />
-              <span>{selectedGuidePanel.inset ? t('取消画中画') : t('转为画中画')}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onToggleGuidePanelFlag(selectedGuidePanel.id, 'borderless');
-                onClose();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
-            >
-              <Maximize2 className="h-3.5 w-3.5 text-indigo-500" />
-              <span>{selectedGuidePanel.borderless ? t('恢复分镜格黑边框') : t('切换无边框分镜格')}</span>
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onToggleGuidePanelFlag(selectedGuidePanel.id, 'bleed');
-                onClose();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
-            >
-              <Maximize2 className="h-3.5 w-3.5 text-gray-500" />
-              <span>{selectedGuidePanel.bleed ? t('取消超出页边') : t('设为超出页边')}</span>
-            </button>
-          </>
-        )}
-        {onSelectTool && (
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onSelectTool('slice');
-              onClose();
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
-          >
-            <Scissors className="h-3.5 w-3.5 text-indigo-500" />
-            <span>{t('切分分镜格')}</span>
-          </button>
-        )}
-        {onDuplicateGuidePanel && (
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onDuplicateGuidePanel(selectedGuidePanel.id);
-              onClose();
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
-          >
-            <Copy className="h-3.5 w-3.5 text-gray-500" />
-            <span>{t('复制分镜格')}</span>
-          </button>
-        )}
-        {onDeleteGuidePanel && (
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              onDeleteGuidePanel(selectedGuidePanel.id);
-              onClose();
-            }}
-            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>{t('删除分镜格')}</span>
-          </button>
-        )}
-        <div className="my-1 border-t border-gray-200/80 dark:border-gray-800/80" />
-      </>
-    )}
-
     {onSelectTool && (
       <button
         type="button"
@@ -296,20 +185,6 @@ export const ComicCanvasContextMenu: React.FC<{
       >
         <MessageCircle className="h-3.5 w-3.5 text-indigo-500" />
         <span>{t('添加气泡')}</span>
-      </button>
-    )}
-    {onToggleLayersDrawer && (
-      <button
-        type="button"
-        role="menuitem"
-        onClick={() => {
-          onToggleLayersDrawer();
-          onClose();
-        }}
-        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
-      >
-        <Layers className="h-3.5 w-3.5 text-gray-500" />
-        <span>{t('图层与叠图')}</span>
       </button>
     )}
     <button

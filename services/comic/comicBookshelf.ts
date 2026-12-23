@@ -1,5 +1,9 @@
 import type { ComicBookSpec, ComicPageDraft, ComicStudioPreferences } from './comicTypes';
-import { COMIC_PAPER_PRESETS } from './comicGeometry';
+import {
+  COMIC_PAPER_PRESETS,
+  normalizeComicCreationMode,
+  normalizeComicDialogueMode,
+} from './comicGeometry';
 import { DEFAULT_COMIC_PREFERENCES, resolveDraftGutters, resolveDraftMargins, resolveReadingDirection } from './comicPreferences';
 
 export const COMIC_BOOK_KEY_PREFIX = 'comic_book_v1:';
@@ -193,12 +197,11 @@ export const getPaperPresetWritingDefaults = (
   return { readingDirection, defaultBubbleWritingMode };
 };
 
-/** 构建新建作品时的默认原稿规格（版式按画幅匹配，兼容偏好中的创作/色彩/对白模式覆盖）。 */
+/** 构建新建作品时的默认原稿规格（版式按画幅匹配，兼容偏好中的气泡方式覆盖；不再强推色彩模式）。 */
 export const buildDefaultComicBookSpec = (
   paperPresetId = 'manga-portrait',
   prefs?: Partial<ComicStudioPreferences> & {
     creationMode?: ComicBookSpec['creationMode'];
-    colorMode?: ComicBookSpec['colorMode'];
     dialogueMode?: ComicBookSpec['dialogueMode'];
   },
 ): ComicBookSpec => {
@@ -208,9 +211,8 @@ export const buildDefaultComicBookSpec = (
     paperPresetId: preset.id,
     width: preset.width,
     height: preset.height,
-    creationMode: prefs?.creationMode ?? 'manual',
-    colorMode: prefs?.colorMode ?? 'color',
-    dialogueMode: prefs?.dialogueMode ?? 'clean-vector',
+    creationMode: 'manual',
+    dialogueMode: normalizeComicDialogueMode(prefs?.dialogueMode),
     readingDirection: layout.readingDirection,
     marginX: layout.marginX,
     marginY: layout.marginY,
@@ -238,6 +240,9 @@ export const extractComicBookSpec = (
     return {
       ...base,
       ...book.spec,
+      creationMode: normalizeComicCreationMode(book.spec.creationMode),
+      dialogueMode: normalizeComicDialogueMode(book.spec.dialogueMode),
+      ...(book.spec.colorMode ? { colorMode: book.spec.colorMode } : {}),
     };
   }
   if (!page) return base;
@@ -249,9 +254,9 @@ export const extractComicBookSpec = (
     paperPresetId: page.paperPresetId || base.paperPresetId,
     width: page.width || base.width,
     height: page.height || base.height,
-    creationMode: page.creationMode || base.creationMode,
-    colorMode: page.colorMode || base.colorMode,
-    dialogueMode: page.dialogueMode || base.dialogueMode,
+    creationMode: normalizeComicCreationMode(page.creationMode),
+    dialogueMode: normalizeComicDialogueMode(page.dialogueMode),
+    ...(page.colorMode ? { colorMode: page.colorMode } : {}),
     readingDirection: resolveReadingDirection(page, merged),
     marginX,
     marginY,

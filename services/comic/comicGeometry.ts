@@ -17,6 +17,8 @@ import type {
   ComicAiGuidePanel,
   ComicAiPagePlan,
   ComicBookSpec,
+  ComicCreationMode,
+  ComicDialogueMode,
   ComicLayerState,
   ComicNewPageLayout,
   ComicPageDraft,
@@ -52,6 +54,13 @@ export const createDefaultLayers = (): ComicLayerState => ({
   bubbles: { visible: true, locked: false, order: 2 },
   stickers: { visible: true, locked: false, order: 3 },
 });
+
+/** 2 档气泡方式归一化：历史 `empty-bubble` / `ai-text` 统一迁移为 `ai-bubble`。 */
+export const normalizeComicDialogueMode = (raw: unknown): ComicDialogueMode =>
+  (raw === 'ai-bubble' || raw === 'empty-bubble' || raw === 'ai-text' ? 'ai-bubble' : 'clean-vector');
+
+/** 历史 `ai-page` 创作模式统一按单画布分格模式加载。 */
+export const normalizeComicCreationMode = (_raw: unknown): ComicCreationMode => 'manual';
 
 export type ComicTemplateScope = 'full' | 'left' | 'right' | 'top' | 'bottom';
 
@@ -222,7 +231,7 @@ export const createSingleFramePanel = (
     zIndex: 1,
     borderColor: options?.borderColor || '#111827',
     borderWidth: options?.borderWidth ?? 3,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#ffffff',
     prompt: '',
     negativePrompt: '',
     anchors: [],
@@ -368,7 +377,6 @@ export const createInitialComicDraft = (
     readingDirection: merged.readingDirection,
     creationMode: 'manual',
     dialogueMode: 'clean-vector',
-    colorMode: 'color',
     v5Model: 'nai-diffusion-5-full',
     globalBasePrompt: '',
     globalNegativePrompt: '',
@@ -445,16 +453,16 @@ export const createComicDraftFromSpec = (
     paperPresetId,
     width,
     height,
-    backgroundColor: spec.backgroundColor,
+    backgroundColor: spec.backgroundColor || '#ffffff',
     gutterPx,
     gutterX,
     gutterY,
     marginX,
     marginY,
     readingDirection: spec.readingDirection,
-    creationMode: spec.creationMode,
-    dialogueMode: spec.dialogueMode,
-    colorMode: spec.colorMode,
+    creationMode: normalizeComicCreationMode(spec.creationMode),
+    dialogueMode: normalizeComicDialogueMode(spec.dialogueMode),
+    ...(spec.colorMode ? { colorMode: spec.colorMode } : {}),
     v5Model: 'nai-diffusion-5-full',
     ...(spec.styleChainId ? { styleChainId: spec.styleChainId } : {}),
     globalBasePrompt: spec.globalBasePrompt || '',
@@ -759,6 +767,21 @@ export const pointInPolygon = (point: ComicPoint, polygon: ComicPoint[]): boolea
   return inside;
 };
 
+/**
+ * 将页面归一化坐标还原为分镜格未旋转局部坐标（归一化量纲，与 hitTestPanel 同源）。
+ * 旋转中心取归一化包围盒中心并传入页面纵横比，避免像素/归一化量纲混用。
+ */
+export const toPanelLocalPoint = (
+  point: ComicPoint,
+  panel: Pick<ComicPanel, 'points' | 'rotation'>,
+  pageWidth: number,
+  pageHeight: number,
+): ComicPoint => {
+  if (!panel.rotation || !panel.points.length) return point;
+  const bounds = getPanelBoundingBox(panel.points, 1, 1);
+  return rotatePointAround(point, { x: bounds.cx, y: bounds.cy }, -panel.rotation, pageWidth / pageHeight);
+};
+
 export const hitTestPanel = (
   point: ComicPoint,
   panel: ComicPanel,
@@ -767,8 +790,7 @@ export const hitTestPanel = (
 ): boolean => {
   if (!panel.points.length) return false;
   if (!panel.rotation) return pointInPolygon(point, panel.points);
-  const bounds = getPanelBoundingBox(panel.points, 1, 1);
-  const unrotated = rotatePointAround(point, { x: bounds.cx, y: bounds.cy }, -panel.rotation, pageWidth / pageHeight);
+  const unrotated = toPanelLocalPoint(point, panel, pageWidth, pageHeight);
   return pointInPolygon(unrotated, panel.points);
 };
 

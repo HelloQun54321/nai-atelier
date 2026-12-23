@@ -38,7 +38,7 @@ const makePanel = (name: string, points: ComicPoint[], zIndex: number): ComicPan
   zIndex,
   borderColor: '#111827',
   borderWidth: 3,
-  backgroundColor: '#f8fafc',
+  backgroundColor: '#ffffff',
   prompt: '',
   negativePrompt: '',
   anchors: [],

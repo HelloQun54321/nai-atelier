@@ -1,4 +1,12 @@
-import { createDefaultLayers, createInitialAiPagePlan, createInitialComicDraft } from './comicGeometry';
+import { createUuid } from '../id';
+import {
+  createDefaultLayers,
+  createInitialAiPagePlan,
+  createInitialComicDraft,
+  normalizeComicCreationMode,
+  normalizeComicDialogueMode,
+  rectToPolygon,
+} from './comicGeometry';
 import { syncComicLayerStack } from './comicLayers';
 import type { ComicAiPagePlan, ComicAiZoneSplitMode, ComicPageDraft } from './comicTypes';
 
@@ -108,13 +116,57 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
     ? raw.v5Model
     : 'nai-diffusion-5-full';
 
-  const normalizedPanels: ComicPageDraft['panels'] = Array.isArray(raw.panels)
+  const rawPanels: ComicPageDraft['panels'] = Array.isArray(raw.panels)
     ? preserveObjectItems<ComicPageDraft['panels'][number]>(raw.panels).map(panel => (
       isRecord(panel) && Array.isArray(panel.anchors)
         ? { ...panel, anchors: preserveObjectItems<ComicPageDraft['panels'][number]['anchors'][number]>(panel.anchors) }
         : panel
     ))
     : fallback.panels;
+
+  // 历史 AI 整页草稿迁移：统一按单画布分格模式加载；若旧页无 panels 但保留整页成图，自动迁成 1 个满页大格避免丢图。
+  let normalizedPanels: ComicPageDraft['panels'] = rawPanels;
+  const legacyAiImage = isRecord(raw.aiPage)
+    ? (isRecord(raw.aiPage.generatedPageImage) ? raw.aiPage.generatedPageImage : null)
+    : null;
+  if (
+    raw.creationMode === 'ai-page'
+    && rawPanels.length === 0
+    && legacyAiImage
+    && typeof legacyAiImage.url === 'string'
+    && legacyAiImage.url
+  ) {
+    const imgW = Number(legacyAiImage.width);
+    const imgH = Number(legacyAiImage.height);
+    normalizedPanels = [
+      {
+        id: createUuid(),
+        name: 'AI 整页原稿',
+        points: rectToPolygon(0, 0, 1, 1),
+        rotation: 0,
+        zIndex: 1,
+        borderColor: '#111827',
+        borderWidth: 0,
+        backgroundColor: '#ffffff',
+        bleed: true,
+        prompt: '',
+        negativePrompt: '',
+        anchors: [],
+        useCoords: false,
+        image: {
+          url: legacyAiImage.url,
+          ...(typeof legacyAiImage.historyId === 'string' && legacyAiImage.historyId
+            ? { historyId: legacyAiImage.historyId }
+            : {}),
+          ...(Number.isFinite(imgW) && imgW > 0 ? { width: Math.round(imgW) } : {}),
+          ...(Number.isFinite(imgH) && imgH > 0 ? { height: Math.round(imgH) } : {}),
+          offsetX: 0,
+          offsetY: 0,
+          scale: 1,
+        },
+      },
+    ];
+  }
 
   return syncComicLayerStack({
     ...fallback,
@@ -126,16 +178,18 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
     paperPresetId: typeof raw.paperPresetId === 'string' ? raw.paperPresetId : fallback.paperPresetId,
     width: Number.isFinite(width) && width >= 256 && width <= 4096 ? Math.round(width) : fallback.width,
     height: Number.isFinite(height) && height >= 256 && height <= 4096 ? Math.round(height) : fallback.height,
-    backgroundColor: typeof raw.backgroundColor === 'string' ? raw.backgroundColor : fallback.backgroundColor,
+    backgroundColor: typeof raw.backgroundColor === 'string'
+      ? (raw.backgroundColor.toLowerCase() === '#f8fafc' ? '#ffffff' : raw.backgroundColor)
+      : fallback.backgroundColor,
     gutterPx: Number.isFinite(Number(raw.gutterPx)) ? Math.max(0, Math.min(64, Number(raw.gutterPx))) : fallback.gutterPx,
     ...(raw.gutterX !== undefined && Number.isFinite(Number(raw.gutterX)) ? { gutterX: Math.max(0, Math.min(64, Math.round(Number(raw.gutterX)))) } : {}),
     ...(raw.gutterY !== undefined && Number.isFinite(Number(raw.gutterY)) ? { gutterY: Math.max(0, Math.min(64, Math.round(Number(raw.gutterY)))) } : {}),
     ...(raw.marginX !== undefined && Number.isFinite(Number(raw.marginX)) ? { marginX: Math.round(Math.max(0, Math.min(0.2, Number(raw.marginX))) * 10000) / 10000 } : {}),
     ...(raw.marginY !== undefined && Number.isFinite(Number(raw.marginY)) ? { marginY: Math.round(Math.max(0, Math.min(0.2, Number(raw.marginY))) * 10000) / 10000 } : {}),
     ...(raw.readingDirection === 'rtl' || raw.readingDirection === 'ltr' ? { readingDirection: raw.readingDirection } : {}),
-    creationMode: raw.creationMode === 'ai-page' ? 'ai-page' : 'manual',
-    dialogueMode: raw.dialogueMode === 'empty-bubble' || raw.dialogueMode === 'ai-text' ? raw.dialogueMode : 'clean-vector',
-    colorMode: raw.colorMode === 'monochrome' ? 'monochrome' : 'color',
+    creationMode: normalizeComicCreationMode(raw.creationMode),
+    dialogueMode: normalizeComicDialogueMode(raw.dialogueMode),
+    colorMode: raw.colorMode === 'monochrome' || raw.colorMode === 'color' ? raw.colorMode : undefined,
     v5Model,
     styleChainId: typeof raw.styleChainId === 'string' ? raw.styleChainId : undefined,
     globalBasePrompt: typeof raw.globalBasePrompt === 'string' ? raw.globalBasePrompt : '',
