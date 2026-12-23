@@ -367,7 +367,7 @@ export const ComicCanvasAssistPopover: React.FC<ComicCanvasAssistPopoverProps> =
               />
             )}
             <ToggleRow
-              label={t('页边距边界锁（出血格除外）')}
+              label={t('页边距边界锁（超出页边的格除外）')}
               checked={preferences.constrainToMargins}
               onChange={v => onUpdatePreferences({ constrainToMargins: v })}
             />

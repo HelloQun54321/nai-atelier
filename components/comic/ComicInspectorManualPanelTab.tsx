@@ -49,6 +49,7 @@ import { AnchoredToolbarPopover, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import {
   ANCHOR_META,
   AnchorCharacterPicker,
+  AnchorLegend,
   BubbleAnchorEditor,
   comicStatusSummaryLabel,
   COMIC_FIELD_LABEL_CLASS,
@@ -238,6 +239,12 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const selectedAnchor = activePanel.anchors.find(a => a.id === selectedAnchorId) || activePanel.anchors[0];
   const emptyCount = draft.panels.filter(p => !p.image?.url).length;
   const canUndoClear = Boolean(clearedPromptBackup && clearedPromptBackup.panelId === activePanel.id);
+  const hasGeneratedImage = draft.panels.some(p => Boolean(p.image?.url));
+  const canGenerateActive = Boolean(draft.globalBasePrompt.trim() || activePanel.prompt.trim() || activePanel.anchors.length > 0);
+  const canGenerateBatch = Boolean(
+    draft.globalBasePrompt.trim()
+    || draft.panels.some(p => p.prompt.trim() || p.anchors.length > 0),
+  );
 
   const moveAnchorFromPointer = (event: React.PointerEvent<HTMLDivElement>, anchorId: string) => {
     const rect = anchorStageRef.current?.getBoundingClientRect();
@@ -427,14 +434,14 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           title={t('角色与场景')}
           meta={guard.activeCount > 0 ? (
             <span className={guard.level === 'hard-exceeded' ? 'text-red-600 dark:text-red-400' : guard.level === 'soft-warning' ? 'text-amber-600 dark:text-amber-400' : ''}>
-              {guard.activeCount}/{COMIC_ANCHOR_SOFT_LIMIT}
+              {t('已用 {0} / 建议 {1}', [guard.activeCount, COMIC_ANCHOR_SOFT_LIMIT])}
             </span>
           ) : undefined}
           actions={(
             <>
               <button
                 type="button"
-                aria-label={t('添加角色锚点')}
+                aria-label={t('添加角色定位')}
                 aria-expanded={characterPickerOpen}
                 disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                 onClick={() => setCharacterPickerOpen(open => !open)}
@@ -445,7 +452,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               </button>
               <button
                 type="button"
-                aria-label={t('添加场景或道具锚点')}
+                aria-label={t('添加场景定位')}
                 disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                 onClick={() => addAnchorToPanel(activePanel, 'scene')}
                 className={ANCHOR_ADD_BUTTON_CLASS}
@@ -456,7 +463,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               {draft.dialogueMode !== 'clean-vector' && (
                 <button
                   type="button"
-                  aria-label={t('添加气泡锚点')}
+                  aria-label={t('添加气泡定位')}
                   disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                   onClick={() => addAnchorToPanel(activePanel, 'bubble')}
                   className={ANCHOR_ADD_BUTTON_CLASS}
@@ -468,14 +475,15 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             </>
           )}
         >
+          {activePanel.anchors.length > 0 && <AnchorLegend />}
           {guard.level === 'soft-warning' && (
             <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-meta text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
-              {t('超过 12 个锚点，人物细节可能下降')}
+              {t('超过 12 个定位点，人物细节可能下降')}
             </p>
           )}
           {guard.level === 'hard-exceeded' && (
             <p className="rounded-lg bg-red-50 px-2.5 py-1.5 text-meta text-red-700 dark:bg-red-950/40 dark:text-red-300">
-              {t('超过 24 个锚点上限，请精简后再生成')}
+              {t('超过 24 个定位点上限，请精简后再生成')}
             </p>
           )}
 
@@ -536,7 +544,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                     <button
                       key={anchor.id}
                       type="button"
-                      aria-label={t('定位锚点 {0}', [anchor.label])}
+                      aria-label={t('定位点 {0}', [anchor.label])}
                       aria-pressed={selectedAnchor?.id === anchor.id}
                       onClick={e => {
                         e.stopPropagation();
@@ -567,7 +575,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                     >
                       <input
                         type="checkbox"
-                        aria-label={t('启用锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                        aria-label={t('启用定位点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                         checked={anchor.enabled}
                         onClick={e => e.stopPropagation()}
                         onChange={e => onUpdatePanel(activePanel.id, p => ({
@@ -582,7 +590,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                         type="button"
                         aria-expanded={isSelected}
                         aria-pressed={isSelected}
-                        aria-label={t('切换到锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                        aria-label={t('切换到定位点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                         onClick={() => {
                           setSelectedAnchorId(anchor.id);
                           if (anchor.kind === 'bubble') {
@@ -594,7 +602,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                         {anchor.label || t(ANCHOR_META[anchor.kind].label)}
                       </button>
                       <ComicMiniIconButton
-                        label={t('删除锚点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
+                        label={t('删除定位点 {0}：{1}', [idx + 1, anchor.label || t(ANCHOR_META[anchor.kind].label)])}
                         danger
                         onClick={e => {
                           e.stopPropagation();
@@ -603,7 +611,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                             anchors: p.anchors.filter(a => a.id !== anchor.id),
                           }), true);
                         }}
-                        className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                        className="opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:focus-visible:opacity-100"
                       >
                         <Trash2 />
                       </ComicMiniIconButton>
@@ -616,7 +624,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 <div className="space-y-2 rounded-xl border border-gray-200 bg-gray-50/60 p-3 dark:border-gray-800 dark:bg-gray-950/30">
                   <input
                     type="text"
-                    aria-label={t('锚点名称')}
+                    aria-label={t('定位点名称')}
                     value={selectedAnchor.label}
                     onChange={e => onUpdatePanel(activePanel.id, p => ({
                       ...p,
@@ -626,8 +634,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                     className={SETTINGS_INPUT_CLASS}
                   />
                   <ComicPromptField
-                    label={t('锚点提示词')}
-                    ariaLabel={`${selectedAnchor.label || t('本格锚点')} · ${t('提示词')}`}
+                    label={t('定位提示词')}
+                    ariaLabel={`${selectedAnchor.label || t('本格定位点')} · ${t('提示词')}`}
                     rows={2}
                     compact
                     libraryField={POSITIVE_LIBRARY_FIELD}
@@ -678,18 +686,19 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
         costLabel={formatGenerationCostLabel(estimatedCost, draft.v5Model)}
         generating={isGeneratingThis || batchGeneratingManual}
         progressText={batchProgressText || generationStageText || t('生成中…')}
-        disabled={anyGenerating || guard.level === 'hard-exceeded'}
+        disabled={anyGenerating || guard.level === 'hard-exceeded' || !canGenerateActive}
         onPrimary={() => onGeneratePanel(activePanel.id)}
         onStop={onCancelGeneration}
         statusSummary={comicStatusSummaryLabel(draft)}
         onClickStatusSummary={() => onSelectTab('style')}
-        warningText={estimatedCost > 0 ? t('{0}×{1} 超出免费规格', [resolution.width, resolution.height]) : undefined}
+        warningText={!canGenerateActive ? t('请先填写全页画风或本格画面描述') : estimatedCost > 0 ? t('{0}×{1} 超出免费规格', [resolution.width, resolution.height]) : undefined}
         secondary={draft.panels.length > 1 ? {
-          label: emptyCount > 0 ? t('余下 {0} 格', [emptyCount]) : t('全部重生'),
-          title: emptyCount > 0 ? t('依次生成余下 {0} 格', [emptyCount]) : t('依次重新生成全部 {0} 格', [draft.panels.length]),
-          disabled: anyGenerating,
+          label: emptyCount > 0 ? t('生成剩余 {0} 格', [emptyCount]) : t('全部重新生成'),
+          title: emptyCount > 0 ? t('依次生成剩余 {0} 格', [emptyCount]) : t('依次重新生成全部 {0} 格', [draft.panels.length]),
+          disabled: anyGenerating || !canGenerateBatch,
           onClick: onGenerateAllPanels,
         } : undefined}
+        nextAction={hasGeneratedImage ? { label: t('下一步：后期'), onClick: () => onSelectTab('layers') } : undefined}
       />
 
       {/* 当前格 ⋮ 菜单 */}
@@ -708,7 +717,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               onClick={() => { onTogglePanelOverlay(activePanel.id); setPanelMenuOpen(false); }}
             >
               <Layers aria-hidden="true" />
-              <span>{activePanel.inset ? t('取消叠加画框') : t('叠加画框')}</span>
+              <span>{activePanel.inset ? t('取消画中画') : t('画中画')}</span>
             </button>
           )}
           {onTogglePanelBorderless && (
@@ -729,7 +738,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 onClick={() => { onBringPanelOrder(activePanel.id, 'front'); setPanelMenuOpen(false); }}
               >
                 <ArrowUpToLine aria-hidden="true" />
-                <span>{t('置顶')}</span>
+                <span>{t('图层置顶')}</span>
               </button>
               <button
                 type="button"
@@ -737,7 +746,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 onClick={() => { onBringPanelOrder(activePanel.id, 'back'); setPanelMenuOpen(false); }}
               >
                 <ArrowDownToLine aria-hidden="true" />
-                <span>{t('置底')}</span>
+                <span>{t('图层置底')}</span>
               </button>
             </>
           )}

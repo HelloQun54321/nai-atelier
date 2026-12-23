@@ -9,12 +9,14 @@ import {
   MessageCircle,
   Plus,
   RotateCcw,
+  ScanSearch,
   Sparkles,
   Trash2,
   Type,
   Unlock,
 } from 'lucide-react';
 import { t } from '../../services/i18n';
+import { InlineSpinner } from '../DesignSystem';
 import {
   SETTINGS_TEXTAREA_CLASS,
   SettingsDisclosure,
@@ -33,6 +35,7 @@ import {
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
+import type { ComicBubbleCandidate } from '../../services/comic/comicBubbleDetector';
 import type {
   ComicBlendMode,
   ComicBubbleItem,
@@ -55,6 +58,7 @@ import {
 } from './ComicInspectorShared';
 import { ComicInspectorAssetLibrary, type ComicCustomAssetMetadataPatch } from './ComicInspectorAssetLibrary';
 import { ComicInspectorFontLibrary } from './ComicInspectorFontLibrary';
+import { ComicBubbleCandidatePanel } from './ComicBubbleCandidatePanel';
 
 interface ComicInspectorLayersTabProps {
   draft: ComicPageDraft;
@@ -64,6 +68,14 @@ interface ComicInspectorLayersTabProps {
   fontCatalog: ComicFontCatalogState;
   defaultFontId?: string | null;
   downloadingFontId: string | null;
+  bubbleCandidates?: ComicBubbleCandidate[] | null;
+  detectingBubbles?: boolean;
+  onAutoDetectWhiteBubbles?: () => void;
+  onToggleBubbleCandidate?: (id: string) => void;
+  onEditBubbleCandidateText?: (id: string, text: string) => void;
+  onBulkSelectBubbleCandidates?: (mode: 'all' | 'with-text' | 'none') => void;
+  onConfirmBubbleCandidates?: () => void;
+  onCancelBubbleCandidates?: () => void;
   onSelect: (selection: ComicSelection) => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
   onUpdateBubble: (id: string, updater: (item: ComicBubbleItem) => ComicBubbleItem, commit?: boolean) => void;
@@ -106,6 +118,14 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
   fontCatalog,
   defaultFontId = null,
   downloadingFontId,
+  bubbleCandidates,
+  detectingBubbles = false,
+  onAutoDetectWhiteBubbles,
+  onToggleBubbleCandidate,
+  onEditBubbleCandidateText,
+  onBulkSelectBubbleCandidates,
+  onConfirmBubbleCandidates,
+  onCancelBubbleCandidates,
   onSelect,
   onUpdateDraft,
   onUpdateBubble,
@@ -173,6 +193,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
     () => customAssets.filter(item => item.kind === 'bubble'),
     [customAssets],
   );
+  const hasAiPageImage = Boolean(draft.aiPage.generatedPageImage?.url);
 
   const updateLayerNodeProp = (layerId: string, updater: (node: ComicLayerNode) => ComicLayerNode, commit = true) => {
     onUpdateDraft(cur => {
@@ -254,7 +275,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 <button
                   type="button"
                   aria-label={t('添加图片')}
-                  title={t('导入透明底 PNG/WebP/SVG 等图片图层并自动入库')}
+                  title={t('导入透明底 PNG/WebP/SVG 等图片图层并自动存进素材库')}
                   onClick={() => quickImageInputRef.current?.click()}
                   className={QUICK_TILE_CLASS}
                 >
@@ -264,7 +285,40 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               </>
             )}
           </div>
+          {draft.creationMode === 'ai-page' && onAutoDetectWhiteBubbles && (
+            <div className="space-y-1">
+              <button
+                type="button"
+                data-appearance="control"
+                data-tone="neutral"
+                disabled={!hasAiPageImage || detectingBubbles}
+                onClick={onAutoDetectWhiteBubbles}
+                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-white px-2.5 text-meta font-semibold text-gray-700 transition-colors hover:border-indigo-300 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
+              >
+                {detectingBubbles ? <InlineSpinner className="!text-current" /> : <ScanSearch className="h-3.5 w-3.5 text-indigo-500" />}
+                <span>{detectingBubbles ? t('识别中…') : t('识别空白气泡')}</span>
+              </button>
+              {!hasAiPageImage && (
+                <p className="text-micro text-gray-400 dark:text-gray-500">{t('先生成画面后可识别空白气泡')}</p>
+              )}
+            </div>
+          )}
         </ComicInspectorSection>
+      )}
+
+      {bubbleCandidates && bubbleCandidates.length > 0
+        && onToggleBubbleCandidate && onEditBubbleCandidateText
+        && onBulkSelectBubbleCandidates && onConfirmBubbleCandidates && onCancelBubbleCandidates && (
+        <div className="px-4 pt-3">
+          <ComicBubbleCandidatePanel
+            bubbleCandidates={bubbleCandidates}
+            onToggleBubbleCandidate={onToggleBubbleCandidate}
+            onEditBubbleCandidateText={onEditBubbleCandidateText}
+            onBulkSelectBubbleCandidates={onBulkSelectBubbleCandidates}
+            onConfirmBubbleCandidates={onConfirmBubbleCandidates}
+            onCancelBubbleCandidates={onCancelBubbleCandidates}
+          />
+        </div>
       )}
 
       {/* 2. 选中叠加物的属性分区（紧跟在添加区下面，点选列表后第一眼可见） */}
@@ -449,7 +503,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, writingMode: i.writingMode === 'vertical' ? 'horizontal' : 'vertical' }), true)}
                   className="rounded-lg border border-gray-200 bg-white px-1.5 py-1 font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
                 >
-                  {selectedBubble.writingMode === 'vertical' ? t('竖排') : t('横排')}
+                  {selectedBubble.writingMode === 'vertical' ? t('改为横排') : t('改为竖排')}
                 </button>
                 <button
                   type="button"
@@ -485,7 +539,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                   onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, writingMode: i.writingMode === 'vertical' ? 'horizontal' : 'vertical' }), true)}
                   className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200"
                 >
-                  {selectedBubble.writingMode === 'vertical' ? t('排版：竖排') : t('排版：横排')}
+                  {selectedBubble.writingMode === 'vertical' ? t('改为横排') : t('改为竖排')}
                 </button>
                 <button
                   type="button"
@@ -673,7 +727,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
 
       {selectedText && (
         <ComicInspectorSection
-          title={t('当前效果文字')}
+          title={t('独立文字')}
           actions={(
             <ComicMiniIconButton
               label={t('删除文字')}
@@ -693,7 +747,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           />
           <div className="grid grid-cols-2 gap-1.5">
             <button type="button" data-appearance="control" data-tone="neutral" onClick={() => onUpdateText(selectedText.id, i => ({ ...i, writingMode: i.writingMode === 'vertical' ? 'horizontal' : 'vertical' }), true)} className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200">
-              {selectedText.writingMode === 'vertical' ? t('竖排') : t('横排')}
+              {selectedText.writingMode === 'vertical' ? t('改为横排') : t('改为竖排')}
             </button>
             <button type="button" data-appearance="control" data-tone="neutral" onClick={() => onUpdateText(selectedText.id, i => ({ ...i, bold: !i.bold }), true)} className="rounded-lg border border-gray-200 bg-white px-2 py-1 font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200">
               {selectedText.bold ? t('粗体：开') : t('粗体：关')}

@@ -111,7 +111,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                     </button>
                   )}
                   <ComicMiniIconButton
-                    label={t('移除缓存字体 {0}', [font.name])}
+                    label={t('从本机缓存移除 {0}', [font.name])}
                     danger
                     onClick={() => onDeleteFont(font.id)}
                   >

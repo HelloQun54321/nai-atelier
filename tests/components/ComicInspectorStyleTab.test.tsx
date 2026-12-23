@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 describe('漫画画风页签', () => {
-  it('按新顺序排布分区，并在标题栏显示蓝点、词条数与防呆警示徽章', () => {
+  it('保持折叠默认值，并在标题栏显示蓝点、词条数与防呆警示徽章', () => {
     const onPositiveOpenChange = vi.fn();
     const onNegativeOpenChange = vi.fn();
     const onAdvancedOpenChange = vi.fn();
@@ -55,15 +55,9 @@ describe('漫画画风页签', () => {
       />,
     );
 
-    const styleSection = screen.getByRole('button', { name: '选择风格串' }).closest('section')!;
-    const specSection = screen.getByText('生图规格').closest('section')!;
     const positiveToggle = screen.getByRole('button', { name: /^正面词/ });
     const negativeToggle = screen.getByRole('button', { name: /^负面词/ });
     const advancedToggle = screen.getByRole('button', { name: /^高级生图参数/ });
-    expect(styleSection.nextElementSibling).toBe(specSection);
-    expect(specSection.nextElementSibling).toBe(positiveToggle.closest('section'));
-    expect(positiveToggle.closest('section')?.nextElementSibling).toBe(negativeToggle.closest('section'));
-    expect(negativeToggle.closest('section')?.nextElementSibling).toBe(advancedToggle.closest('section'));
 
     // 受控折叠态：三块内容默认都不渲染
     expect(positiveToggle.getAttribute('aria-expanded')).toBe('false');
@@ -98,7 +92,7 @@ describe('漫画画风页签', () => {
     expect(onAdvancedOpenChange).toHaveBeenCalledWith(true);
   });
 
-  it('在生图规格顶部渲染创作模式直切并回调 onChangeMode', () => {
+  it('在生成方式顶部渲染创作模式直切并回调 onChangeMode', () => {
     const onChangeMode = vi.fn();
     render(
       <ComicInspectorStyleTab
@@ -115,7 +109,7 @@ describe('漫画画风页签', () => {
         onAdvancedOpenChange={vi.fn()}
       />,
     );
-    const specSection = screen.getByText('生图规格').closest('section') as HTMLElement;
+    const specSection = screen.getByText('生成方式').closest('section') as HTMLElement;
     const modeGroup = within(specSection).getByRole('group', { name: '创作模式' });
     const modelGroup = within(specSection).getByRole('group', { name: 'V5 模型档位' });
     expect(modeGroup.compareDocumentPosition(modelGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

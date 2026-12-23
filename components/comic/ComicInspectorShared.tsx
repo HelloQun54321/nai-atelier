@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Palette, Plus, Search, UserPlus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Palette, Plus, Search, UserPlus } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { CharacterDictionaryEntry } from '../../services/tagDictionary';
 import type { ComicCustomAsset } from '../../services/comic/comicAssets';
@@ -26,11 +26,30 @@ export const POSITIVE_LIBRARY_FIELD = { negative: false } as const;
 export const NEGATIVE_LIBRARY_FIELD = { negative: true } as const;
 
 export const ANCHOR_META: Record<ComicAnchorKind, { label: string; dotClass: string; badgeClass: string }> = {
-  character: { label: '角色', dotClass: 'bg-blue-600', badgeClass: 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300' },
-  scene: { label: '场景/道具', dotClass: 'bg-emerald-600', badgeClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' },
-  bubble: { label: '气泡点', dotClass: 'bg-amber-600', badgeClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' },
-  inset: { label: '特写叠框', dotClass: 'bg-purple-600', badgeClass: 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300' },
+  character: { label: '角色定位', dotClass: 'bg-blue-600', badgeClass: 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300' },
+  scene: { label: '场景定位', dotClass: 'bg-emerald-600', badgeClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' },
+  bubble: { label: '气泡定位', dotClass: 'bg-amber-600', badgeClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' },
+  inset: { label: '特写框', dotClass: 'bg-purple-600', badgeClass: 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300' },
 };
+
+export const ANCHOR_LEGEND: ReadonlyArray<{ kind: ComicAnchorKind; label: string }> = [
+  { kind: 'character', label: '角色' },
+  { kind: 'scene', label: '场景' },
+  { kind: 'bubble', label: '气泡' },
+  { kind: 'inset', label: '特写框' },
+];
+
+/** 角色 / 场景 / 气泡 / 特写框定位点的颜色图例。 */
+export const AnchorLegend: React.FC = () => (
+  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-micro text-gray-500 dark:text-gray-400">
+    {ANCHOR_LEGEND.map(item => (
+      <span key={item.kind} className="inline-flex items-center gap-1">
+        <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${ANCHOR_META[item.kind].dotClass}`} />
+        <span>{t(item.label)}</span>
+      </span>
+    ))}
+  </div>
+);
 
 export const STICKER_KINDS: Array<{ id: ComicStickerKind; label: string }> = [
   { id: 'speedlines', label: '速度线' },
@@ -246,9 +265,11 @@ export interface ComicGenerateBarProps {
   onStop?: () => void;
   /** 仅在扣费或超出免费规格时显示的警告行文字 */
   warningText?: string;
-  /** 极轻的只读状态回显（如 `逐格 · V5 High · 全彩`），点击跳回画风设置 */
+  /** 极轻的只读状态回显（如 `逐格 · V5 High · 全彩`），点击跳回设定设置 */
   statusSummary?: string;
   onClickStatusSummary?: () => void;
+  /** 有可继续后期加工的成图时显示的下一步入口 */
+  nextAction?: { label: string; onClick: () => void };
   className?: string;
 }
 
@@ -269,6 +290,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   warningText,
   statusSummary,
   onClickStatusSummary,
+  nextAction,
   className = '',
 }) => {
   const showCost = !generating && cost !== undefined && cost > 0;
@@ -278,18 +300,33 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
       {warningText && (
         <p className="mb-2 text-meta text-amber-600 dark:text-amber-400">{warningText}</p>
       )}
-      {statusSummary && (
-        onClickStatusSummary ? (
-          <button
-            type="button"
-            onClick={onClickStatusSummary}
-            className="mb-2 -ml-1 rounded px-1 py-0.5 text-micro tabular-nums text-gray-400 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-gray-500 dark:hover:text-indigo-400"
-          >
-            {statusSummary}
-          </button>
-        ) : (
-          <p className="mb-2 text-micro tabular-nums text-gray-400 dark:text-gray-500">{statusSummary}</p>
-        )
+      {(statusSummary || nextAction) && (
+        <div className="mb-2 flex items-center justify-between gap-2">
+          {statusSummary ? (
+            onClickStatusSummary ? (
+              <button
+                type="button"
+                onClick={onClickStatusSummary}
+                className="-ml-1 inline-flex min-w-0 items-center gap-0.5 rounded px-1 py-0.5 text-micro tabular-nums text-gray-400 underline decoration-dotted underline-offset-2 transition-colors hover:text-indigo-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-gray-500 dark:hover:text-indigo-400"
+              >
+                <span className="truncate">{statusSummary}</span>
+                <ChevronRight className="h-3 w-3 flex-none" aria-hidden="true" />
+              </button>
+            ) : (
+              <p className="truncate text-micro tabular-nums text-gray-400 dark:text-gray-500">{statusSummary}</p>
+            )
+          ) : <span />}
+          {nextAction && (
+            <button
+              type="button"
+              onClick={nextAction.onClick}
+              className="inline-flex flex-none items-center gap-0.5 rounded px-1 py-0.5 text-micro font-semibold text-indigo-600 transition-colors hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40 dark:text-indigo-300 dark:hover:text-indigo-200"
+            >
+              <span>{nextAction.label}</span>
+              <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       )}
       <div className="flex gap-2">
         {generating ? (
@@ -541,12 +578,12 @@ export const AnchorCharacterPicker: React.FC<{
       type="button"
       data-appearance="control"
       data-tone="neutral"
-      aria-label={t('直接新建空白角色锚点')}
+      aria-label={t('直接新建角色定位')}
       onClick={onAddBlank}
       className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-indigo-300 bg-indigo-50 px-2 py-1 text-meta font-semibold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/40 dark:text-indigo-300"
     >
       <Plus className="h-3 w-3" />
-      <span>{t('新建空白角色')}</span>
+      <span>{t('新建角色定位')}</span>
     </button>
     <div className="relative">
       <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-gray-400" />
@@ -636,7 +673,7 @@ export const BubbleAnchorEditor: React.FC<{
     <div className="space-y-1.5 rounded-lg border border-amber-200/80 bg-amber-50/40 p-2 dark:border-amber-900/50 dark:bg-amber-950/20">
       <div className="flex items-center justify-between gap-1">
         <span className="text-micro font-medium text-amber-800 dark:text-amber-200">
-          {t('画布气泡预览')}
+          {t('气泡预览')}
         </span>
         <button
           type="button"
@@ -646,7 +683,7 @@ export const BubbleAnchorEditor: React.FC<{
           }}
           className="flex-none rounded-md bg-amber-600 px-1.5 py-0.5 text-micro font-semibold text-white transition hover:bg-amber-500"
         >
-          {t('转正式气泡')}
+          {t('转为可编辑气泡')}
         </button>
       </div>
       <input

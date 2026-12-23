@@ -1306,7 +1306,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         const maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
         const created: ComicPanel = {
           id: createdId,
-          name: `叠加画框 ${current.panels.length + 1}`,
+          name: `画中画 ${current.panels.length + 1}`,
           points: points.map(pt => ({ x: pt.x, y: pt.y })),
           rotation: 0,
           zIndex: maxZ + 1,
@@ -1674,7 +1674,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         };
       }, true);
       if (limitReached) notify(t('已达单页分镜格上限'), 'error');
-      else notify(t('已沿切线斜切 {0} 个 AI 分镜引导格', [accepted.size]));
+      else notify(t('已沿切线斜切 {0} 个 AI 分镜格', [accepted.size]));
       return;
     }
 
@@ -2205,7 +2205,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }), true);
     notify(
       skippedCharacters > 0
-        ? t('已载入风格串「{0}」（已自动剔除 {1} 个独立角色槽）', [chain.name, skippedCharacters])
+        ? t('已载入风格串「{0}」（已自动剔除 {1} 个独立角色）', [chain.name, skippedCharacters])
         : t('已载入风格串「{0}」', [chain.name]),
     );
   }, [applyDraftChange, notify]);
@@ -3299,7 +3299,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const modelSuffix = modelName
         ? `（${modelName}${planned.creativeDirectUsed ? ` · ${t('破限')}` : ''}）`
         : '';
-      notify(t('AI 已编排 {0} 个引导格与 {1} 个空间锚点{2}', [nextGuides.length, nextAnchors.length, modelSuffix]));
+      notify(t('AI 已编排 {0} 个分镜格与 {1} 个定位点{2}', [nextGuides.length, nextAnchors.length, modelSuffix]));
       const result = {
         pageId: draft.id,
         model: planned.model,
@@ -3320,7 +3320,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleConvertBubbleAnchorsToVector = useCallback(() => {
     const bubbleAnchors = draft.aiPage.anchors.filter(a => a.enabled && a.kind === 'bubble');
     if (!bubbleAnchors.length) {
-      notify(t('当前没有可转换的气泡锚点'), 'error');
+      notify(t('当前没有可转换的气泡定位'), 'error');
       return;
     }
     const created: ComicBubbleItem[] = [];
@@ -3358,7 +3358,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       });
     }
     if (!created.length) {
-      notify(t('对应位置的气泡已存在于矢量层中'));
+      notify(t('该位置已有可编辑气泡'));
       return;
     }
     applyDraftChange(cur => ({
@@ -3366,7 +3366,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       bubbles: [...cur.bubbles, ...created],
     }), true);
     handleSelectWithTab({ kind: 'bubble', id: created[0].id });
-    notify(t('已将 {0} 个气泡锚点转为可编辑矢量气泡', [created.length]));
+    notify(t('已将 {0} 个气泡定位转为可编辑气泡', [created.length]));
   }, [applyDraftChange, assetLookup, defaultBubbleShape, defaultBubbleWritingMode, draft.aiPage.anchors, draft.bubbles, draft.height, draft.width, handleSelectWithTab, notify, preferredMangaFontId]);
 
   const handleConvertSingleAnchorBubbleToVector = useCallback((
@@ -3451,7 +3451,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     nextZoneMap: Partial<Record<'0' | '1', { url: string; historyId?: string; width: number; height: number }>>,
     toastMessage: string,
   ) => {
-    setAiGenerationStageText(t('正在无缝拼合双区整页…'));
+    setAiGenerationStageText(t('正在拼合整页…'));
     const splitAxis = aiZonePlan.effectiveSplit === 'dual-horizontal' ? 'dual-horizontal' : 'dual-vertical';
     const stitchBg = draft.aiPage.gutterStyle === 'black-flashback' ? '#08080a' : draft.backgroundColor;
     const stitchedBlob = await stitchAiZoneImages(
@@ -3469,7 +3469,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     try {
       const archived = await localHistory.add(
         stitchedBlob,
-        draft.aiPage.storyPrompt || `[AI 漫画双区拼合] ${draft.title || '未命名漫画页'}`,
+        draft.aiPage.storyPrompt || `[AI 漫画分半页拼合] ${draft.title || '未命名漫画页'}`,
         {
           model: draft.v5Model,
           width: draft.width,
@@ -3516,14 +3516,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const z0 = draft.aiPage.zoneImages?.['0'];
     const z1 = draft.aiPage.zoneImages?.['1'];
     if (!z0?.url || !z1?.url) {
-      notify(t('请先完成区 1 与区 2 生图后再拼合'), 'error');
+      notify(t('请先完成两个半页生图后再拼合'), 'error');
       return;
     }
     setGeneratingAiPage(true);
     try {
-      await stitchAndCommitZones(z0, z1, { '0': z0, '1': z1 }, t('双区已重新无缝拼合并归档'));
+      await stitchAndCommitZones(z0, z1, { '0': z0, '1': z1 }, t('整页已重新拼合并归档'));
     } catch (error) {
-      notify(error instanceof Error ? error.message : t('双区拼合失败'), 'error');
+      notify(error instanceof Error ? error.message : t('整页拼合失败'), 'error');
     } finally {
       setGeneratingAiPage(false);
       setAiGenerationStageText('');
@@ -3541,7 +3541,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       : aiZonePlan.zones;
     if (!targetZones.length) return;
     if (targetZones.some(z => z.guardLevel === 'hard-exceeded')) {
-      notify(t('单区锚点超过 24 槽硬上限，请先切换双区或精简锚点'), 'error');
+      notify(t('单个半页的定位点超过 24 个，请先分半页或精简定位点'), 'error');
       return;
     }
 
@@ -3557,7 +3557,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }));
     const hasAnyContent = compiledZones.some(z => z.compiled.prompt.trim() || (z.compiled.params.characters?.length ?? 0) > 0);
     if (!hasAnyContent) {
-      notify(t('请先编排锚点或填写全页画风提示词后再生成'), 'error');
+      notify(t('请先编排定位点或填写全页画风提示词后再生成'), 'error');
       return;
     }
 
@@ -3621,7 +3621,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         rememberScope: { cost: totalCost, model: firstCompiled.params.model, zones: compiledZones.length },
         title: t('确认消耗 Anlas 生成 AI 整页'),
         message: compiledZones.length === 2
-          ? t('本次自动双区拼合将依次生成 2 张图，合计预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model)])
+          ? t('本次自动分半页生成将依次生成 2 张图，合计预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model)])
           : t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model)]),
         confirmLabel: t('消耗 {0} 点生成', [totalCost]),
         tone: 'danger',
@@ -3648,9 +3648,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         const zoneCost = zoneCosts[idx];
         setGeneratingAiZoneIndex(zone.zoneIndex);
         setAiGenerationStageText(aiZonePlan.zones.length === 2
-          ? t('区 {0}/2 · {1} 生成中…', [zone.zoneIndex + 1, zone.label])
+          ? t('{0}生成中…', [zone.label])
           : lockCfg.enabled
-            ? t('精准锁框整页生成中…')
+            ? t('按框线出图生成中…')
             : t('整页生成中…'));
 
         const historyMeta = {
@@ -3829,12 +3829,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           nextZoneMap['1'],
           nextZoneMap,
           onlyZoneIndex !== undefined
-            ? t('区 {0} 重画完成并已与另一区无缝重拼', [onlyZoneIndex + 1])
-            : t('双区免费生成并无缝拼合完成，整页成品已归档至历史'),
+            ? t('{0}重画完成并已拼回整页', [aiZonePlan.zones[onlyZoneIndex]?.label || t('半页')])
+            : t('分半页免费生成并拼合完成，整页成品已归档至历史'),
         );
         return true;
       } else {
-        notify(t('已完成区 {0} 生成，可继续点击生成另一区后自动拼合', [(onlyZoneIndex ?? 0) + 1]));
+        notify(t('已完成{0}生成，可继续生成另一半页后自动拼合', [aiZonePlan.zones[onlyZoneIndex ?? 0]?.label || t('半页')]));
       }
     } catch (error) {
       notify(error instanceof Error ? error.message : t('AI 整页生成失败'), 'error');
@@ -3939,7 +3939,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
     const compiled = buildComicInpaintRequest(draft, inpaintDraft, { assetLookup });
     if (!compiled.prompt.trim() && !(compiled.params.characters?.length)) {
-      notify(t('请填写重绘区域描述或添加至少一个重绘锚点'), 'error');
+      notify(t('请填写重绘区域描述或添加至少一个重绘定位点'), 'error');
       return;
     }
 
@@ -3992,7 +3992,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const approved = await confirmAction({
         rememberKey: 'comic.inpaint-paid',
         rememberScope: { cost, model: compiled.params.model },
-        title: t('确认消耗 Anlas 进行单格局部重绘'),
+        title: t('确认消耗 Anlas 进行局部重绘'),
         message: t('本次局部重绘预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(cost, compiled.params.model)]),
         confirmLabel: t('消耗 {0} 点重绘', [cost]),
         tone: 'danger',
@@ -4028,7 +4028,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         focusedRect,
       });
 
-      setAiGenerationStageText(t('单格局部重绘中…'));
+      setAiGenerationStageText(t('局部重绘中…'));
       const descriptor = await buildGenerationJobDescriptor({
         operation: 'inpaint',
         prompt: compiled.prompt,
@@ -4049,7 +4049,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         },
         history: {
           basePrompt: draft.globalBasePrompt,
-          subjectPrompt: inpaintDraft.prompt || '漫画单格局部重绘',
+          subjectPrompt: inpaintDraft.prompt || '漫画局部重绘',
           sourceChainId: draft.styleChainId || 'comic',
           sourceChainName: `漫画局部重绘 · ${draft.title || '未命名漫画页'}`,
           sourceChainType: 'comic',
@@ -4098,12 +4098,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           showGuideOverlay: false,
         }), true);
         setInpaintDraft(null);
-        notify(t('单格局部重绘完成并已无缝回贴（可随时对比或恢复初始原图）'));
+        notify(t('局部重绘完成并已无缝回贴（可随时对比或恢复初始原图）'));
       } else if (result.outcome !== 'cancelled') {
-        notify(result.error || t('单格局部重绘失败'), 'error');
+        notify(result.error || t('局部重绘失败'), 'error');
       }
     } catch (error) {
-      notify(error instanceof Error ? error.message : t('单格局部重绘失败'), 'error');
+      notify(error instanceof Error ? error.message : t('局部重绘失败'), 'error');
     } finally {
       activeSessionRef.current = null;
       setInpaintingAiPage(false);
@@ -4135,7 +4135,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
     const compiled = buildComicPanelGenerationInput(draft, panel, { assetLookup });
     if (compiled.guard.level === 'hard-exceeded') {
-      notify(t('单次生图最多 24 个锚点，请先精简锚点'), 'error');
+      notify(t('单次生图最多 24 个定位点，请先精简定位点'), 'error');
       return;
     }
     if (!compiled.prompt.trim() && !(compiled.params.characters?.length)) {
@@ -4283,7 +4283,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }));
     const exceeded = compiledList.find(item => item.compiled.guard.level === 'hard-exceeded');
     if (exceeded) {
-      notify(t('「{0}」锚点超过 24 槽硬上限，请先精简后再批量生成', [exceeded.panel.name]), 'error');
+      notify(t('「{0}」定位点超过 24 个上限，请先精简后再批量生成', [exceeded.panel.name]), 'error');
       return;
     }
     const playable = compiledList.filter(item => item.compiled.prompt.trim() || (item.compiled.params.characters?.length ?? 0) > 0);
@@ -5266,7 +5266,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   useAgentCommand({
     name: 'plan_comic_storyboard',
-    label: 'AI 编排分镜与锚点',
+    label: 'AI 编排分镜与定位点',
     description: '用漫画分镜配置编排当前页。只写草稿，不生图。',
     scope: () => comicAgentScopeRef.current,
     parameters: {
@@ -5274,7 +5274,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       storyPrompt: '剧情，默认当前页已有剧情',
       templateId: '可选，按指定整页模板编排',
       targetPanelCount: '自由编排的目标格数 2 至 8',
-      preserveLayout: '保留现有引导格',
+      preserveLayout: '保留现有分镜格',
     },
     execute: (args, signal) => handlePlanAiStoryboard(args, signal),
   });
@@ -5290,8 +5290,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       panelId: '从 panels 或 guidePanels 取 ID；省略时打开首格',
       prompt: '手动格正面词',
       negativePrompt: '手动格负面词',
-      summary: 'AI 引导格剧情',
-      visualNote: 'AI 引导格英文画面描述',
+      summary: 'AI 分镜格剧情',
+      visualNote: 'AI 分镜格英文画面描述',
     },
     execute: args => {
       if (args.pageId !== draft.id) throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
@@ -5500,7 +5500,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useAgentCommand({
     name: 'get_comic_studio_state',
     label: '读取漫画工坊当前状态',
-    description: '读取当前漫画工坊的书籍、页码、画布尺寸、创作模式、分镜格/引导区、锚点/气泡数量、角色参考、画风及分镜模板数量摘要。',
+    description: '读取当前漫画工坊的书籍、页码、画布尺寸、创作模式、分镜格、定位点/气泡数量、角色参考、画风及分镜模板数量摘要。',
     parameters: { type: 'object', properties: {} },
     readOnly: true,
     scope: () => comicAgentScopeRef.current,
@@ -5752,7 +5752,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useAgentCommand({
     name: 'apply_comic_storyboard',
     label: '应用 AI 漫画分镜编排',
-    description: '将 plan_storyboard 返回的编排结果（标题、layoutHint、引导格、空间锚点、可选气泡）直接落到当前漫画页并记入撤销栈。',
+    description: '将 plan_storyboard 返回的编排结果（标题、layoutHint、分镜格、定位点、可选气泡）直接落到当前漫画页并记入撤销栈。',
     parameters: {
       type: 'object',
       properties: {
@@ -5761,10 +5761,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         layoutHint: { type: 'string', description: '可选英文版式骨架提示词' },
         pagePrompt: { type: 'string', description: '可选本页剧情/总提示词' },
         storyPrompt: { type: 'string', description: '可选本页剧情描述' },
-        guidePanels: { type: 'array', description: '构图引导格列表' },
-        anchors: { type: 'array', description: '空间锚点列表' },
+        guidePanels: { type: 'array', description: '构图分镜格列表' },
+        anchors: { type: 'array', description: '定位点列表' },
         bubbles: { type: 'array', description: '可选矢量对白气泡列表' },
-        replaceExisting: { type: 'boolean', description: '是否替换现有引导格/锚点/气泡，默认 true' },
+        replaceExisting: { type: 'boolean', description: '是否替换现有分镜格/定位点/气泡，默认 true' },
       },
     },
     scope: () => comicAgentScopeRef.current,
@@ -5845,7 +5845,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             return {
               id: nonEmptyText(anchor.id) || createUuid(),
               kind,
-              label: nonEmptyText(anchor.label) || `锚点 ${idx + 1}`,
+              label: nonEmptyText(anchor.label) || `定位点 ${idx + 1}`,
               prompt: typeof anchor.prompt === 'string' ? anchor.prompt.trim() : '',
               negativePrompt: typeof anchor.negativePrompt === 'string' ? anchor.negativePrompt.trim() : '',
               x: clampRange(anchor.x, 0.04, 0.96, 0.5),
@@ -5958,7 +5958,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         setSelection(nextSelection);
       }
       setInspectorTab('panel');
-      notify(t('已应用分镜编排：{0} 个引导格、{1} 个锚点{2}', [
+      notify(t('已应用分镜编排：{0} 个分镜格、{1} 个定位点{2}', [
         applied.nextGuides.length,
         applied.nextAnchors.length,
         applied.nextBubbles.length ? `、${applied.nextBubbles.length} 个气泡` : '',
@@ -5983,8 +5983,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   useAgentCommand({
     name: 'list_comic_anchors',
-    label: '读取漫画空间锚点列表',
-    description: '读取当前漫画页（AI 整页或手动分镜格）的全部角色／场景／气泡锚点（含 1 起始序号、id、标签、提示词与坐标）。',
+    label: '读取漫画定位点列表',
+    description: '读取当前漫画页（AI 整页或手动分镜格）的全部角色／场景／气泡定位点（含 1 起始序号、id、标签、提示词与坐标）。',
     parameters: { type: 'object', properties: { panelId: { type: 'string', description: '手动模式下可选指定分镜格 id；省略时读取当前选中格' } } },
     readOnly: true,
     scope: () => comicAgentScopeRef.current,
@@ -6036,18 +6036,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   useAgentCommand({
     name: 'add_comic_anchor',
-    label: '新增漫画角色或空间锚点',
-    description: '直接向当前漫画页（AI 整页或当前手动分镜格）添加一个角色／场景／气泡锚点并选中，无需点击页面按钮或搜索框。',
+    label: '新增漫画角色或定位点',
+    description: '直接向当前漫画页（AI 整页或当前手动分镜格）添加一个角色／场景／气泡定位点并选中，无需点击页面按钮或搜索框。',
     parameters: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['character', 'scene', 'bubble'], description: '锚点类型，默认 character' },
-        label: { type: 'string', description: '锚点显示名称，例如角色名' },
-        prompt: { type: 'string', description: '该锚点的英文提示词' },
+        kind: { type: 'string', enum: ['character', 'scene', 'bubble'], description: '定位点类型，默认 character' },
+        label: { type: 'string', description: '定位点显示名称，例如角色名' },
+        prompt: { type: 'string', description: '该定位点的英文提示词' },
         negativePrompt: { type: 'string', description: '可选负面提示词' },
         x: { type: 'number', description: '归一化横坐标 0.05~0.95' },
         y: { type: 'number', description: '归一化纵坐标 0.05~0.95' },
-        bubbleText: { type: 'string', description: '气泡锚点台词文本' },
+        bubbleText: { type: 'string', description: '气泡定位台词文本' },
         panelId: { type: 'string', description: '手动模式下可选指定分镜格 id' },
       },
     },
@@ -6079,9 +6079,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         return { ok: true, creationMode: 'ai-page', index: count + 1, anchor };
       }
       const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
-      if (!panel) throw new Error('当前没有可添加锚点的分镜格');
+      if (!panel) throw new Error('当前没有可添加定位点的分镜格');
       if (panel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT) {
-        throw new Error(`当前分镜格已达 ${COMIC_ANCHOR_HARD_LIMIT} 个锚点上限`);
+        throw new Error(`当前分镜格已达 ${COMIC_ANCHOR_HARD_LIMIT} 个定位点上限`);
       }
       const count = panel.anchors.length;
       const anchor: ComicAnchor = {
@@ -6110,13 +6110,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   useAgentCommand({
     name: 'update_comic_anchor',
-    label: '切换或编辑漫画锚点',
-    description: '按 1 起始序号（index）或 id 直接选中、编辑或删除当前漫画页的指定锚点，无需反复点击折叠卡片。',
+    label: '切换或编辑漫画定位点',
+    description: '按 1 起始序号（index）或 id 直接选中、编辑或删除当前漫画页的指定定位点，无需反复点击折叠卡片。',
     parameters: {
       type: 'object',
       properties: {
-        index: { type: 'number', description: '1 起始锚点序号（如 1、2）' },
-        id: { type: 'string', description: '锚点 id（与 index 二选一）' },
+        index: { type: 'number', description: '1 起始定位点序号（如 1、2）' },
+        id: { type: 'string', description: '定位点 id（与 index 二选一）' },
         panelId: { type: 'string', description: '手动模式下可选指定分镜格 id' },
         label: { type: 'string' },
         prompt: { type: 'string' },
@@ -6125,7 +6125,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         y: { type: 'number' },
         enabled: { type: 'boolean' },
         bubbleText: { type: 'string' },
-        remove: { type: 'boolean', description: '设为 true 时删除该锚点' },
+        remove: { type: 'boolean', description: '设为 true 时删除该定位点' },
       },
     },
     scope: () => comicAgentScopeRef.current,
@@ -6158,7 +6158,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       });
       if (currentDraft.creationMode === 'ai-page') {
         const hit = findAnchor(currentDraft.aiPage.anchors);
-        if (!hit) throw new Error('未找到对应的整页锚点，请先调用 list_comic_anchors 核对序号或 id');
+        if (!hit) throw new Error('未找到对应的整页定位点，请先调用 list_comic_anchors 核对序号或 id');
         if (args.remove === true) {
           latestComicDraftRef.current = {
             ...currentDraft,
@@ -6180,9 +6180,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         return { ok: true, creationMode: 'ai-page', index: hit.idx + 1, anchor: nextAnchor };
       }
       const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
-      if (!panel) throw new Error('当前没有可编辑锚点的分镜格');
+      if (!panel) throw new Error('当前没有可编辑定位点的分镜格');
       const hit = findAnchor(panel.anchors);
-      if (!hit) throw new Error('未找到对应的分镜格锚点，请先调用 list_comic_anchors 核对序号或 id');
+      if (!hit) throw new Error('未找到对应的分镜格定位点，请先调用 list_comic_anchors 核对序号或 id');
       if (args.remove === true) {
         latestComicDraftRef.current = {
           ...currentDraft,

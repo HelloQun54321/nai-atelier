@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe('ComicBookSpecModal', () => {
-  it('keeps create mode minimal with only title, paper presets and dimensions', () => {
+  it('keeps create mode minimal with title, paper presets, dimensions and bubble mode', () => {
     renderModal({
       chains: [{ id: 'chain-1', name: '测试画风' } as unknown as PromptChain],
     });
@@ -52,7 +52,7 @@ describe('ComicBookSpecModal', () => {
     expect(within(dialog).queryByText(/边距 \d+% · 格距/)).toBeNull();
     expect(within(dialog).queryAllByRole('slider')).toHaveLength(0);
     expect(within(dialog).queryByText('原稿版式细节')).toBeNull();
-    expect(within(dialog).queryByText('对白与气泡策略')).toBeNull();
+    expect(within(dialog).getByRole('combobox', { name: '气泡方式' })).toBeTruthy();
     expect(within(dialog).queryByText('页面底色')).toBeNull();
   });
 
@@ -71,6 +71,7 @@ describe('ComicBookSpecModal', () => {
     expect((within(dialog).getByLabelText('自定义画幅高度') as HTMLInputElement).value).toBe('1024');
 
     fireEvent.click(within(dialog).getByRole('button', { name: /竖条漫/ }));
+    fireEvent.change(within(dialog).getByRole('combobox', { name: '气泡方式' }), { target: { value: 'ai-text' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建作品' }));
 
     expect(onConfirm).toHaveBeenCalledTimes(1);
@@ -94,6 +95,7 @@ describe('ComicBookSpecModal', () => {
       borderWidth: 2,
       borderColor: '#111827',
       backgroundColor: '#ffffff',
+      dialogueMode: 'ai-text',
     });
   });
 

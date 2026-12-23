@@ -273,6 +273,22 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
             </div>
           </div>
 
+          {mode === 'create' && (
+            <label className="block">
+              <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('气泡方式')}</span>
+              <SettingsSelect
+                containerClassName="w-full"
+                aria-label={t('气泡方式')}
+                value={spec.dialogueMode}
+                onChange={e => updateSpec({ dialogueMode: e.target.value as ComicDialogueMode })}
+              >
+                <option value="clean-vector">{t('不画气泡，我后期加')}</option>
+                <option value="empty-bubble">{t('AI 画空泡，我填台词')}</option>
+                <option value="ai-text">{t('AI 直接画气泡和短台词')}</option>
+              </SettingsSelect>
+            </label>
+          )}
+
           {mode === 'edit' && (
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0 space-y-1">
@@ -557,16 +573,16 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
 
               {/* 对白与气泡策略 */}
               <label className="block">
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('对白与气泡策略')}</span>
+                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('气泡方式')}</span>
                 <SettingsSelect
                   containerClassName="w-full"
-                  aria-label={t('对白与气泡策略')}
+                  aria-label={t('气泡方式')}
                   value={spec.dialogueMode}
                   onChange={e => updateSpec({ dialogueMode: e.target.value as ComicDialogueMode })}
                 >
-                  <option value="clean-vector">{t('无气泡纯画面 + 画布矢量气泡')}</option>
-                  <option value="empty-bubble">{t('空白气泡直出 + 后期嵌字')}</option>
-                  <option value="ai-text">{t('AI 锚点直出短字 / 拟声词')}</option>
+                  <option value="clean-vector">{t('不画气泡，我后期加')}</option>
+                  <option value="empty-bubble">{t('AI 画空泡，我填台词')}</option>
+                  <option value="ai-text">{t('AI 直接画气泡和短台词')}</option>
                 </SettingsSelect>
               </label>
             </div>

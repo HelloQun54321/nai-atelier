@@ -1,4 +1,9 @@
 ## 2026-12-23
+- v1.289.114 重构漫画工作台右侧三页为「设定 / 分镜 / 后期」，统一用户界面术语并补齐生成后流程闭环（`components/comic/ComicBookSpecModal.tsx`、`ComicBubbleCandidatePanel.tsx`、`ComicCanvas*.tsx`、`ComicInspector*.tsx`、`ComicSettingsPopover.tsx`、`ComicStudio.tsx`、`services/comic/comicAiPageEngine.ts`、`locales/messages.json`、`tests/components/ComicBookSpecModal.test.tsx`、`tests/components/ComicInspectorStyleTab.test.tsx`、`tests/components/ComicStudio.test.tsx`）：
+  - **三页与术语统一**：右侧页签改名为「设定 / 分镜 / 后期」；设定页拆为「生成方式」与「页面与气泡」，页面底色统一为「白底 / 黑底」；全站将锚点、引导格、锁框、双区、叠加画框、出血格、预埋速度线、效果文字、正看原图等改为定位点、分镜格、按框线出图、分半页、画中画、超出页边、先画集中线、独立文字、取消对比；气泡定位转可编辑气泡等入口同步更名。
+  - **气泡方式与新建作品**：设定页与作品规格的「对白与气泡策略」改为「气泡方式」，选项为「不画气泡，我后期加 / AI 画空泡，我填台词 / AI 直接画气泡和短台词」；新建作品弹窗可直接选择（默认不画气泡）。
+  - **流程闭环与防错**：分镜生成出图后出现「下一步：后期」；后期页新增「识别空白气泡」入口（无画面时禁用并提示先生成画面）；内容为空时生成按钮禁用并直接提示缺项；「清成图」增加确认弹窗并说明清理范围；AI 整页出图设置移除重复页面底色，仅保留按框线出图与光照等；状态摘要以可点样式跳回设定页。
+  - **可发现性与降歧义**：定位点列表增加颜色图例与「已用 / 建议」数量提示；镜头设置两个输入框补固定标签；局部重绘面板移除裸坐标、按钮统一为「局部重绘」并默认对齐当前选中的分镜格；气泡与文字排版按钮改为「改为横排 / 改为竖排」；分半页操作改为「上半页 / 下半页（或左半页 / 右半页）」与「拼回整页」；素材卡片操作触屏常显、字体缓存移除文案更明确；同步补充四语翻译。
 - v1.289.113 为漫画模式补齐顶栏可见保存按钮与 `Ctrl+S` / `Cmd+S` 立即保存当前页（`components/comic/ComicToolbar.tsx`、`ComicStudio.tsx`、`ComicCanvas.tsx`、`locales/messages.json`、`tests/components/ComicStudio.test.tsx`）：
   - **顶栏保存按钮**：位于撤销/重做与导出之间，桌面显示「保存」文字、手机显示图标，点击立即落盘并依次反馈「保存中…」「已保存」（约 2 秒后恢复）；悬停标题与 `aria-keyshortcuts` 标明 `Ctrl+S`。
   - **`Ctrl/Cmd+S` 全局保存**：拦截浏览器保存网页默认行为，输入框聚焦时同样生效；画布内联编辑台词/文字时先提交当前输入再保存最新内容；版本冲突时交由顶部冲突横幅处理，不静默覆盖。

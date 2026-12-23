@@ -338,9 +338,9 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
           onChange={onSelectTab}
           className="w-full [&>button]:min-w-0 [&>button]:flex-1"
           options={[
-            { value: 'style', label: t('画风') },
+            { value: 'style', label: t('设定') },
             { value: 'panel', label: t('分镜') },
-            { value: 'layers', label: t('嵌字'), badge: overlayCount > 0 ? overlayCount : undefined },
+            { value: 'layers', label: t('后期') },
           ]}
         />
       </div>
@@ -493,6 +493,14 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             fontCatalog={fontCatalog}
             defaultFontId={defaultFontId}
             downloadingFontId={downloadingFontId}
+            bubbleCandidates={bubbleCandidates}
+            detectingBubbles={detectingBubbles}
+            onAutoDetectWhiteBubbles={onAutoDetectWhiteBubbles}
+            onToggleBubbleCandidate={onToggleBubbleCandidate}
+            onEditBubbleCandidateText={onEditBubbleCandidateText}
+            onBulkSelectBubbleCandidates={onBulkSelectBubbleCandidates}
+            onConfirmBubbleCandidates={onConfirmBubbleCandidates}
+            onCancelBubbleCandidates={onCancelBubbleCandidates}
             onSelect={onSelect}
             onUpdateDraft={onUpdateDraft}
             onUpdateBubble={onUpdateBubble}

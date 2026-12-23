@@ -116,7 +116,7 @@ export const ComicCanvasContextMenu: React.FC<{
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Layers className="h-3.5 w-3.5 text-amber-500" />
-            <span>{selectedPanel.inset ? t('恢复为普通分镜格') : t('转为上层叠加画框')}</span>
+            <span>{selectedPanel.inset ? t('恢复为普通分镜格') : t('转为画中画')}</span>
           </button>
         )}
         {onTogglePanelBorderless && (
@@ -158,7 +158,7 @@ export const ComicCanvasContextMenu: React.FC<{
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Layers className="h-3.5 w-3.5 text-gray-500" />
-            <span>{t('置顶叠框')}</span>
+            <span>{t('画中画置顶')}</span>
           </button>
         )}
         {onDuplicatePanel && (
@@ -210,7 +210,7 @@ export const ComicCanvasContextMenu: React.FC<{
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
             >
               <Layers className="h-3.5 w-3.5 text-amber-500" />
-              <span>{selectedGuidePanel.inset ? t('取消叠加画框') : t('转为叠加画框')}</span>
+              <span>{selectedGuidePanel.inset ? t('取消画中画') : t('转为画中画')}</span>
             </button>
             <button
               type="button"
@@ -222,7 +222,7 @@ export const ComicCanvasContextMenu: React.FC<{
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
             >
               <Maximize2 className="h-3.5 w-3.5 text-indigo-500" />
-              <span>{selectedGuidePanel.borderless ? t('恢复引导黑边框') : t('切换无边框引导格')}</span>
+              <span>{selectedGuidePanel.borderless ? t('恢复分镜格黑边框') : t('切换无边框分镜格')}</span>
             </button>
             <button
               type="button"
@@ -234,7 +234,7 @@ export const ComicCanvasContextMenu: React.FC<{
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
             >
               <Maximize2 className="h-3.5 w-3.5 text-gray-500" />
-              <span>{selectedGuidePanel.bleed ? t('取消出血格') : t('设为出血格')}</span>
+              <span>{selectedGuidePanel.bleed ? t('取消超出页边') : t('设为超出页边')}</span>
             </button>
           </>
         )}
@@ -249,7 +249,7 @@ export const ComicCanvasContextMenu: React.FC<{
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Scissors className="h-3.5 w-3.5 text-indigo-500" />
-            <span>{t('切分引导格')}</span>
+            <span>{t('切分分镜格')}</span>
           </button>
         )}
         {onDuplicateGuidePanel && (
@@ -263,7 +263,7 @@ export const ComicCanvasContextMenu: React.FC<{
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
           >
             <Copy className="h-3.5 w-3.5 text-gray-500" />
-            <span>{t('复制引导格')}</span>
+            <span>{t('复制分镜格')}</span>
           </button>
         )}
         {onDeleteGuidePanel && (
@@ -277,7 +277,7 @@ export const ComicCanvasContextMenu: React.FC<{
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>{t('删除引导格')}</span>
+            <span>{t('删除分镜格')}</span>
           </button>
         )}
         <div className="my-1 border-t border-gray-200/80 dark:border-gray-800/80" />

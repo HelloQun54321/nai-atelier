@@ -1972,7 +1972,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                               >
                                                 {[
                                                   gp.bleed ? t('出血') : '',
-                                                  gp.inset ? t('叠框') : '',
+                                                  gp.inset ? t('画中画') : '',
                                                   gp.borderless ? t('无框') : '',
                                                   gp.speedlines ? t('速度线') : '',
                                                 ].filter(Boolean).join(' · ')}
@@ -2069,7 +2069,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                     fontWeight={700}
                                     fill="#ffffff"
                                   >
-                                    {`区 1 · ${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height}`}
+                                    {`上半页 · ${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height}`}
                                   </text>
                                   <rect
                                     x={pageW - 186}
@@ -2088,7 +2088,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                     fontWeight={700}
                                     fill="#ffffff"
                                   >
-                                    {`区 2 · ${aiZonePlan.zones[1].resolution.width}×${aiZonePlan.zones[1].resolution.height}`}
+                                    {`下半页 · ${aiZonePlan.zones[1].resolution.width}×${aiZonePlan.zones[1].resolution.height}`}
                                   </text>
                                 </g>
                               ) : (
@@ -2119,7 +2119,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                     fontWeight={700}
                                     fill="#ffffff"
                                   >
-                                    {`区 1 · ${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height}`}
+                                    {`左半页 · ${aiZonePlan.zones[0].resolution.width}×${aiZonePlan.zones[0].resolution.height}`}
                                   </text>
                                   <rect
                                     x={Math.min(pageW - 164, aiZonePlan.splitRatio * pageW + 8)}
@@ -2138,7 +2138,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                     fontWeight={700}
                                     fill="#ffffff"
                                   >
-                                    {`区 2 · ${aiZonePlan.zones[1].resolution.width}×${aiZonePlan.zones[1].resolution.height}`}
+                                    {`右半页 · ${aiZonePlan.zones[1].resolution.width}×${aiZonePlan.zones[1].resolution.height}`}
                                   </text>
                                 </g>
                               )
@@ -3298,7 +3298,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       <button
                         key={anchor.id}
                         type="button"
-                        aria-label={t('重绘锚点 {0}', [anchor.label])}
+                        aria-label={t('重绘定位点 {0}', [anchor.label])}
                         title={`${anchor.label} (${anchor.x.toFixed(2)}, ${anchor.y.toFixed(2)})`}
                         onPointerDown={event => {
                           event.stopPropagation();
@@ -3375,7 +3375,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           <button
                             key={`gp-edge-${idx}`}
                             type="button"
-                            aria-label={t('拖动第 {0} 条引导格边调大小', [idx + 1])}
+                            aria-label={t('拖动第 {0} 条分镜格边调大小', [idx + 1])}
                             title={t('拖动整条边调整宽窄')}
                             onPointerDown={event => {
                               event.stopPropagation();
@@ -3401,8 +3401,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         <button
                           key={`gp-vertex-${idx}`}
                           type="button"
-                          aria-label={t('拖动第 {0} 个引导格顶点', [idx + 1])}
-                          title={t('拖动调整引导格斜角顶点（Alt 临时关闭吸附）')}
+                          aria-label={t('拖动第 {0} 个分镜格顶点', [idx + 1])}
+                          title={t('拖动调整分镜格斜角顶点（Alt 临时关闭吸附）')}
                           onPointerDown={event => {
                             event.stopPropagation();
                             const pt = toNormalizedPoint(event.clientX, event.clientY);
@@ -3424,8 +3424,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       ))}
                       <button
                         type="button"
-                        aria-label={t('旋转引导格')}
-                        title={t('拖动旋转引导格（Shift 按 15° 吸附）')}
+                        aria-label={t('旋转分镜格')}
+                        title={t('拖动旋转分镜格（Shift 按 15° 吸附）')}
                         onPointerDown={event => {
                           event.stopPropagation();
                           const pt = toNormalizedPoint(event.clientX, event.clientY);
@@ -3513,7 +3513,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                     <button
                       key={anchor.id}
                       type="button"
-                      aria-label={t('整页锚点 {0}', [anchor.label])}
+                      aria-label={t('整页定位点 {0}', [anchor.label])}
                       title={`${anchor.label} (${anchor.x.toFixed(2)}, ${anchor.y.toFixed(2)})`}
                       onPointerDown={event => {
                         if (isPanningMode || activeTool !== 'select') return;
@@ -3560,7 +3560,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       <button
                         key={anchor.id}
                         type="button"
-                        aria-label={t('画布锚点 {0}', [anchor.label])}
+                        aria-label={t('画布定位点 {0}', [anchor.label])}
                         title={`${anchor.label} (${anchor.x.toFixed(2)}, ${anchor.y.toFixed(2)})`}
                         onPointerDown={event => {
                           event.stopPropagation();

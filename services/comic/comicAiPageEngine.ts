@@ -265,18 +265,18 @@ export const planComicAiZones = (page: ComicPageDraft): ComicAiZonePlan => {
   let splitRatio = 0.5;
   let zones: ComicAiCompiledZone[];
   if (effectiveSplit === 'single') {
-    zones = [buildZone(0, '整页单区', { x: 0, y: 0, width: 1, height: 1 })];
+    zones = [buildZone(0, '整页', { x: 0, y: 0, width: 1, height: 1 })];
   } else if (effectiveSplit === 'dual-vertical') {
     splitRatio = findCleanSplitRatio(aiPage.guidePanels, 'vertical');
     zones = [
-      buildZone(0, '上半页（区 1）', { x: 0, y: 0, width: 1, height: splitRatio }),
-      buildZone(1, '下半页（区 2）', { x: 0, y: splitRatio, width: 1, height: 1 - splitRatio }),
+      buildZone(0, '上半页', { x: 0, y: 0, width: 1, height: splitRatio }),
+      buildZone(1, '下半页', { x: 0, y: splitRatio, width: 1, height: 1 - splitRatio }),
     ];
   } else {
     splitRatio = findCleanSplitRatio(aiPage.guidePanels, 'horizontal');
     zones = [
-      buildZone(0, '左半页（区 1）', { x: 0, y: 0, width: splitRatio, height: 1 }),
-      buildZone(1, '右半页（区 2）', { x: splitRatio, y: 0, width: 1 - splitRatio, height: 1 }),
+      buildZone(0, '左半页', { x: 0, y: 0, width: splitRatio, height: 1 }),
+      buildZone(1, '右半页', { x: splitRatio, y: 0, width: 1 - splitRatio, height: 1 }),
     ];
   }
 
@@ -736,7 +736,7 @@ export const stitchAiZoneImages = async (
   return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(blob => {
       if (blob) resolve(blob);
-      else reject(new Error('双区拼合导出失败'));
+      else reject(new Error('整页拼合导出失败'));
     }, 'image/png');
   });
 };

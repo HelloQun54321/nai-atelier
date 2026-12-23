@@ -90,7 +90,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           title={t('含 {0} 项非画风词', [positiveWarningCount])}
         >
           <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-          <span>{positiveWarningCount}</span>
+          <span>{t('含 {0} 项非画风词', [positiveWarningCount])}</span>
         </span>
       )}
     </span>
@@ -157,7 +157,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           <ComicReferenceField draft={draft} notify={notify} onUpdateDraft={onUpdateDraft} />
         </ComicInspectorSection>
 
-        <ComicInspectorSection title={t('生图规格')}>
+        <ComicInspectorSection title={t('生成方式')}>
           <div className="space-y-2.5">
             <div className="space-y-1">
               <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('创作模式')}</span>
@@ -170,7 +170,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 className="w-full [&>button]:min-w-0 [&>button]:flex-1"
                 options={[
                   { value: 'manual', label: t('逐格') },
-                  { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页锚点一图成型（含自动双区拼合）') },
+                  { value: 'ai-page', label: t('AI 整页'), title: t('AI 整页按定位点一图成型（自动分半页生成）') },
                 ]}
               />
             </div>
@@ -226,7 +226,11 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                 ]}
               />
             </div>
+          </div>
+        </ComicInspectorSection>
 
+        <ComicInspectorSection title={t('页面与气泡')}>
+          <div className="space-y-2.5">
             <div className="space-y-1">
               <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('页面底色')}</span>
               <SegmentedControl<ComicPageGutterTheme>
@@ -242,7 +246,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                     label: (
                       <span className="inline-flex items-center gap-1.5">
                         <GutterStylePreviewIcon />
-                        <span>{t('白底常规')}</span>
+                        <span>{t('白底')}</span>
                       </span>
                     ),
                   },
@@ -251,7 +255,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
                     label: (
                       <span className="inline-flex items-center gap-1.5">
                         <GutterStylePreviewIcon flashback />
-                        <span>{t('黑底回忆杀')}</span>
+                        <span>{t('黑底')}</span>
                       </span>
                     ),
                   },
@@ -260,16 +264,16 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
             </div>
 
             <label className="block">
-              <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('对白与气泡策略')}</span>
+              <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('气泡方式')}</span>
               <SettingsSelect
                 containerClassName="w-full"
-                aria-label={t('对白与气泡策略')}
+                aria-label={t('气泡方式')}
                 value={draft.dialogueMode}
                 onChange={e => onUpdateDraft(cur => ({ ...cur, dialogueMode: e.target.value as ComicDialogueMode }), true)}
               >
-                <option value="clean-vector">{t('无气泡纯画面 + 画布矢量气泡')}</option>
-                <option value="empty-bubble">{t('空白气泡直出 + 后期嵌字')}</option>
-                <option value="ai-text">{t('AI 锚点直出短字 / 拟声词')}</option>
+                <option value="clean-vector">{t('不画气泡，我后期加')}</option>
+                <option value="empty-bubble">{t('AI 画空泡，我填台词')}</option>
+                <option value="ai-text">{t('AI 直接画气泡和短台词')}</option>
               </SettingsSelect>
             </label>
           </div>

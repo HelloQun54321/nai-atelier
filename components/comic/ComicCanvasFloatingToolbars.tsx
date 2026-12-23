@@ -185,14 +185,14 @@ export const ComicPanelFloatingBar: React.FC<{
         {onTogglePanelOverlay && (
           <button
             type="button"
-            aria-label={t('切换叠加画框')}
+            aria-label={t('切换画中画')}
             aria-pressed={Boolean(targetManual.inset)}
-            title={t('切换上层叠加画框（支持透明立绘压在普通框之上）')}
+            title={t('切换画中画（支持透明立绘压在普通框之上）')}
             onClick={() => onTogglePanelOverlay(targetManual.id)}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors ${targetManual.inset ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
             <Layers className="h-3.5 w-3.5" />
-            <span>{t('叠框')}</span>
+            <span>{t('画中画')}</span>
           </button>
         )}
         {targetManual.image?.url && onSelectTool && (
@@ -224,7 +224,7 @@ export const ComicPanelFloatingBar: React.FC<{
   return (
     <div
       role="toolbar"
-      aria-label={t('引导格快捷操作')}
+      aria-label={t('分镜格快捷操作')}
       style={style}
       onPointerDown={e => e.stopPropagation()}
       className="appearance-panel absolute z-30 flex w-max items-center gap-0.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white p-1 shadow-md! dark:border-gray-700 dark:bg-gray-900"
@@ -237,7 +237,7 @@ export const ComicPanelFloatingBar: React.FC<{
             onClick={() => onToggleGuidePanelFlag(targetGuide!.id, 'inset')}
             className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition-colors ${targetGuide!.inset ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
-            {t('叠框')}
+            {t('画中画')}
           </button>
           <button
             type="button"
@@ -253,14 +253,14 @@ export const ComicPanelFloatingBar: React.FC<{
             onClick={() => onToggleGuidePanelFlag(targetGuide!.id, 'bleed')}
             className={`inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium transition-colors ${targetGuide!.bleed ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800'}`}
           >
-            {t('出血')}
+            {t('超出页边')}
           </button>
         </>
       )}
       {onDuplicateGuidePanel && (
         <button
           type="button"
-          aria-label={t('复制引导格')}
+          aria-label={t('复制分镜格')}
           onClick={() => onDuplicateGuidePanel(targetGuide!.id)}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800"
         >
@@ -270,7 +270,7 @@ export const ComicPanelFloatingBar: React.FC<{
       {onDeleteGuidePanel && (
         <button
           type="button"
-          aria-label={t('删除引导格')}
+          aria-label={t('删除分镜格')}
           onClick={() => onDeleteGuidePanel(targetGuide!.id)}
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:text-gray-400 dark:hover:bg-rose-950/40 dark:hover:text-rose-400"
         >
@@ -480,8 +480,8 @@ export const ComicBubbleFloatingBar: React.FC<{
       {fb.mode !== 'vector' && onConvertAnchorBubbleToVector && (
         <button
           type="button"
-          aria-label={t('转为正式矢量气泡')}
-          title={t('转为可精细调色与压层的正式漫画矢量气泡')}
+          aria-label={t('转为可编辑气泡')}
+          title={t('转为可精细调色与压层的可编辑气泡')}
           onClick={() => onConvertAnchorBubbleToVector(
             fb.mode === 'ai-anchor'
               ? { kind: 'ai-anchor', anchorId: fb.id }
@@ -490,7 +490,7 @@ export const ComicBubbleFloatingBar: React.FC<{
           className="flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-50 px-2.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200 transition-colors hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60"
         >
           <MessageCircle className="h-3.5 w-3.5 flex-none" />
-          <span>{t('转正式气泡')}</span>
+          <span>{t('转为可编辑气泡')}</span>
         </button>
       )}
 

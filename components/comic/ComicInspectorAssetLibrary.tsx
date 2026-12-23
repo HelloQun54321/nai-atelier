@@ -212,7 +212,7 @@ export const ComicInspectorAssetLibrary: React.FC<ComicInspectorAssetLibraryProp
                     <span className="min-w-0 flex-1 truncate text-micro font-medium text-gray-700 dark:text-gray-200">{asset.name}</span>
                   </div>
 
-                  <div className="absolute top-1 right-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                  <div className="absolute top-1 right-1 flex items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
                     {asset.kind === 'bubble' && selectedBubble && (
                       <button
                         type="button"
