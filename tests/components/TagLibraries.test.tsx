@@ -4,7 +4,7 @@ import React from 'react';
 import { mockGalleryGeometry } from '../support/galleryGeometry';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { pickDirectoryOption } from '../support/directoryPicker';
+
 import { ArtistPreferenceActions } from '../../components/ArtistPreferenceActions';
 import { ImageShareOverlay } from '../../components/ImageShareActions';
 import { ArtistLibrary } from '../../components/ArtistLibrary';
@@ -109,26 +109,36 @@ const custom: PromptChain = {
   createdAt: 1, updatedAt: 1,
 };
 type Kind = 'artist' | 'character';
-it('自定义角色图片操作不选择或打开条目，手机与桌面预览沿用右上分享', async () => {
+it('自定义角色图片操作不选择或打开详情，详情大图沿用右上分享', async () => {
   const saved = { ...custom, previewImage: 'data:image/png;base64,c3ludGhldGlj' };
   const view = renderLibrary('character', 390, [saved]);
-  const card = await screen.findByRole('button', { name: '选择角色：' + custom.name });
-  const download = within(card).getByRole('button', { name: '下载图片' });
+  const card = await screen.findByRole('button', { name: '查看角色：' + custom.name });
   expectCustomCardLayout(card, true);
-  fireEvent.click(download);
-  await waitFor(() => expect(downloadSharedImage).toHaveBeenLastCalledWith(saved.previewImage, 'character-' + custom.name + '.png', false, undefined));
-  fireEvent.click(within(card).getByRole('button', { name: '复制图片' }));
-  await waitFor(() => expect(copySharedImage).toHaveBeenLastCalledWith(saved.previewImage, false));
   expect(card.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(within(card).getByRole('button', { name: '收藏' }));
+  await waitFor(() => expect(within(card).getByRole('button', { name: '取消收藏' })).toBeTruthy());
+  expect(screen.queryByRole('complementary', { name: custom.name })).toBeNull();
   expect(view.onSelect).not.toHaveBeenCalled();
-  fireEvent.click(card.querySelector('button.h-full.w-full')!);
-  expect(screen.getByRole('button', { name: '复制角色提示词' })).toBeTruthy();
+  fireEvent.click(card);
+  const detail = screen.getByRole('complementary', { name: custom.name });
+  expect(card.getAttribute('aria-pressed')).toBe('true');
+  expect(within(detail).getByRole('img', { name: custom.name })).toBeTruthy();
+  expect(within(detail).getByRole('button', { name: '复制提示词' })).toBeTruthy();
+  fireEvent.click(within(detail).getByRole('button', { name: '下载图片' }));
+  await waitFor(() => expect(downloadSharedImage).toHaveBeenLastCalledWith(saved.previewImage, 'character-' + custom.name + '.png', false, undefined, { category: 'images-covers' }));
+  fireEvent.click(within(detail).getByRole('button', { name: '复制图片' }));
+  await waitFor(() => expect(copySharedImage).toHaveBeenLastCalledWith(saved.previewImage, false));
+  fireEvent.click(within(detail).getByRole('button', { name: '放大查看：' + custom.name }));
+  const lightbox = screen.getByRole('dialog', { name: '图片预览' });
   const imageCopies = screen.getAllByRole('button', { name: '复制图片' });
-  expect(imageCopies).toHaveLength(4);
   imageCopies.forEach(button => expect(button.closest('.image-card-actions')).toBeTruthy());
-  expect(screen.queryByRole('dialog', { name: '图片预览' })).toBeNull();
+  expect(within(detail).getAllByRole('button', { name: '复制图片' })).toHaveLength(1);
+  expect(within(lightbox).getAllByRole('button', { name: '复制图片' })).toHaveLength(1);
   fireEvent.keyDown(window, { key: 'Escape' });
-  expect(screen.queryByRole('button', { name: '复制角色提示词' })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '图片预览' })).toBeNull());
+  fireEvent.keyDown(window, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: custom.name })).toBeNull());
+  expect(view.onSelect).not.toHaveBeenCalled();
 });
 const entriesFor = (kind: Kind) => kind === 'artist' ? fixtures.artists : fixtures.characters;
 const getEntriesFor = (kind: Kind) => kind === 'artist' ? getArtistDictionaryEntriesAt : getCharacterDictionaryEntriesAt;
@@ -136,10 +146,20 @@ const getEntriesFor = (kind: Kind) => kind === 'artist' ? getArtistDictionaryEnt
 const kindLabels = (kind: Kind) => kind === 'artist'
   ? { draw: '随机选画师', redraw: '再选一批' }
   : { draw: '随机抽卡', redraw: '再抽一批' };
+/** 角色库默认单击打开详情，多选需先点顶栏「多选」；画师库直接点卡片选择。 */
+const enterSelection = (kind: Kind) => {
+  if (kind !== 'character') return;
+  const control = screen.queryByRole('button', { name: '多选' });
+  if (control) fireEvent.click(control);
+};
+const cardSelected = (kind: Kind, card: HTMLElement) => kind === 'artist'
+  ? card.getAttribute('aria-pressed') === 'true'
+  : card.getAttribute('aria-checked') === 'true';
+/** 收藏筛选在筛选面板的「只看收藏」开关，不再占用目录分组。 */
 const chooseFavorites = (_kind: Kind, enabled = true) => {
-  const navigation = screen.getByRole('button', { name: '分组导航' });
-  if (navigation.getAttribute('aria-expanded') !== 'true') fireEvent.click(navigation);
-  pickDirectoryOption('选择分组', enabled ? '#favorites' : '*');
+  if (!screen.queryByRole('button', { name: '只看收藏' })) fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+  const toggle = screen.getByRole('button', { name: '只看收藏' });
+  if ((toggle.getAttribute('aria-pressed') === 'true') !== enabled) fireEvent.click(toggle);
 };
 const seedFavorites = (kind: Kind, names: string[]) => {
   if (kind === 'character') localStorage.setItem('nai_character_favorites', JSON.stringify(names.map(name => `catalog:${name}`)));
@@ -155,18 +175,18 @@ it.each(['nai_chain_favs', 'nai_character_favorites'] as const)('自建角色兼
   fixtures.favorites.set('character:' + current.id, { sourceType: 'character', sourceId: current.id, imageUrl: '/api/inspirations/saved/image', analysis: { collectionOriginalUrl: current.previewImage } });
   fixtures.favorites.set('character:' + changed.id, { sourceType: 'character', sourceId: changed.id, imageUrl: '/api/assets/previous.png' });
   renderLibrary('character', 1280, [current, changed, missing]);
-  const card = screen.getByRole('button', { name: '选择角色：' + current.name });
+  const card = screen.getByRole('button', { name: '查看角色：' + current.name });
   expect(within(card).getByRole('button', { name: '取消收藏' })).toBeTruthy();
-  expect(within(screen.getByRole('button', { name: '选择角色：' + changed.name })).getByRole('button', { name: '收藏' })).toBeTruthy();
+  expect(within(screen.getByRole('button', { name: '查看角色：' + changed.name })).getByRole('button', { name: '收藏' })).toBeTruthy();
   await screen.findByTestId('cover-' + fixtures.characters[0].name);
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
   chooseFavorites('character');
-  expect(screen.getByRole('button', { name: '选择角色：' + current.name })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '选择角色：' + missing.name })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '选择角色：' + changed.name })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '查看角色：' + current.name })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '查看角色：' + missing.name })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '查看角色：' + changed.name })).toBeTruthy();
   act(() => { fixtures.favorites.get('character:' + current.id).archived = true; fixtures.revision++; fixtures.listeners.forEach(listener => listener()); });
-  expect(screen.queryByRole('button', { name: '选择角色：' + current.name })).toBeNull();
-  expect(screen.getByRole('button', { name: '选择角色：' + missing.name })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '查看角色：' + current.name })).toBeNull();
+  expect(screen.getByRole('button', { name: '查看角色：' + missing.name })).toBeTruthy();
   expect(localStorage.getItem(key)).toBe(raw);
 });
 
@@ -196,7 +216,7 @@ function expectCustomCardLayout(card: HTMLElement, hasPreview: boolean) {
   expect(right.getAttribute('data-card-action')).toBe('true');
   expect(right.classList.contains('image-card-actions')).toBe(true);
   expect(within(right).getAllByRole('button').map(button => button.getAttribute('aria-label')))
-    .toEqual(hasPreview ? ['收藏', '下载图片', '复制图片', '编辑自定义角色信息'] : ['编辑自定义角色信息']);
+    .toEqual(hasPreview ? ['收藏', '重新生成封面', '编辑自定义角色信息'] : ['生成封面', '编辑自定义角色信息']);
   for (const button of within(right).getAllByRole('button')) {
     // 浮层按钮尺寸统一走 --nai-float-control（nai-float-btn），并用 mobile-size-locked 避免手机 44px 触控下限把它撑成竖条。
     for (const token of ['nai-float-btn', 'mobile-size-locked']) expect(button.classList.contains(token)).toBe(true);
@@ -216,7 +236,11 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('IntersectionObserver', class {
     constructor(private callback: IntersectionObserverCallback) {}
-    observe(target: Element) { if (target.classList.contains('bg-gray-200')) this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+    observe(target: Element) {
+      if (target.classList.contains('bg-gray-200') || target.classList.contains('bg-gray-100') || target.classList.contains('h-full')) {
+        this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      }
+    }
     unobserve() {} disconnect() {}
   });
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
@@ -271,17 +295,19 @@ describe.each<Kind>(['artist', 'character'])('%s 目录只负责 Tag 取用', ki
     const { container } = renderLibrary(kind, width, kind === 'character' ? [custom] : []);
     if (width === 390) container.classList.add('dark', 'safe-mode');
     const entries = entriesFor(kind);
-    const first = (await screen.findByTestId(`cover-${entries[0].name}`)).closest<HTMLElement>('[aria-pressed]')!;
-    const second = screen.getByTestId(`cover-${entries[1].name}`).closest<HTMLElement>('[aria-pressed]')!;
-    const cards = screen.getAllByRole('button', { name: /^选择(?:画师|角色)：/ });
+    await screen.findByTestId(`cover-${entries[0].name}`);
+    enterSelection(kind);
+    const first = screen.getByTestId(`cover-${entries[0].name}`).closest<HTMLElement>('[data-gallery-work-id]')!;
+    const second = screen.getByTestId(`cover-${entries[1].name}`).closest<HTMLElement>('[data-gallery-work-id]')!;
+    const cards = screen.getAllByRole(kind === 'character' ? 'checkbox' : 'button', { name: /^选择(?:画师|角色)：/ });
     const expectNormal = () => cards.forEach(card => expect(card.className).not.toContain('brightness-'));
     expectNormal();
     fireEvent.click(first);
-    expect(first.getAttribute('aria-pressed')).toBe('true');
+    expect(cardSelected(kind, first)).toBe(true);
     expect(first.className).not.toContain('brightness-');
     cards.filter(card => card !== first).forEach(card => expect(card.className).toContain('brightness-[.7]'));
     fireEvent.click(second);
-    expect(second.getAttribute('aria-pressed')).toBe('true');
+    expect(cardSelected(kind, second)).toBe(true);
     expect(first.className).not.toContain('brightness-');
     expect(second.className).not.toContain('brightness-');
     fireEvent.click(first);
@@ -289,7 +315,7 @@ describe.each<Kind>(['artist', 'character'])('%s 目录只负责 Tag 取用', ki
     fireEvent.keyDown(second, { key: ' ' });
     expectNormal();
     if (kind === 'character') {
-      const customCard = screen.getByRole('button', { name: `选择角色：${custom.name}` });
+      const customCard = screen.getByRole('checkbox', { name: `选择角色：${custom.name}` });
       fireEvent.click(customCard);
       expect(customCard.className).not.toContain('brightness-');
       expect(first.className).toContain('brightness-[.7]');
@@ -314,25 +340,26 @@ describe.each<Kind>(['artist', 'character'])('%s 目录只负责 Tag 取用', ki
       fireEvent.click(screen.getByRole('button', { name: labels.draw }));
       await screen.findByRole('button', { name: labels.redraw });
     }
-    const cards = entries.map(entry => screen.getByTestId(`cover-${entry.name}`).closest<HTMLElement>('[aria-pressed]')!);
+    enterSelection(kind);
+    const cards = entries.map(entry => screen.getByTestId(`cover-${entry.name}`).closest<HTMLElement>('[data-gallery-work-id]')!);
     const { root, scrollCalls } = mockGalleryGeometry(cards);
     fireEvent.click(cards[0]);
     expect(root.scrollTop).toBe(1650);
     expect(scrollCalls).toContainEqual({ top: 1650, behavior: 'smooth' });
     fireEvent.click(cards[1]);
     expect(root.scrollTop).toBe(2450);
-    cards.forEach(card => { expect(card.getAttribute('aria-pressed')).toBe('true'); expect(card.className).not.toContain('brightness-'); });
+    cards.forEach(card => { expect(cardSelected(kind, card)).toBe(true); expect(card.className).not.toContain('brightness-'); });
     fireEvent.click(screen.getByRole('button', { name: /^筛选/ }));
     fireEvent.change(screen.getByRole('combobox', { name: kind === 'artist' ? '画师排序' : '角色排序' }), { target: { value: 'name-asc' } });
     fireEvent.keyDown(window, { key: 'Escape' });
     await screen.findByTestId(`cover-${entries[0].name}`);
-    const currentCards = entries.map(entry => screen.getByTestId(`cover-${entry.name}`).closest<HTMLElement>('[aria-pressed]')!);
+    const currentCards = entries.map(entry => screen.getByTestId(`cover-${entry.name}`).closest<HTMLElement>('[data-gallery-work-id]')!);
     expect(root.scrollTop).toBe(0);
     const currentGeometry = mockGalleryGeometry(currentCards);
     currentGeometry.tops[1] = 3000; root.scrollTop = 400;
     await act(async () => { root.style.paddingTop = '1px'; await new Promise(resolve => setTimeout(resolve, 40)); });
     expect(root.scrollTop).toBe(400);
-    expect(cards[0].getAttribute('aria-pressed')).toBe('true');
+    expect(cardSelected(kind, currentCards[0])).toBe(true);
   });
 
   it('主动切换收藏和搜索回到顶部，异步尺寸变化保留当前浏览位置', async () => {
@@ -361,11 +388,12 @@ describe.each<Kind>(['artist', 'character'])('%s 目录只负责 Tag 取用', ki
     renderLibrary(kind, 1280, [], false);
     const entries = entriesFor(kind);
     await screen.findByTestId(`cover-${entries[0].name}`);
-    const cards = entries.map(entry => screen.getByTestId(`cover-${entry.name}`).closest<HTMLElement>('[aria-pressed]')!);
+    enterSelection(kind);
+    const cards = entries.map(entry => screen.getByTestId(`cover-${entry.name}`).closest<HTMLElement>('[data-gallery-work-id]')!);
     const { root, scrollCalls } = mockGalleryGeometry(cards);
     root.scrollTop = 200;
     fireEvent.click(cards[0]);
-    expect(cards[0].getAttribute('aria-pressed')).toBe('true');
+    expect(cardSelected(kind, cards[0])).toBe(true);
     expect(root.scrollTop).toBe(200);
     expect(scrollCalls).toEqual([]);
     cards.forEach(card => expect(card.className).not.toContain('brightness-'));
@@ -377,7 +405,7 @@ describe.each<Kind>(['artist', 'character'])('%s 目录只负责 Tag 取用', ki
     // 核心入口仍按原顺序直出顶栏；手机端另外把低频动作挂进「更多操作」弹层，只做补充、不替代这些入口。
     expect(toolbar.getAllByRole('button').map(button => button.getAttribute('aria-label')).filter(Boolean)).toEqual([
       '分组导航',
-      '筛选', kindLabels(kind).draw, kind === 'artist' ? '画师库设置' : '角色库设置', ...(kind === 'character' ? ['新建自定义角色'] : []),
+      '筛选', ...(kind === 'character' ? ['多选'] : []), kindLabels(kind).draw, kind === 'artist' ? '画师库设置' : '角色库设置', ...(kind === 'character' ? ['新建自定义角色'] : []),
       '更多操作',
     ]);
     if (kind === 'artist') {
@@ -406,13 +434,16 @@ describe.each<Kind>(['artist', 'character'])('%s 目录只负责 Tag 取用', ki
       expect(screen.queryByRole('button', { name })).toBeNull();
     }
     expect(startGenerationJob).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
+    const requested = vi.mocked(fetch).mock.calls.map(call => String(call[0]));
+    expect(requested.filter(url => url !== '/api/prompt-library-cover-data')).toEqual([]);
   });
 
   it('无 Key 也能选中并复制 Tag，不新建复制历史', async () => {
     localStorage.setItem('nai_copy_history', '保留的旧记录');
     renderLibrary(kind);
-    fireEvent.click(await screen.findByTestId(`cover-${entriesFor(kind)[0].name}`));
+    await screen.findByTestId(`cover-${entriesFor(kind)[0].name}`);
+    enterSelection(kind);
+    fireEvent.click(screen.getByTestId(`cover-${entriesFor(kind)[0].name}`));
     expect(screen.queryByRole('dialog', { name: '画师权重与微调' })).toBeNull();
     expect(screen.queryByRole('dialog', { name: '角色槽位与站位排布' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '复制全部' }));
@@ -484,16 +515,12 @@ it('角色目录小池被近期批次覆盖后仍随机换批，不固定抽热�
   });
   renderLibrary('character');
   await screen.findByTestId('cover-small_pool_character_0');
-  const catalogCard = screen.getByRole('button', { name: '选择角色：small_pool_character_0' });
-  expect(within(catalogCard).getByText('Danbooru')).toBeTruthy();
-  expect(within(catalogCard).queryByText('Tag 词库')).toBeNull();
+  const catalogCard = screen.getByRole('button', { name: '查看角色：small pool character 0' });
   expect(within(catalogCard).getByTestId('cover-small_pool_character_0').getAttribute('data-show-source-badge')).toBe('false');
   fireEvent.click(screen.getByRole('button', { name: '随机抽卡' }));
   await screen.findByRole('button', { name: '返回完整目录' });
   expect(document.querySelector('[data-toolbar-count-badge]')?.textContent).toBe('12');
-  const randomCard = screen.getAllByRole('button', { name: /选择角色：small_pool_character_/ })[0];
-  expect(within(randomCard).getByText('Danbooru')).toBeTruthy();
-  expect(within(randomCard).queryByText('Tag 词库')).toBeNull();
+  const randomCard = screen.getAllByRole('button', { name: /^查看角色：small pool character / })[0];
   const randomCover = within(randomCard).getByTestId(/^cover-small_pool_character_/);
   expect(randomCover.getAttribute('data-show-source-badge')).toBe('false');
   for (let round = 1; round < 6; round++) {
@@ -519,17 +546,19 @@ it('角色目录为空时仍能抽取自定义角色，不生成预览', async (
   expect(document.querySelector('[data-toolbar-count-badge]')?.textContent).toBe('1');
   expect(getCharacterDictionaryEntriesAt).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: '生成预览' })).toBeNull();
-  const card = screen.getByRole('button', { name: `选择角色：${custom.name}` });
+  const card = screen.getByRole('button', { name: `查看角色：${custom.name}` });
   fireEvent.click(within(card).getByRole('button', { name: '编辑自定义角色信息' }));
-  expect(screen.getByRole('dialog', { name: '编辑自定义角色信息' })).toBeTruthy();
-  fireEvent.change(screen.getByRole('textbox', { name: '名称' }), { target: { value: '新的角色名称' } });
-  fireEvent.click(screen.getByRole('button', { name: '保存' }));
-  await waitFor(() => expect(p.onUpdateChain).toHaveBeenCalledWith(custom.id, { name: '新的角色名称', description: '', tags: [] }));
+  expect(screen.getByRole('dialog', { name: '编辑角色' })).toBeTruthy();
+  fireEvent.change(screen.getByRole('textbox', { name: '角色名称' }), { target: { value: '新的角色名称' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存角色' }));
+  await waitFor(() => expect(p.onUpdateChain).toHaveBeenCalledWith(custom.id, expect.objectContaining({
+    name: '新的角色名称', description: '', tags: [], basePrompt: 'blue hair, red coat', negativePrompt: '',
+  })));
   const updated = { ...custom, name: '新的角色名称', previewImage: '/synthetic-updated-cover.webp' };
   p.rerender(<CharacterLibrary chains={[updated]} onCreate={p.onCreate} onSelect={p.onSelect} onDelete={p.onDelete} onUpdateChain={p.onUpdateChain} onNavigateToPlayground={p.navigate} notify={p.notify} />);
-  const updatedCard = screen.getByRole('button', { name: '选择角色：新的角色名称' });
+  const updatedCard = screen.getByRole('button', { name: '查看角色：新的角色名称' });
   await waitFor(() => expect(within(updatedCard).getByRole('img', { name: updated.name }).getAttribute('src')).toContain(updated.previewImage));
-  expect(within(updatedCard).getByRole('button', { name: '下载图片' })).toBeTruthy();
+  expect(within(updatedCard).getByRole('button', { name: '重新生成封面' })).toBeTruthy();
   expect(p.onSelect).not.toHaveBeenCalled(); expect(p.navigate).not.toHaveBeenCalled();
 });
 
@@ -537,7 +566,7 @@ it('自定义角色保留创建入口，画师选择仍能送往实验室', asyn
   const view = renderLibrary('character');
   fireEvent.click(screen.getByRole('button', { name: '新建自定义角色' }));
   fireEvent.change(screen.getByPlaceholderText(/角色名称/), { target: { value: '合成新角色' } });
-  fireEvent.click(screen.getByRole('button', { name: '创建并编辑' }));
+  fireEvent.click(screen.getByRole('button', { name: '保存角色' }));
   expect(view.onCreate).toHaveBeenCalledWith('合成新角色', '', 'character');
   view.unmount();
   const artistView = renderLibrary('artist');
@@ -549,7 +578,7 @@ it('自定义角色保留创建入口，画师选择仍能送往实验室', asyn
   expect(startGenerationJob).not.toHaveBeenCalled();
 });
 
-it.each([1280, 390])('宽度 %s 角色大图、手机详情与新建窗口覆盖侧栏，关闭不改资料', async width => {
+it.each([1280, 390])('宽度 %s 角色详情与大图预览可关闭，新建窗口不提交资料', async width => {
   vi.stubGlobal('innerWidth', width);
   const onCreate = vi.fn(), onSelect = vi.fn(), onDelete = vi.fn(), onUpdateChain = vi.fn();
   const view = render(<div className="agent-stage safe-mode dark">
@@ -557,28 +586,26 @@ it.each([1280, 390])('宽度 %s 角色大图、手机详情与新建窗口覆盖
     <main className="isolate overflow-hidden"><CharacterLibrary chains={[{ ...custom, previewImage: '/synthetic.png' }]}
       onCreate={onCreate} onSelect={onSelect} onDelete={onDelete} onUpdateChain={onUpdateChain} onNavigateToPlayground={vi.fn()} notify={vi.fn()} /></main>
   </div>);
-  const cover = view.container.querySelector<HTMLButtonElement>(`[data-return-item-id="${custom.id}"] button.h-full`)!;
-  fireEvent.click(cover);
-  const dialogs = screen.getAllByRole('dialog');
-  expect(dialogs).toHaveLength(1);
-  for (const dialog of dialogs) {
-    expect(dialog.parentElement).toBe(view.container.firstElementChild);
-    expect(dialog.closest('main')).toBeNull();
-    expect(dialog.closest('.safe-mode.dark')).toBe(view.container.firstElementChild);
-  }
-  if (width >= 768) {
-    const desktop = screen.getByRole('dialog', { name: '图片预览' });
-    expect(desktop.classList.contains('z-[1500]')).toBe(true);
-    const image = within(desktop).getByRole('img');
-    fireEvent.click(within(desktop).getByRole('button', { name: '放大图片' }));
-    expect(image.style.transform).toContain('scale(1.25)');
-    fireEvent.click(within(desktop).getByRole('button', { name: '适应窗口' }));
-    expect(image.style.transform).toContain('scale(1)');
-  } else expect(dialogs[0].classList.contains('mobile-detail')).toBe(true);
+  const card = view.container.querySelector<HTMLButtonElement>(`[data-return-item-id="${custom.id}"]`)!;
+  fireEvent.click(card);
+  const detail = screen.getByRole('complementary', { name: custom.name });
+  expect(detail.classList.contains('aitag-detail-panel--open')).toBe(true);
+  expect(detail.classList.contains('fixed')).toBe(true);
+  expect(detail.classList.contains('z-[1250]')).toBe(true);
+  fireEvent.click(within(detail).getByRole('button', { name: '放大查看：' + custom.name }));
+  const desktop = screen.getByRole('dialog', { name: '图片预览' });
+  expect(desktop.classList.contains('z-[1500]')).toBe(true);
+  const image = within(desktop).getByRole('img');
+  fireEvent.click(within(desktop).getByRole('button', { name: '放大图片' }));
+  expect(image.style.transform).toContain('scale(1.25)');
+  fireEvent.click(within(desktop).getByRole('button', { name: '适应窗口' }));
+  expect(image.style.transform).toContain('scale(1)');
   fireEvent.keyDown(window, { key: 'Escape' });
-  expect(screen.queryByRole('dialog')).toBeNull();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  if (screen.queryByRole('complementary', { name: custom.name })) fireEvent.keyDown(window, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('complementary', { name: custom.name })).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: '新建自定义角色' }));
-  const create = screen.getByRole('dialog', { name: '新建自定义还原角色' });
+  const create = screen.getByRole('dialog', { name: '新建角色' });
   expect(create.closest('.fixed')?.parentElement).toBe(view.container.firstElementChild);
   expect(create.closest('main')).toBeNull();
   fireEvent.click(within(create).getByRole('button', { name: '取消' }));
@@ -588,8 +615,10 @@ it.each([1280, 390])('宽度 %s 角色大图、手机详情与新建窗口覆盖
 
 it('角色送往独立槽位时默认 AI 构图，目录不强制站位', async () => {
   const view = renderLibrary('character');
-  fireEvent.click(await screen.findByTestId(`cover-${fixtures.characters[0].name}`));
-  fireEvent.click(await screen.findByTestId(`cover-${fixtures.characters[1].name}`));
+  await screen.findByTestId(`cover-${fixtures.characters[0].name}`);
+  enterSelection('character');
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择角色：角色甲' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择角色：角色乙' }));
   fireEvent.click(screen.getByRole('button', { name: '导入实验室' }));
   const imported = JSON.parse(sessionStorage.getItem(IMPORT_SESSION_KEY)!);
   expect(imported.mode).toBe('append-character');
@@ -608,9 +637,9 @@ it('角色详情页点击「导入实验室」走独立角色槽通道，携带�
     negativePrompt: 'bad anatomy',
   };
   const view = renderLibrary('character', 1280, [customWithCover]);
-  const card = await screen.findByRole('button', { name: `选择角色：${customWithCover.name}` });
-  fireEvent.click(card.querySelector('button.h-full.w-full')!);
-  fireEvent.click(screen.getByRole('button', { name: '导入实验室' }));
+  const card = await screen.findByRole('button', { name: `查看角色：${customWithCover.name}` });
+  fireEvent.click(card);
+  fireEvent.click(screen.getByRole('button', { name: '送到实验室' }));
   const imported = JSON.parse(sessionStorage.getItem(IMPORT_SESSION_KEY)!);
   expect(imported.mode).toBe('append-character');
   expect(imported.params.characters).toHaveLength(1);
@@ -625,25 +654,28 @@ it('角色详情页点击「导入实验室」走独立角色槽通道，携带�
   expect(view.navigate).toHaveBeenCalledOnce();
 });
 
-it('自定义角色卡片铅笔编辑正负提示词，不显示文字编辑或切入工作台', async () => {
+it('自定义角色卡片铅笔编辑成分与负面提示词，不切入工作台', async () => {
   const p = renderLibrary('character', 1280, [custom]);
-  const card = await screen.findByRole('button', { name: '选择角色：合成自定义角色' });
+  const card = await screen.findByRole('button', { name: '查看角色：合成自定义角色' });
   const edit = within(card).getByRole('button', { name: '编辑自定义角色信息' });
   expectCustomCardLayout(card, false);
-  expect(within(card).getByText('自定义')).toBeTruthy();
   expect(within(card).queryByText('Danbooru')).toBeNull();
   expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
   fireEvent.click(edit);
-  expect(screen.getByRole('dialog', { name: '编辑自定义角色信息' })).toBeTruthy();
-  pickDirectoryOption('正面提示词', 'new positive');
-  fireEvent.change(screen.getByRole('combobox', { name: '负面提示词' }), { target: { value: 'new negative' } });
-  fireEvent.click(screen.getByRole('button', { name: '保存' }));
-  await waitFor(() => expect(p.onUpdateChain).toHaveBeenCalledWith(custom.id, { name: custom.name, description: '', tags: [], basePrompt: 'new positive', negativePrompt: 'new negative' }));
+  const dialog = screen.getByRole('dialog', { name: '编辑角色' });
+  fireEvent.click(within(dialog).getByRole('button', { name: '编辑此段' }));
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '成分提示词' }), { target: { value: 'new positive' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '负面提示词' }));
+  fireEvent.change(within(dialog).getByRole('combobox', { name: '负面提示词' }), { target: { value: 'new negative' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存角色' }));
+  await waitFor(() => expect(p.onUpdateChain).toHaveBeenCalledWith(custom.id, expect.objectContaining({
+    name: custom.name, description: '', tags: [], basePrompt: 'new positive', negativePrompt: 'new negative',
+  })));
   expect(p.onSelect).not.toHaveBeenCalled(); expect(p.navigate).not.toHaveBeenCalled();
   expect(startGenerationJob).not.toHaveBeenCalled();
   const updated = { ...custom, previewImage: '/synthetic-updated-cover.webp', basePrompt: 'new positive', negativePrompt: 'new negative' };
   p.rerender(<CharacterLibrary chains={[updated]} onCreate={p.onCreate} onSelect={p.onSelect} onDelete={p.onDelete} onUpdateChain={p.onUpdateChain} onNavigateToPlayground={p.navigate} notify={p.notify} />);
-  const updatedCard = screen.getByRole('button', { name: `选择角色：${custom.name}` });
+  const updatedCard = screen.getByRole('button', { name: `查看角色：${custom.name}` });
   await waitFor(() => expect(within(updatedCard).getByRole('img', { name: custom.name }).getAttribute('src')).toContain(updated.previewImage));
   expectCustomCardLayout(updatedCard, true);
   expect(p.onSelect).not.toHaveBeenCalled(); expect(p.navigate).not.toHaveBeenCalled();
@@ -658,9 +690,9 @@ it('自定义角色抽卡卡片和已打开的大图随最新封面一起更新'
   fireEvent.click(screen.getByRole('button', { name: '随机抽卡' }));
   await screen.findByRole('button', { name: '返回完整目录' });
   expect(document.querySelector('[data-toolbar-count-badge]')?.textContent).toBe('1');
-  const card = screen.getByRole('button', { name: `选择角色：${custom.name}` });
-  fireEvent.click(card.querySelector('button.h-full.w-full')!);
-  const viewer = screen.getByRole('dialog', { name: '图片预览' });
+  const card = screen.getByRole('button', { name: `查看角色：${custom.name}` });
+  fireEvent.click(card);
+  const viewer = screen.getByRole('complementary', { name: custom.name });
   expect(within(viewer).getByRole('img', { name: custom.name }).getAttribute('src')).toContain(original.previewImage);
   const updated = { ...original, previewImage: '/synthetic-replaced-cover.webp' };
   p.rerender(<CharacterLibrary chains={[updated]} onCreate={p.onCreate} onSelect={p.onSelect} onDelete={p.onDelete} onUpdateChain={p.onUpdateChain} onNavigateToPlayground={p.navigate} notify={p.notify} />);
@@ -672,7 +704,7 @@ it('自定义角色抽卡卡片和已打开的大图随最新封面一起更新'
 it.each<Kind>(['artist', 'character'])('%s 手机卡片爱心常驻，收藏不改变所选 Tag，角色保留长按操作', async kind => {
   renderLibrary(kind, 390);
   const entry = entriesFor(kind)[0];
-  const card = await screen.findByRole('button', { name: `选择${kind === 'artist' ? '画师' : '角色'}：${kind === 'artist' ? entry.name : entry.chinese}` });
+  const card = await screen.findByRole('button', { name: `${kind === 'artist' ? '选择画师' : '查看角色'}：${kind === 'artist' ? entry.name : entry.chinese}` });
   if (kind === 'character') { longPress(card); expect(card.getAttribute('data-press-revealed')).toBe('true'); }
   expect(card.getAttribute('aria-pressed')).toBe('false');
   const favorite = within(card).getByRole('button', { name: kind === 'artist' ? '偏好画师：' + fixtures.artists[0].name : '收藏' });
@@ -684,16 +716,16 @@ it.each<Kind>(['artist', 'character'])('%s 手机卡片爱心常驻，收藏不�
 });
 it('自定义角色长按可用铅笔，详情编辑入口也打开同一信息窗而不进工作台', async () => {
   const roleWithCover = { ...custom, previewImage: '/synthetic-character.webp' };
-  const p = renderLibrary('character', 390, [roleWithCover]); const card = screen.getByRole('button', { name: '选择角色：合成自定义角色' });
+  const p = renderLibrary('character', 390, [roleWithCover]); const card = screen.getByRole('button', { name: '查看角色：合成自定义角色' });
   longPress(card); expect(card.getAttribute('aria-pressed')).toBe('false');
   fireEvent.click(within(card).getByRole('button', { name: '编辑自定义角色信息' }));
-  const editDialog = screen.getByRole('dialog', { name: '编辑自定义角色信息' });
+  const editDialog = screen.getByRole('dialog', { name: '编辑角色' });
   fireEvent.click(within(editDialog).getByRole('button', { name: '关闭' }));
-  fireEvent.click(card.querySelector('button.h-full.w-full')!);
-  const detail = (await screen.findAllByRole('dialog', { name: custom.name })).find(dialog => dialog.classList.contains('mobile-detail'))!;
+  fireEvent.click(card);
+  const detail = await screen.findByRole('complementary', { name: custom.name });
   expect(detail).toBeTruthy();
-  fireEvent.click(within(detail).getByRole('button', { name: '编辑还原' }));
-  expect(screen.getByRole('dialog', { name: '编辑自定义角色信息' })).toBeTruthy();
+  fireEvent.click(within(detail).getByRole('button', { name: '编辑' }));
+  expect(screen.getByRole('dialog', { name: '编辑角色' })).toBeTruthy();
   expect(p.onSelect).not.toHaveBeenCalled(); expect(p.navigate).not.toHaveBeenCalled();
 });
 
@@ -702,7 +734,7 @@ it.each([
   { width: 1280, previewImage: '/synthetic.png' }, { width: 390, previewImage: '/synthetic.png' },
 ])('宽度 $width、封面 $previewImage 的自定义角色沿用风格串按钮布局，词库角色不可删除；取消不删除', async ({ width, previewImage }) => {
   const p = renderLibrary('character', width, [{ ...custom, previewImage }]);
-  const card = screen.getByRole('button', { name: `选择角色：${custom.name}` });
+  const card = screen.getByRole('button', { name: `查看角色：${custom.name}` });
   if (width === 390) { longPress(card); expect(card.getAttribute('data-press-revealed')).toBe('true'); }
   const remove = within(card).getByRole('button', { name: '删除这个自定义角色' });
   expectCustomCardLayout(card, Boolean(previewImage));
@@ -714,7 +746,7 @@ it.each([
     await waitFor(() => expect(within(card).getByRole('button', { name: '取消收藏' }).getAttribute('aria-pressed')).toBe('true'));
   }
   expect(card.getAttribute('aria-pressed')).toBe('false');
-  const catalog = await screen.findByRole('button', { name: '选择角色：角色甲' });
+  const catalog = await screen.findByRole('button', { name: '查看角色：角色甲' });
   expect(within(catalog).queryByRole('button', { name: '删除这个自定义角色' })).toBeNull();
   confirmAction.mockResolvedValueOnce(false);
   fireEvent.click(remove);
@@ -727,22 +759,25 @@ it.each([
   expect(startGenerationJob).not.toHaveBeenCalled();
 });
 
-it('自定义角色删除失败保留选择和详情且只提示失败，重试成功关闭详情并清除选择', async () => {
+it('自定义角色详情删除失败保留详情且只提示失败，重试成功关闭详情', async () => {
   const p = renderLibrary('character', 390, [{ ...custom, previewImage: '/synthetic.png' }]);
-  const card = screen.getByRole('button', { name: `选择角色：${custom.name}` });
+  const card = screen.getByRole('button', { name: `查看角色：${custom.name}` });
   fireEvent.click(card);
-  fireEvent.click(card.querySelector('button.h-full.w-full')!);
-  const detail = screen.getAllByRole('dialog', { name: custom.name }).find(dialog => dialog.classList.contains('mobile-detail'))!;
-  const remove = within(detail).getByRole('button', { name: '删除这个自定义角色' });
+  const detail = screen.getByRole('complementary', { name: custom.name });
+  const openDelete = () => {
+    fireEvent.click(within(detail).getByRole('button', { name: '更多操作' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '更多操作' })).getByRole('button', { name: '删除' }));
+  };
   p.onDelete.mockRejectedValueOnce(new Error('合成删除失败'));
-  fireEvent.click(remove);
+  openDelete();
   await waitFor(() => expect(p.notify).toHaveBeenCalledWith('删除失败，请稍后重试', 'error'));
   expect(p.notify).not.toHaveBeenCalledWith('自定义角色已删除');
+  expect(p.onDelete).toHaveBeenCalledWith(custom.id);
   expect(card.getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getAllByRole('dialog', { name: custom.name })).toHaveLength(1);
-  fireEvent.click(remove);
+  expect(screen.getAllByRole('complementary', { name: custom.name })).toHaveLength(1);
+  openDelete();
   await waitFor(() => expect(p.notify).toHaveBeenCalledWith('自定义角色已删除'));
-  expect(screen.queryByRole('dialog', { name: custom.name })).toBeNull();
+  expect(screen.queryByRole('complementary', { name: custom.name })).toBeNull();
   expect(card.getAttribute('aria-pressed')).toBe('false');
 });
 
@@ -758,7 +793,7 @@ it('删除抽卡中的自定义角色后，父级刷新移除抽卡卡片且不�
     p.rerender(<CharacterLibrary chains={[]} onCreate={p.onCreate} onSelect={p.onSelect} onDelete={p.onDelete} onUpdateChain={p.onUpdateChain} onNavigateToPlayground={p.navigate} notify={p.notify} />);
   });
   fireEvent.click(screen.getByRole('button', { name: '删除这个自定义角色' }));
-  await waitFor(() => expect(screen.queryByRole('button', { name: `选择角色：${custom.name}` })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('button', { name: `查看角色：${custom.name}` })).toBeNull());
   expect(p.onDelete).toHaveBeenCalledWith(custom.id);
   expect(p.onSelect).not.toHaveBeenCalled();
 });

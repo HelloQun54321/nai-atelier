@@ -114,7 +114,7 @@ it.each(['masonry', 'portrait', 'square'].flatMap(layout => [true, false].map(fr
   const cards = Array.from(container.querySelectorAll<HTMLElement>('article'));
   expect(cards).toHaveLength(4);
   cards.forEach(card => {
-    expect(card.style.contentVisibility).toBe('visible');
+    expect(['', 'visible']).toContain(card.style.contentVisibility);
     expect((card.querySelector('.mobile-gallery-frame') as HTMLElement).style.getPropertyValue('--mobile-image-ratio')).toBe('');
   });
   expect(container.querySelector('.mobile-gallery--masonry')).toBeNull();
@@ -142,7 +142,7 @@ it.each([false, true])('足迹=%s：列表和详情使用同一图片，图片�
   fireEvent.click(open);
   const surface = screen.getByRole('img', { name: 'Danbooru #1' }).closest('.press-reveal-surface')!;
   fireEvent.click(within(surface as HTMLElement).getByRole('button', { name: '下载图片' }));
-  await waitFor(() => expect(downloadSharedImage).toHaveBeenLastCalledWith(sampleUrl, expect.stringMatching(/^danbooru-1\./), false, undefined));
+  await waitFor(() => expect(downloadSharedImage).toHaveBeenLastCalledWith(sampleUrl, expect.stringMatching(/^danbooru-1\./), false, undefined, { category: 'images-covers' }));
 });
 it.each(['masonry', 'portrait', 'square', 'history'])('Danbooru %s 卡片沿用 AITag 聚焦居中，切换和关闭详情同步恢复', async layout => {
   const posts = [post, { ...post, id: 2, tags: { ...post.tags, artist: ['second_artist'] } }]

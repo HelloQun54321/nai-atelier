@@ -1047,7 +1047,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           <FlaskConical />
         </IconButton>
       )}
-      {selected.section === 'items' && (
+      {selected.section !== 'saved' && (
         <IconButton
           label="编辑"
           tone="ghost"

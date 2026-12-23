@@ -1,4 +1,3 @@
-import { openPurposeGroup } from '../support/promptPurposeGroups';
 import { PromptLibraryContext, PromptLibraryWorkspace, PromptLibraryRandomButton, PromptLibraryFieldActions } from '../../components/PromptLibraryAccess';
 import { normalizeAppearancePreferences, saveAppearancePreferences } from '../../services/appearancePreferences';
 // @vitest-environment jsdom
@@ -155,16 +154,18 @@ const setup = async (entry = 'aitag') => {
   await screen.findByTestId('list');
   await waitFor(() => expect(mocks.getAllChains).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole('button', { name: entry }));
-  if (entry === 'prompts') await screen.findByRole('searchbox', { name: '搜索名称、正文或标签' });
+  // 内容库与统一浏览器首次进入走动态分包，给首次冷加载留出编译时间。
+  if (entry === 'prompts') await screen.findByRole('searchbox', { name: '搜索名称、正文或标签' }, { timeout: 5000 });
   else await screen.findByRole('button', { name: '保存合成作品' });
 };
 const selectPromptScope = (scope: 'items' | 'saved') => {
-  const toggle = screen.queryByRole('button', { name: '展开文件夹' });
-  if (toggle) fireEvent.click(toggle);
+  const wasCollapsed = Boolean(screen.queryByRole('button', { name: '展开文件夹' }));
+  if (wasCollapsed) fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   const nav = screen.queryByRole('complementary', { name: '提示词文件夹导航' });
   if (nav) {
     const tab = within(nav).getByRole('tab', { name: scope === 'items' ? '片段' : '组合' });
     if (tab.getAttribute('aria-selected') !== 'true') fireEvent.click(tab);
+    if (wasCollapsed && screen.queryByRole('button', { name: '收起文件夹' })) fireEvent.click(screen.getByRole('button', { name: '收起文件夹' }));
     return;
   }
   const value = scope === 'items' ? 'items:*' : 'saved:*';
@@ -185,11 +186,17 @@ const currentPromptScope = () => {
   const btn = screen.queryByRole('button', { name: /展开文件夹|收起文件夹/ });
   return btn?.title.includes('组合') ? 'saved' : 'items';
 };
-/** 卡片已无铅笔：先打开详情，再点顶栏「编辑」。 */
+/** 详情已统一为就地编辑：从「编辑成分」进入统一编辑弹窗。 */
 const openCombinationEditor = async (name: string) => {
   fireEvent.click(screen.getByRole('button', { name: `查看${name}` }));
   const detail = await screen.findByRole('complementary', { name });
-  fireEvent.click(within(detail).getByRole('button', { name: '编辑' }));
+  const direct = within(detail).queryByRole('button', { name: '编辑成分' });
+  if (direct) fireEvent.click(direct);
+  else {
+    fireEvent.click(within(detail).getByRole('button', { name: '更多操作' }));
+    fireEvent.click(await screen.findByRole('button', { name: '编辑成分' }));
+  }
+  return screen.findByRole('dialog', { name: '编辑组合' });
 };
 const customCharacter = (id: string, name: string) => ({ ...saved, id, type: 'character' as const, name, tags: [], basePrompt: '', description: '', previewImage: undefined } as PromptChain);
 
@@ -276,17 +283,19 @@ it('文件夹内新建通过真实App回调广播保存回执，返回时保留�
   }
 });
 
-it('助手改角色名后组合投影卡片同步回读，保留页面与搜索，不复活角色名文件夹', async () => {
+it('角色改名不再投影进提示词库，组合卡片同步回读并保留页面与搜索', async () => {
   const snapshot = contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', filled: true } } }, '2026-10-21')!;
   const oldChar = customCharacter('old-char', '旧分类');
-  const combo = { ...saved, id: 'sync-combo', name: '同步组合', type: 'preset', tags: ['角色'], params: { _rollContentSnapshot: snapshot } } as unknown as PromptChain;
+  const combo = { ...saved, id: 'sync-combo', name: '同步组合', type: 'preset', tags: ['角色'], params: { ...saved.params, _rollContentSnapshot: snapshot } } as unknown as PromptChain;
   let records: PromptChain[] = [oldChar, combo];
   mocks.getAllChains.mockImplementation(async () => records);
   await setup('prompts');
   selectPromptScope('saved');
-  if (screen.queryByRole('button', { name: '展开文件夹' })) fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  await screen.findByRole('button', { name: '文件夹「角色」' });
-  expect(screen.getByRole('button', { name: '查看旧分类' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
+  expect(await screen.findByRole('button', { name: '查看同步组合' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '查看旧分类' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '文件夹「角色」' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '文件夹「旧分类」' })).toBeNull();
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: '保持现场' } });
   let finishOld!: (value: string[]) => void;
   mocks.getPromptLibraryTagNames.mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }));
@@ -296,48 +305,50 @@ it('助手改角色名后组合投影卡片同步回读，保留页面与搜索�
   await waitFor(() => expect(currentPromptScope()).toBe('saved'));
   expect((screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }) as HTMLInputElement).value).toBe('保持现场');
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: '' } });
-  await waitFor(() => expect(screen.getByRole('button', { name: '查看新分类' })).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('button', { name: '查看同步组合' })).toBeTruthy());
   expect(screen.queryByRole('button', { name: '查看旧分类' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '查看新分类' })).toBeNull();
   expect(screen.queryByRole('button', { name: '文件夹「旧分类」' })).toBeNull();
   expect(screen.queryByRole('button', { name: '文件夹「新分类」' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '文件夹「角色」' })).toBeNull();
   await act(async () => { finishOld(['旧分类']); });
   await act(async () => { await Promise.resolve(); });
   expect(screen.queryByRole('button', { name: '文件夹「旧分类」' })).toBeNull();
   expect(currentPromptScope()).toBe('saved');
 });
 
-it('空自定义角色投影为组合卡片，冷回读后保存与详情可选用「角色」标签', async () => {
+it('空自定义角色不投影到组合库，冷回读后组合详情可选真实「角色」文件夹', async () => {
   localStorage.setItem('nai_safe_mode_startup', 'false');
+  categoryTree = { revision: 1, nodes: [{ id: '角色', name: '角色', parentId: null }] };
+  mocks.getPromptLibraryTagNames.mockResolvedValue(['角色']);
   const emptyChar = customCharacter('empty-char', '未来项目');
   mocks.getAllChains.mockResolvedValue([emptyChar]);
   await setup('prompts');
   selectPromptScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
   await screen.findByRole('button', { name: '文件夹「角色」' });
-  expect(screen.getByRole('button', { name: '查看未来项目' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '查看未来项目' })).toBeNull();
   expect(screen.queryByRole('button', { name: '文件夹「未来项目」' })).toBeNull();
   expect(screen.getByRole('button', { name: '新建文件夹' })).toBeTruthy();
   cleanup(); mocks.getAllChains.mockClear();
+  localStorage.removeItem('nai_workspace_tabs_v1');
   const snapshot = contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', filled: true } } }, '2026-10-21')!;
-  const combo = { ...saved, id: 'empty-directory-combo', name: '准备分类的组合', type: 'preset', tags: [], params: { _rollContentSnapshot: snapshot } } as unknown as PromptChain;
-  mocks.getAllChains.mockResolvedValue([emptyChar, combo]);
+  let stored = { ...saved, id: 'empty-directory-combo', name: '准备分类的组合', type: 'preset', tags: [], params: { ...saved.params, seed: 42, _rollContentSnapshot: snapshot }, previewImage: '/api/assets/covers/keep.png' } as unknown as PromptChain;
+  mocks.getAllChains.mockImplementation(async () => [emptyChar, stored]);
+  mocks.updateChain.mockImplementation(async (id: string, updates: Partial<PromptChain>) => { if (id === stored.id) stored = { ...stored, ...updates }; });
   await setup('prompts');
   selectPromptScope('saved');
-  await openCombinationEditor('准备分类的组合');
-  const roll = await screen.findByRole('dialog', { name: '搭配' });
-  await waitFor(() => expect(roll.querySelector('[data-content-roll-row="directory:environment-scene"]')?.textContent).toContain('night'));
-  fireEvent.click(within(roll).getByRole('button', { name: '保存组合' }));
-  const saveDialog = await screen.findByRole('dialog', { name: '保存修改' });
-  fireEvent.change(within(saveDialog).getByRole('textbox', { name: '组合标签' }), { target: { value: '角色' } });
-  expect((within(saveDialog).getByRole('textbox', { name: '组合标签' }) as HTMLInputElement).value).toBe('角色');
-  fireEvent.click(within(saveDialog).getByRole('button', { name: '取消' }));
-  fireEvent.click(screen.getByRole('button', { name: '关闭搭配面板' }));
   fireEvent.click(screen.getByRole('button', { name: '查看准备分类的组合' }));
   const detail = await screen.findByLabelText('准备分类的组合', { selector: 'aside' });
-  fireEvent.click(within(detail).getByRole('button', { name: '编辑标签' }));
-  fireEvent.click(within(detail).getByRole('button', { name: '选择已有标签' }));
-  fireEvent.click(await within(detail).findByRole('button', { name: '#角色' }));
-  expect((within(detail).getByRole('textbox', { name: '编辑自定义标签' }) as HTMLInputElement).value).toBe('角色');
+  fireEvent.click(within(detail).getByRole('button', { name: '选择文件夹' }));
+  const popover = await screen.findByRole('dialog', { name: '选择文件夹' });
+  fireEvent.click(within(popover).getByRole('checkbox', { name: '角色' }));
+  await waitFor(() => expect(mocks.updateChain).toHaveBeenCalledWith(stored.id, { tags: ['角色'] }));
+  expect(stored.tags).toEqual(['角色']);
+  await waitFor(() => expect(within(detail).getByRole('button', { name: '选择文件夹' }).textContent).toContain('角色'));
+  expect(within(detail).getAllByText('night').length).toBeGreaterThan(0);
+  expect(decodeURIComponent(within(detail).getByRole('img', { name: '准备分类的组合' }).getAttribute('src') || '')).toContain('/api/assets/covers/keep.png');
+  expect(mocks.createChainWithData).not.toHaveBeenCalled();
 });
 
 it('组合范围提供新建自定义文件夹入口且首读不触发写入', async () => {
@@ -418,7 +429,7 @@ it('共享导航新增目录沿用当前上级，全部视图新增根目录，�
   fireEvent.change(within(directoryDialog).getByRole('textbox', { name: '文件夹名称' }), { target: { value: '片段孙目录' } });
   fireEvent.click(within(directoryDialog).getByRole('button', { name: '保存' }));
   await waitFor(() => expect(directoryTree.nodes).toContainEqual(expect.objectContaining({ name: '片段孙目录', parentId: 'fragment-child' })));
-  fireEvent.click(within(fragmentNav).getByRole('button', { name: '全部' }));
+  fireEvent.click(within(fragmentNav).getByRole('button', { name: '片段 / 全部' }));
   fireEvent.click(within(fragmentNav).getByRole('button', { name: '新建文件夹' }));
   directoryDialog = await screen.findByRole('dialog', { name: '新建文件夹' });
   expect((within(directoryDialog).getByRole('combobox', { name: '上级文件夹' }) as HTMLSelectElement).value).toBe('');
@@ -493,7 +504,7 @@ it('片段目录独立导航保留搜索标签，其他范围不受目录限制�
   expect(screen.queryByRole('button', { name: '管理目录' })).toBeNull();
   fireEvent.keyDown(window, { key: 'Escape' });
   fireEvent.click(screen.getByRole('button', { name: '展开文件夹' }));
-  fireEvent.click(screen.getByRole('button', { name: '全部' }));
+  fireEvent.click(screen.getByRole('button', { name: '片段 / 全部' }));
   expect(currentPromptScope()).toBe('items');
   expect(screen.queryByRole('button', { name: '查看夜间组合' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '场景' }));
@@ -595,35 +606,25 @@ it.each([false, true])('分享包回读使用真实刷新返回约定，刷新�
     : '合成分享包已回读'));
 });
 
-it('内容库粘贴原文直接保存，查看回执打开原文详情且不修改实验室或拆分提示词', async () => {
-  const text = '  {{snow}}, 1.2::hair::\r\n[smile]  ';
-  mocks.createChainWithData.mockImplementation(async (name, description, data, type) => ({ ...saved, ...data, id: data.params?._collectedCategory ? 'organized-fragment' : 'captured', name, description, type }));
+it('内容库新建片段保留完整原文并直接打开详情，取用不修改实验室或拆分提示词', async () => {
+  const text = '  {{snow}}, 1.2::hair::\n[smile]  ';
+  mocks.createChainWithData.mockImplementation(async (name, description, data, type) => ({ ...saved, ...data, id: 'captured', name, description, type }));
   await setup('prompts');
-  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
-  fireEvent.paste(screen.getByRole('textbox', { name: '提示词原文' }), { clipboardData: { getData: () => text } });
-  fireEvent.change(screen.getByRole('combobox', { name: '分类' }), { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: '保存原文' }));
-  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('{{snow}}, 1.2::hair::', '', { type: 'preset', name: '{{snow}}, 1.2::hair::', tags: [], basePrompt: text, params: { _collectedPrompt: 1, _promptLibraryPurposes: [] } }, 'preset'));
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: '粘贴收录' })).toBeNull());
+  fireEvent.click(screen.getAllByRole('button', { name: '新建' })[0]);
+  const dialog = await screen.findByRole('dialog', { name: '新建片段' });
+  fireEvent.change(within(dialog).getByLabelText('提示词原文'), { target: { value: text } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存片段' }));
+  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('{{snow}}, 1.2::hair::', '', {
+    type: 'preset', name: '{{snow}}, 1.2::hair::', basePrompt: text, negativePrompt: '',
+    params: { _collectedPrompt: 1, _collectedCategory: 'general', _promptLibraryPurposes: [], _promptLibraryDirectoryIds: [] },
+  }, 'preset'));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建片段' })).toBeNull());
   expect(currentPromptScope()).toBe('items');
-  fireEvent.click(await screen.findByRole('button', { name: '查看' }));
-  const detail = await screen.findByRole('complementary', { name: '{{snow}}, 1.2::hair::' });
-  expect(detail.textContent).toContain(text);
-  fireEvent.click(within(detail).getByRole('button', { name: '编辑' }));
-  const editor = await screen.findByRole('dialog', { name: '编辑原文' });
-  fireEvent.change(within(editor).getByRole('combobox', { name: '分类' }), { target: { value: 'fragment' } });
-  fireEvent.click(within(editor).getByText('选择文件夹'));
-  fireEvent.click(within(editor).getByRole('checkbox', { name: '场景' }));
-  fireEvent.click(within(editor).getByRole('button', { name: '另存片段' }));
-  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledTimes(2));
-  expect(mocks.createChainWithData).toHaveBeenNthCalledWith(2, '{{snow}}, 1.2::hair::', '', expect.objectContaining({
-    type: 'preset', basePrompt: text, params: expect.objectContaining({ _collectedPrompt: 1, _collectedCategory: 'general', _promptLibraryDirectoryIds: [LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS.scene], _promptLibraryPurposes: [] }),
-  }), 'preset');
-  expect(detail.textContent).toContain(text);
+  const detail = await screen.findByLabelText('{{snow}}, 1.2::hair::', { selector: 'aside' });
+  expect((within(detail).getByLabelText('英文提示词') as HTMLTextAreaElement).value).toBe(text);
   expect(mocks.updateChain).not.toHaveBeenCalled();
   expect(mocks.deleteChain).not.toHaveBeenCalled();
-  const originalDetail = await screen.findByRole('complementary', { name: '{{snow}}, 1.2::hair::' });
-  fireEvent.click(within(originalDetail).getByRole('button', { name: '送到实验室' }));
+  fireEvent.click(within(detail).getByRole('button', { name: '送到实验室' }));
   const useDialog = await screen.findByRole('dialog', { name: '使用提示词' });
   fireEvent.click(within(useDialog).getByRole('button', { name: '使用' }));
   await waitFor(() => expect(screen.getByTestId('view').textContent).toBe('playground'));
@@ -660,8 +661,9 @@ it('提取候选接入现有列表，保存回执丢失后重试沿用身份且�
   });
   try {
     await setup('prompts');
-    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
-    fireEvent.click(screen.getByRole('button', { name: 'AI 提取分类' }));
+    fireEvent.click(screen.getAllByRole('button', { name: '新建' })[0]);
+    const newDialog = await screen.findByRole('dialog', { name: '新建片段' });
+    fireEvent.click(within(newDialog).getByRole('button', { name: 'AI 提取' }));
     const dialog = await screen.findByRole('dialog', { name: 'AI 提取分类' });
     expect(extract).not.toHaveBeenCalled();
     expect(mocks.createChainWithData).not.toHaveBeenCalled();
@@ -689,16 +691,15 @@ it('提取候选接入现有列表，保存回执丢失后重试沿用身份且�
   } finally { config.mockRestore(); extract.mockRestore(); dictionarySpies.forEach(spy => spy.mockRestore()); }
 });
 
-it('App读取实际用户目录后，粘贴收录将所选深层目录归属保存到真实创建回调', async () => {
+it('App读取实际用户目录后，新建片段将所选深层目录归属保存到真实创建回调', async () => {
   const directories = { revision: 7, nodes: [{ id: 'own-root', parentId: null, name: '我的素材' }, { id: 'own-leaf', parentId: 'own-root', name: '局部描述', target: 'character' as const }] };
   mocks.loadDirectories.mockResolvedValue(directories);
   mocks.createChainWithData.mockImplementation(async (name, description, data, type) => ({ ...saved, ...data, id: 'custom-captured', name, description, type }));
   await setup('prompts');
   const reads = mocks.getAllChains.mock.calls.length;
-  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
-  const dialog = await screen.findByRole('dialog', { name: '粘贴收录' });
-  fireEvent.change(within(dialog).getByRole('textbox', { name: '提示词原文' }), { target: { value: '1.2::blue eyes::' } });
-  fireEvent.change(within(dialog).getByRole('combobox', { name: '分类' }), { target: { value: 'fragment' } });
+  fireEvent.click(screen.getAllByRole('button', { name: '新建' })[0]);
+  const dialog = await screen.findByRole('dialog', { name: '新建片段' });
+  fireEvent.change(within(dialog).getByLabelText('提示词原文'), { target: { value: '1.2::blue eyes::' } });
   fireEvent.click(within(dialog).getByText('选择文件夹'));
   fireEvent.click(within(dialog).getByRole('button', { name: '展开目录「我的素材」' }));
   fireEvent.click(within(dialog).getByRole('checkbox', { name: '我的素材 / 局部描述' }));
@@ -710,17 +711,20 @@ it('App读取实际用户目录后，粘贴收录将所选深层目录归属保�
   expect(screen.queryByTestId('editor')).toBeNull();
 });
 
-it('粘贴原文可选指定分类，直接创建对应条目库记录', async () => {
+it('新建片段可选指定文件夹，直接创建对应条目库记录', async () => {
   const text = 'snow, night';
   mocks.createChainWithData.mockImplementation(async (name, description, data, type) => ({ ...saved, ...data, id: 'captured-category', name, description, type }));
   await setup('prompts');
-  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
-  fireEvent.paste(screen.getByRole('textbox', { name: '提示词原文' }), { clipboardData: { getData: () => text } });
-  fireEvent.change(screen.getByRole('combobox', { name: '分类' }), { target: { value: 'fragment' } });
-  fireEvent.click(screen.getByText('选择文件夹'));
-  fireEvent.click(screen.getByRole('checkbox', { name: '人物' }));
-  fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
-  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('snow, night', '', { type: 'preset', name: 'snow, night', tags: [], basePrompt: text, params: { _collectedPrompt: 1, _collectedCategory: 'general', _promptLibraryDirectoryIds: [LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS.appearance], _promptLibraryPurposes: [] } }, 'preset'));
+  fireEvent.click(screen.getAllByRole('button', { name: '新建' })[0]);
+  const dialog = await screen.findByRole('dialog', { name: '新建片段' });
+  fireEvent.change(within(dialog).getByLabelText('提示词原文'), { target: { value: text } });
+  fireEvent.click(within(dialog).getByText('选择文件夹'));
+  fireEvent.click(within(dialog).getByRole('checkbox', { name: '人物' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存片段' }));
+  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('snow, night', '', {
+    type: 'preset', name: 'snow, night', basePrompt: text, negativePrompt: '',
+    params: { _collectedPrompt: 1, _collectedCategory: 'general', _promptLibraryDirectoryIds: [LEGACY_PROMPT_LIBRARY_DIRECTORY_IDS.appearance], _promptLibraryPurposes: [] },
+  }, 'preset'));
 });
 
 it('主库全部视图同时检索片段与收录原文，真实收录回执可独立打开原文详情', async () => {
@@ -736,16 +740,16 @@ it('主库全部视图同时检索片段与收录原文，真实收录回执可�
   expect(screen.getByRole('button', { name: '查看旧片段' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '查看另一个片段' })).toBeNull();
   mocks.createChainWithData.mockImplementationOnce(async (name, description, data, type) => ({ ...saved, ...data, id: 'captured-with-tags', name, description, type }));
-  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
-  fireEvent.change(screen.getByRole('textbox', { name: '提示词原文' }), { target: { value: 'new_sky' } });
-  fireEvent.change(screen.getByRole('combobox', { name: '分类' }), { target: { value: '' } });
-  openPurposeGroup('画面与场景'); fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
-  fireEvent.click(screen.getByRole('button', { name: '保存原文' }));
-  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('new_sky', '', expect.objectContaining({ tags: [], params: expect.objectContaining({ _promptLibraryPurposes: ['atmosphere'] }), basePrompt: 'new_sky' }), 'preset'));
-  fireEvent.click(await screen.findByRole('button', { name: '查看' }));
-  const detail = await screen.findByRole('complementary', { name: 'new_sky' });
-  expect(detail.textContent).toContain('new_sky');
-  expect((screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }) as HTMLInputElement).value).toBe('');
+  fireEvent.click(screen.getAllByRole('button', { name: '新建' })[0]);
+  const newDialog = await screen.findByRole('dialog', { name: '新建片段' });
+  fireEvent.change(within(newDialog).getByLabelText('提示词原文'), { target: { value: 'new_sky' } });
+  fireEvent.click(within(newDialog).getByRole('button', { name: '光影与氛围' }));
+  fireEvent.click(within(newDialog).getByRole('button', { name: '保存片段' }));
+  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('new_sky', '', expect.objectContaining({ params: expect.objectContaining({ _promptLibraryPurposes: ['atmosphere'] }), basePrompt: 'new_sky' }), 'preset'));
+  const detail = await screen.findByLabelText('new_sky', { selector: 'aside' });
+  expect((within(detail).getByLabelText('英文提示词') as HTMLTextAreaElement).value).toBe('new_sky');
+  fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: '' } });
+  expect(await screen.findByRole('button', { name: '查看new_sky' })).toBeTruthy();
   expect(mocks.updateChain).not.toHaveBeenCalled();
 });
 
@@ -758,7 +762,7 @@ it('库页片段只维护资料，从实验室目标取用可撤销且不修改�
   fireEvent.click(screen.getByRole('button', { name: '查看待用资料' }));
   expect(screen.queryByRole('button', { name: '使用' })).toBeNull();
   expect(screen.queryByRole('button', { name: '保存并使用' })).toBeNull();
-  expect(screen.queryByRole('button', { name: '送到实验室' })).toBeNull();
+  expect(screen.getByRole('button', { name: '送到实验室' })).toBeTruthy();
   expect(mocks.updateChain).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'playground' }));
   await screen.findByTestId('editor');
@@ -778,35 +782,42 @@ it('库页片段只维护资料，从实验室目标取用可撤销且不修改�
   expect(mocks.createChainWithData).not.toHaveBeenCalled();
 });
 
-it('旧多人组合编辑先选择角色，所选角色另存新组合不覆盖旧组合', async () => {
+it('旧多人组合编辑展示全部角色成分，保存只更新原组合且不修改原快照对象', async () => {
   localStorage.setItem('nai_safe_mode_startup', 'false');
   const snapshot = contentSnapshotOf({ picks: { appearance: { kind: 'appearance', text: 'silver_hair', filled: true }, scene: { kind: 'scene', text: 'night', filled: true } } }, '2026-10-21')!;
   snapshot.roles = [ { ...snapshot.roles[0], key: 'one', name: '人物甲' }, { ...snapshot.roles[0], key: 'two', name: '人物乙', sections: { appearance: 'black_hair' } } ];
   const original = { ...saved, id: 'old-multiple', name: '双人旧组合', type: 'preset', tags: ['旧组合标签'], params: { _rollContentSnapshot: snapshot } } as unknown as PromptChain;
+  const snapshotBefore = structuredClone(snapshot);
   mocks.getAllChains.mockResolvedValue([original]);
-  mocks.createChainWithData.mockImplementationOnce(async (name, description, data, type) => ({ ...saved, ...data, id: 'new-combination', name, description, type }));
   await setup('prompts');
   selectPromptScope('saved');
-  await openCombinationEditor('双人旧组合');
-  const dialog = await screen.findByRole('dialog', { name: '选择组合中的角色' });
-  expect(screen.queryByRole('dialog', { name: '搭配' })).toBeNull();
-  fireEvent.click(within(dialog).getByRole('button', { name: '人物乙' }));
-  const roll = await screen.findByRole('dialog', { name: '搭配' });
-  await waitFor(() => expect(roll.querySelector('[data-content-roll-row="directory:person-appearance"]')?.textContent).toContain('black_hair'));
-  expect(roll.querySelector('[data-content-roll-row="directory:person-appearance"]')?.textContent).not.toContain('silver_hair');
-  expect(roll.querySelector('[data-content-roll-row="directory:environment-scene"]')?.textContent).toContain('night');
-  fireEvent.click(within(roll).getByRole('button', { name: '保存组合' }));
-  const saveDialog = await screen.findByRole('dialog', { name: '保存组合' });
-  expect((within(saveDialog).getByRole('textbox', { name: '组合标签' }) as HTMLInputElement).value).toBe('旧组合标签');
-  fireEvent.click(within(saveDialog).getByRole('button', { name: '保存' }));
-  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledOnce());
-  expect(mocks.createChainWithData.mock.calls[0][2]).toMatchObject({ tags: ['旧组合标签'] });
-  expect(mocks.updateChain).not.toHaveBeenCalled();
-  expect(snapshot.roles[0].sections.appearance).toBe('silver_hair');
-  expect(snapshot.roles).toHaveLength(2);
+  const dialog = await openCombinationEditor('双人旧组合');
+  expect(within(dialog).getByText(/人物甲/)).toBeTruthy();
+  expect(within(dialog).getByText(/人物乙/)).toBeTruthy();
+  expect(within(dialog).getByText('silver_hair')).toBeTruthy();
+  expect(within(dialog).getByText('black_hair')).toBeTruthy();
+  expect(within(dialog).getByText('night')).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存修改' }));
+  await waitFor(() => expect(mocks.updateChain).toHaveBeenCalledWith(original.id, expect.objectContaining({
+    tags: ['旧组合标签'],
+    params: expect.objectContaining({ _rollContentSnapshot: expect.objectContaining({ items: expect.arrayContaining([
+      expect.objectContaining({ text: 'silver_hair' }), expect.objectContaining({ text: 'black_hair' }), expect.objectContaining({ text: 'night' }),
+    ]) }) }),
+  })));
+  expect(mocks.createChainWithData).not.toHaveBeenCalled();
+  const originalParams: unknown = original.params;
+  if (!originalParams || typeof originalParams !== 'object' || !('_rollContentSnapshot' in originalParams)) {
+    throw new Error('原组合缺少内容快照');
+  }
+  expect(originalParams._rollContentSnapshot).toEqual(snapshotBefore);
 });
 
-it.each([[' 夜景，常用,夜景 ', ['夜景', '常用']], ['', []]] as const)('新组合保存标签 %s，创建回执可直接用于库页筛选', async (text, tags) => {
+it.each([[true, ['夜景', '常用']], [false, []]] as const)('新组合保存文件夹=%s，创建回执可直接用于库页筛选', async (withFolders, tags) => {
+  categoryTree = { revision: 1, nodes: [
+    { id: '夜景', name: '夜景', parentId: null },
+    { id: '常用', name: '常用', parentId: null },
+  ] };
+  mocks.getPromptLibraryTagNames.mockResolvedValue(['夜景', '常用']);
   mocks.getAllChains.mockResolvedValue([
     customCharacter('night-char', '夜景'),
     { ...saved, id: 'scene-fragment', name: '夜景片段', type: 'scene', basePrompt: 'night', params: { ...saved.params, _promptLibraryPurposes: ['place'] } },
@@ -814,19 +825,19 @@ it.each([[' 夜景，常用,夜景 ', ['夜景', '常用']], ['', []]] as const)
   mocks.createChainWithData.mockImplementationOnce(async (name, description, data, type) => ({ ...saved, ...data, id: 'tagged-combination', name, description, type }));
   await setup('prompts');
   selectPromptScope('saved');
-  fireEvent.click(screen.getByRole('button', { name: '搭配' }));
-  const roll = await screen.findByRole('dialog', { name: '搭配' });
-  fireEvent.change(within(roll).getByRole('combobox', { name: '选择抽取范围' }), { target: { value: 'global' } });
-  fireEvent.click(within(roll).getByRole('button', { name: '抽一次' }));
-  fireEvent.click(within(roll).getByRole('button', { name: '保存组合' }));
-  const saveDialog = await screen.findByRole('dialog', { name: '保存组合' });
-  fireEvent.change(within(saveDialog).getByRole('textbox', { name: '给这条记录起名' }), { target: { value: '带标签组合' } });
-  fireEvent.change(within(saveDialog).getByRole('textbox', { name: '组合标签' }), { target: { value: text } });
-  fireEvent.click(within(saveDialog).getByRole('button', { name: '保存' }));
-  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('带标签组合', expect.any(String), expect.objectContaining({ tags: [...tags] }), 'preset'));
+  fireEvent.click(screen.getAllByRole('button', { name: '新建' })[0]);
+  const dialog = await screen.findByRole('dialog', { name: '新建组合' });
+  fireEvent.click(within(dialog).getByRole('button', { name: '抽一次' }));
+  await waitFor(() => expect(within(dialog).getAllByText('night').length).toBeGreaterThan(0));
+  fireEvent.change(within(dialog).getByLabelText('组合名称'), { target: { value: '带标签组合' } });
+  if (withFolders) {
+    fireEvent.click(within(dialog).getByText('选择文件夹'));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: '夜景' }));
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: '常用' }));
+  }
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存组合' }));
+  await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('带标签组合', '', expect.objectContaining({ tags: [...tags] }), 'preset'));
   expect(mocks.updateChain).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: '关闭搭配面板' }));
-  selectPromptScope('saved');
   expect(await screen.findByRole('button', { name: '查看带标签组合' })).toBeTruthy();
   if (tags.length) {
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: tags[0] } });
@@ -835,40 +846,44 @@ it.each([[' 夜景，常用,夜景 ', ['夜景', '常用']], ['', []]] as const)
   }
 });
 
-it.each([false, true])('编辑已有组合保存时继承标签，另存=%s', async copy => {
+it.each(['编辑弹窗', '详情保存'] as const)('编辑已有组合通过%s时继承标签且不新建条目', async mode => {
   localStorage.setItem('nai_safe_mode_startup', 'false');
   const snapshot = contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', filled: true } } }, '2026-10-21')!;
   const original = { ...saved, id: 'existing-combination', name: '有标签旧组合', type: 'preset', tags: ['夜景', '保留'], params: { _rollContentSnapshot: snapshot } } as unknown as PromptChain;
   mocks.getAllChains.mockResolvedValue([original]);
-  mocks.createChainWithData.mockImplementationOnce(async (name, description, data, type) => ({ ...saved, ...data, id: 'copied-combination', name, description, type }));
   await setup('prompts');
   selectPromptScope('saved');
-  await openCombinationEditor('有标签旧组合');
-  const roll = await screen.findByRole('dialog', { name: '搭配' });
-  await waitFor(() => expect(roll.querySelector('[data-content-roll-row="directory:environment-scene"]')?.textContent).toContain('night'));
-  fireEvent.click(within(roll).getByRole('button', { name: '保存组合' }));
-  const saveDialog = await screen.findByRole('dialog', { name: '保存修改' });
-  expect((within(saveDialog).getByRole('textbox', { name: '组合标签' }) as HTMLInputElement).value).toBe('夜景, 保留');
-  fireEvent.click(within(saveDialog).getByRole('button', { name: copy ? '另存为新组合' : '保存修改' }));
-  if (copy) {
-    await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalledWith('有标签旧组合', expect.any(String), expect.objectContaining({ tags: ['夜景', '保留'] }), 'preset'));
-    expect(mocks.updateChain).not.toHaveBeenCalled();
+  if (mode === '编辑弹窗') {
+    const dialog = await openCombinationEditor('有标签旧组合');
+    expect(within(dialog).getAllByText('night').length).toBeGreaterThan(0);
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存修改' }));
   } else {
-    await waitFor(() => expect(mocks.updateChain).toHaveBeenCalledWith(original.id, expect.objectContaining({ tags: ['夜景', '保留'] })));
-    expect(mocks.createChainWithData).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '查看有标签旧组合' }));
+    const detail = await screen.findByLabelText('有标签旧组合', { selector: 'aside' });
+    fireEvent.click(within(detail).getByRole('button', { name: '备注' }));
+    fireEvent.change(within(detail).getByRole('textbox', { name: '备注' }), { target: { value: '新增备注' } });
+    fireEvent.click(within(detail).getByRole('button', { name: '保存' }));
   }
+  await waitFor(() => expect(mocks.updateChain).toHaveBeenCalledWith(original.id, expect.objectContaining({
+    tags: ['夜景', '保留'],
+    ...(mode === '详情保存' ? { description: '新增备注' } : {}),
+  })));
+  expect(mocks.createChainWithData).not.toHaveBeenCalled();
   expect(original.tags).toEqual(['夜景', '保留']);
 });
 
-it('组合详情只修改标签，保留全部内容与封面并即时进入更新后的标签筛选', async () => {
+it('组合详情修改文件夹标签，保留全部内容与封面并即时进入更新后的标签筛选', async () => {
   localStorage.setItem('nai_safe_mode_startup', 'false');
+  categoryTree = { revision: 1, nodes: [
+    { id: '旧标签', name: '旧标签', parentId: null },
+    { id: '新标签', name: '新标签', parentId: null },
+    { id: '常用', name: '常用', parentId: null },
+  ] };
   const snapshot = contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', negative: 'day', filled: true } } }, '2026-10-21')!;
-  const newChar = customCharacter('new-char', '新标签');
-  const commonChar = customCharacter('common-char', '常用');
   let stored = { ...saved, id: 'detail-combination', name: '详情标签组合', type: 'preset', tags: ['旧标签'],
     params: { ...saved.params, seed: 42, _rollContentSnapshot: snapshot }, previewImage: '/api/assets/covers/keep.png' } as unknown as PromptChain;
   const original = stored;
-  mocks.getAllChains.mockImplementation(async () => [newChar, commonChar, stored]);
+  mocks.getAllChains.mockImplementation(async () => [stored]);
   mocks.updateChain.mockImplementation(async (_id: string, updates: Partial<PromptChain>) => {
     stored = { ...stored, ...updates };
   });
@@ -876,18 +891,22 @@ it('组合详情只修改标签，保留全部内容与封面并即时进入更�
   selectPromptScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '查看详情标签组合' }));
   const detail = await screen.findByLabelText('详情标签组合', { selector: 'aside' });
-  fireEvent.click(within(detail).getByRole('button', { name: '编辑标签' }));
-  fireEvent.change(within(detail).getByRole('textbox', { name: '编辑自定义标签' }), { target: { value: '新标签，常用,新标签' } });
-  fireEvent.click(within(detail).getByRole('button', { name: '保存标签' }));
-  await waitFor(() => expect(mocks.updateChain).toHaveBeenCalledWith(original.id, { tags: ['新标签', '常用'] }));
+  fireEvent.click(within(detail).getByRole('button', { name: '选择文件夹' }));
+  const popover = await screen.findByRole('dialog', { name: '选择文件夹' });
+  fireEvent.click(within(popover).getByRole('checkbox', { name: '旧标签' }));
+  await waitFor(() => expect(mocks.updateChain).toHaveBeenLastCalledWith(original.id, { tags: [] }));
+  fireEvent.click(within(popover).getByRole('checkbox', { name: '新标签' }));
+  await waitFor(() => expect(mocks.updateChain).toHaveBeenLastCalledWith(original.id, { tags: ['新标签'] }));
+  fireEvent.click(within(popover).getByRole('checkbox', { name: '常用' }));
+  await waitFor(() => expect(mocks.updateChain).toHaveBeenLastCalledWith(original.id, { tags: ['新标签', '常用'] }));
   await waitFor(() => expect(stored.tags).toEqual(['新标签', '常用']));
-  expect(within(detail).getByText('night')).toBeTruthy();
+  expect(within(detail).getAllByText('night').length).toBeGreaterThan(0);
   expect(decodeURIComponent(within(detail).getByRole('img', { name: '详情标签组合' }).getAttribute('src') || '')).toContain('/api/assets/covers/keep.png');
   fireEvent.click(within(detail).getByRole('button', { name: '关闭' }));
   fireEvent.change(screen.getByRole('searchbox', { name: '搜索名称、正文或标签' }), { target: { value: '新标签' } });
   expect(screen.getByRole('button', { name: '查看详情标签组合' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '筛选' }));
-  expect(screen.getByRole('button', { name: '角色' })).toBeTruthy();
+  expect(screen.getByRole('group', { name: '类型' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '角色 / 新标签' })).toBeNull();
   expect(screen.queryByRole('button', { name: '角色 / 旧标签' })).toBeNull();
   expect(original.params).toEqual(expect.objectContaining({ _rollContentSnapshot: snapshot }));
@@ -897,29 +916,33 @@ it('组合详情只修改标签，保留全部内容与封面并即时进入更�
 
 it('组合详情清空自定义标签仍保留内部状态且不改创作内容', async () => {
   localStorage.setItem('nai_safe_mode_startup', 'false');
+  categoryTree = { revision: 1, nodes: [
+    { id: '旧分类', name: '旧分类', parentId: null },
+    { id: '另一分类', name: '另一分类', parentId: null },
+  ] };
   const snapshot = contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', negative: 'day', filled: true } } }, '2026-10-21')!;
   const original = { ...saved, id: 'internal-tag-combination', name: '带内部状态组合', type: 'preset',
     tags: ['__内部__', '旧分类', '另一分类'], basePrompt: 'keep original prompt', negativePrompt: 'keep negative',
     params: { ...saved.params, seed: 42, _rollContentSnapshot: snapshot }, previewImage: '/api/assets/covers/internal-keep.png' } as unknown as PromptChain;
   let stored = structuredClone(original);
   mocks.getAllChains.mockImplementation(async () => [stored]);
-  mocks.updateChain.mockImplementationOnce(async (_id: string, updates: Partial<PromptChain>) => { stored = { ...stored, ...updates }; });
+  mocks.updateChain.mockImplementation(async (_id: string, updates: Partial<PromptChain>) => { stored = { ...stored, ...updates }; });
   await setup('prompts');
   selectPromptScope('saved');
   fireEvent.click(screen.getByRole('button', { name: '查看带内部状态组合' }));
   const detail = await screen.findByLabelText('带内部状态组合', { selector: 'aside' });
   expect(within(detail).queryByText('__内部__')).toBeNull();
-  expect(within(detail).getByText('旧分类')).toBeTruthy();
-  expect(within(detail).getByText('另一分类')).toBeTruthy();
-  fireEvent.click(within(detail).getByRole('button', { name: '编辑标签' }));
-  const field = within(detail).getByRole('textbox', { name: '编辑自定义标签' }) as HTMLInputElement;
-  expect(field.value).toBe('旧分类, 另一分类');
-  fireEvent.change(field, { target: { value: '' } });
-  fireEvent.click(within(detail).getByRole('button', { name: '保存标签' }));
-  await waitFor(() => expect(mocks.updateChain).toHaveBeenCalledExactlyOnceWith(original.id, { tags: ['__内部__'] }));
-  await within(detail).findByText('暂无标签');
-  expect(stored).toEqual({ ...original, tags: ['__内部__'] });
-  expect(within(detail).getByText('night')).toBeTruthy();
+  const folderButton = within(detail).getByRole('button', { name: '选择文件夹' });
+  expect(folderButton.textContent).toContain('旧分类 +1');
+  fireEvent.click(folderButton);
+  const popover = await screen.findByRole('dialog', { name: '选择文件夹' });
+  fireEvent.click(within(popover).getByRole('checkbox', { name: '旧分类' }));
+  await waitFor(() => expect(mocks.updateChain).toHaveBeenLastCalledWith(original.id, { tags: ['__内部__', '另一分类'] }));
+  fireEvent.click(within(popover).getByRole('checkbox', { name: '另一分类' }));
+  await waitFor(() => expect(mocks.updateChain).toHaveBeenLastCalledWith(original.id, { tags: ['__内部__'] }));
+  await waitFor(() => expect(stored).toEqual({ ...original, tags: ['__内部__'] }));
+  await waitFor(() => expect(within(detail).getByRole('button', { name: '选择文件夹' }).textContent).toContain('未归类'));
+  expect(within(detail).getAllByText('night').length).toBeGreaterThan(0);
   expect(decodeURIComponent(within(detail).getByRole('img', { name: '带内部状态组合' }).getAttribute('src') || '')).toContain(original.previewImage);
   expect(mocks.createChainWithData).not.toHaveBeenCalled();
 });
@@ -943,7 +966,7 @@ it.each(['global', 'character'] as const)('实验室 %s 按用途行直接填入
   await act(async () => { await mocks.updatePlayground!('playground', { basePrompt: 'keep_artist', negativePrompt: 'keep_negative', variableValues: { subject: originalSubject }, params }); });
   fireEvent.click(screen.getByRole('button', { name: entry === 'global' ? '全局随机搭配' : '角色二随机搭配' }));
   const roll = await screen.findByRole('dialog', { name: '随机搭配' });
-  const participation = within(roll).getAllByRole('checkbox', { name: /^参与「/ });
+  const participation = await within(roll).findAllByRole('checkbox', { name: /^参与「/ });
   expect(participation.some(check => check.getAttribute('aria-label')?.includes('服饰穿搭'))).toBe(true);
   for (const check of participation) if (!check.getAttribute('aria-label')?.includes('服饰穿搭')) fireEvent.click(check);
   fireEvent.click(within(roll).getByRole('button', { name: '抽一次' }));
@@ -966,9 +989,10 @@ it.each(['global', 'character'] as const)('实验室 %s 按用途行直接填入
   fireEvent.click(screen.getByRole('button', { name: '撤销上次填入' }));
   await waitFor(() => expect(mocks.editorDraft?.params).toEqual(params));
   fireEvent.click(screen.getByRole('button', { name: '关闭搭配面板' }));
-  fireEvent.click(screen.getByRole('button', { name: '搭配' }));
+  expect(screen.queryByRole('dialog', { name: '随机搭配' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'content-roll' }));
   expect(await screen.findByRole('dialog', { name: '搭配' })).toBeTruthy();
-  expect(screen.getByRole('combobox', { name: '选择抽取范围' })).toBeTruthy();
+  expect(await screen.findByRole('combobox', { name: '选择抽取范围' })).toBeTruthy();
 });
 
 it('内容 Roll 保留旧手写正文与参数，使用统一确认后可完整撤销并返回库页', async () => {
@@ -997,7 +1021,7 @@ it('内容 Roll 保留旧手写正文与参数，使用统一确认后可完整�
   await waitFor(() => expect(screen.getByTestId('view').textContent).toBe('content-library'));
 });
 
-it('旧组合库入口映射到组合库，载入打开面板，关闭保留原库和已载入组合', async () => {
+it('旧组合库入口映射到组合库，详情编辑保留原库与已载入组合', async () => {
   localStorage.setItem('nai_safe_mode_startup', 'false');
   mocks.getAllChains.mockResolvedValue([{ ...saved, id: 'combo', type: 'preset', name: '已存夜景', params: {
     _rollContentSnapshot: contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', filled: true } } }, '2026-10-21'),
@@ -1005,36 +1029,38 @@ it('旧组合库入口映射到组合库，载入打开面板，关闭保留原�
   await setup('prompts');
   selectPromptScope('saved');
   fireEvent.click(screen.getByRole('button', { name: 'content-roll-library' }));
-  await openCombinationEditor('已存夜景');
-  expect(await screen.findByRole('dialog', { name: '搭配' })).toBeTruthy();
+  await waitFor(() => expect(screen.getByTestId('view').textContent).toBe('content-library'));
   expect(currentPromptScope()).toBe('saved');
-  expect(document.querySelector('[data-content-roll-row="directory:environment-scene"]')?.textContent).toContain('night');
-  fireEvent.click(screen.getByRole('button', { name: '关闭搭配面板' }));
-  expect(screen.queryByRole('dialog', { name: '搭配' })).toBeNull();
+  const dialog = await openCombinationEditor('已存夜景');
+  expect(currentPromptScope()).toBe('saved');
+  expect(within(dialog).getAllByText('night').length).toBeGreaterThan(0);
+  fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
+  expect(screen.queryByRole('dialog', { name: '编辑组合' })).toBeNull();
   expect(screen.getByRole('button', { name: '查看已存夜景' })).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '搭配' }));
-  expect(document.querySelector('[data-content-roll-row="directory:environment-scene"]')?.textContent).toContain('night');
+  const reopened = await openCombinationEditor('已存夜景');
+  expect(within(reopened).getAllByText('night').length).toBeGreaterThan(0);
 });
 
-it('内容库 Roll 弹窗可将组合写入已有风格串并保留原主体', async () => {
+it('内容 Roll 弹窗可将抽出的内容写入已有风格串并保留原主体', async () => {
   localStorage.setItem('nai_safe_mode_startup', 'false');
   mocks.getAllChains.mockResolvedValue([
     { ...saved, variableValues: { subject: 'beside a red car' } },
-    { ...saved, id: 'saved-content', type: 'preset', name: '合成内容组合', params: {
-      _rollContentSnapshot: contentSnapshotOf({ picks: { scene: { kind: 'scene', text: 'night', negative: 'day', filled: true } } }, '2026-10-21'),
-    } },
+    { ...saved, id: 'scene-night', type: 'scene', name: '夜景片段', basePrompt: 'night', negativePrompt: 'day', params: { ...saved.params, _promptLibraryPurposes: ['place'] } },
   ]);
   await setup('prompts');
-  selectPromptScope('saved');
-  fireEvent.click(screen.getByRole('button', { name: 'content-roll-library' }));
-  await openCombinationEditor('合成内容组合');
-  await screen.findByRole('dialog', { name: '搭配' });
-  fireEvent.click(screen.getByRole('button', { name: '写入风格串…' }));
-  fireEvent.change(screen.getByRole('combobox', { name: '选择写入的风格串' }), { target: { value: saved.id } });
-  fireEvent.click(screen.getByRole('button', { name: '写入这条风格串' }));
+  fireEvent.click(screen.getByRole('button', { name: 'content-roll' }));
+  const roll = await screen.findByRole('dialog', { name: '搭配' });
+  fireEvent.change(await within(roll).findByRole('combobox', { name: '选择抽取范围' }), { target: { value: 'global' } });
+  fireEvent.click(within(roll).getByRole('button', { name: '抽一次' }));
+  fireEvent.click(await within(roll).findByRole('button', { name: '写入风格串…' }));
+  fireEvent.click(within(roll).getByRole('button', { name: '选择写入的风格串' }));
+  const picker = await screen.findByRole('dialog', { name: '选择写入的风格串' });
+  fireEvent.click(within(picker).getByRole('button', { name: `选择风格串：${saved.name}` }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '选择写入的风格串' })).toBeNull());
+  fireEvent.click(within(roll).getByRole('button', { name: '写入这条风格串' }));
   await waitFor(() => expect(mocks.updateChain).toHaveBeenCalledWith(saved.id, expect.objectContaining({
     variableValues: { subject: 'beside a red car, night' },
-    params: expect.objectContaining({ _promptSections: expect.objectContaining({ 'directory:environment-scene': 'night', sectionNegatives: { 'directory:environment-scene': 'day' } }) }),
+    params: expect.objectContaining({ _promptSections: expect.objectContaining({ 'purpose:place': 'night', sectionNegatives: { 'purpose:place': 'day' } }) }),
   })));
   expect(screen.getByRole('dialog', { name: '搭配' })).toBeTruthy();
 });
@@ -1046,11 +1072,12 @@ it('提示词库创建使用完整回执并留在当前库，不重新下载整�
     ...saved, id: 'new-fragment', type: 'preset', name: '合成片段', basePrompt: 'synthetic fragment',
     params: { _collectedPrompt: 1, _promptLibraryPurposes: [] },
   });
-  fireEvent.click(screen.getAllByRole('button', { name: '粘贴收录' })[0]);
-  fireEvent.paste(screen.getByRole('textbox', { name: '提示词原文' }), { clipboardData: { getData: () => 'synthetic fragment' } });
-  fireEvent.click(screen.getByRole('button', { name: '保存片段' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '新建' })[0]);
+  const createDialog = await screen.findByRole('dialog', { name: '新建片段' });
+  fireEvent.change(within(createDialog).getByLabelText('提示词原文'), { target: { value: 'synthetic fragment' } });
+  fireEvent.click(within(createDialog).getByRole('button', { name: '保存片段' }));
   await waitFor(() => expect(mocks.createChainWithData).toHaveBeenCalled());
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: '粘贴收录' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建片段' })).toBeNull());
   expect(mocks.getAllChains).toHaveBeenCalledTimes(readsBeforeCreate);
   expect(screen.getByTestId('view').textContent).toBe('content-library');
   expect(screen.queryByTestId('editor')).toBeNull();
@@ -1474,7 +1501,7 @@ it('实验室输入及通知不刷新保活画师页，真实资料更新并保�
   fireEvent.click(screen.getByRole('button', { name: '返回资料库' }));
   await waitFor(() => expect(screen.getByTestId('view').textContent).toBe('library'));
 });
-it('320px 已开关过搭配后，从单角色组合详情编辑仍打开搭配并保留内容标签', async () => {
+it('320px 已开关过弹窗后，从单角色组合详情仍打开统一编辑并保留内容与文件夹标签', async () => {
   localStorage.setItem('nai_safe_mode_startup', 'false');
   vi.stubGlobal('innerWidth', 320);
   vi.mocked(window.matchMedia).mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() } as unknown as MediaQueryList);
@@ -1496,22 +1523,20 @@ it('320px 已开关过搭配后，从单角色组合详情编辑仍打开搭配�
     render(<React.StrictMode><App /></React.StrictMode>);
     await screen.findByTestId('list');
     fireEvent.click(screen.getByRole('button', { name: 'prompts' }));
-    await screen.findByRole('searchbox', { name: '搜索名称、正文或标签' });
+    await screen.findByRole('searchbox', { name: '搜索名称、正文或标签' }, { timeout: 5000 });
     selectPromptScope('saved');
-    fireEvent.click(screen.getByRole('button', { name: '搭配' }));
-    await screen.findByRole('dialog', { name: '搭配' });
-    fireEvent.click(screen.getByRole('button', { name: '关闭搭配面板' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: '搭配' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '新建' }));
+    const createDialog = await screen.findByRole('dialog', { name: '新建组合' });
+    fireEvent.click(within(createDialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '新建组合' })).toBeNull());
     await act(() => new Promise(resolve => setTimeout(resolve, 30)));
-    fireEvent.click(screen.getByRole('button', { name: '查看手机详情组合' }));
-    const detail = await screen.findByLabelText('手机详情组合', { selector: 'aside' });
-    fireEvent.click(within(detail).getByRole('button', { name: '编辑' }));
-    const roll = await screen.findByRole('dialog', { name: '搭配' });
-    await waitFor(() => expect(roll.querySelector('[data-content-roll-row="directory:person-wardrobe"]')?.textContent).toContain('white dress'));
+    const dialog = await openCombinationEditor('手机详情组合');
+    await waitFor(() => expect(within(dialog).getAllByText('white dress').length).toBeGreaterThan(0));
+    expect(within(dialog).getAllByText('night').length).toBeGreaterThan(0);
+    expect(within(dialog).getByText('夜景、手机')).toBeTruthy();
     await act(() => new Promise(resolve => setTimeout(resolve, 30)));
-    expect(screen.queryByRole('dialog', { name: '搭配' })).not.toBeNull();
-    fireEvent.click(within(roll).getByRole('button', { name: '保存组合' }));
-    const saveDialog = await screen.findByRole('dialog', { name: '保存修改' });
-    expect((within(saveDialog).getByRole('textbox', { name: '组合标签' }) as HTMLInputElement).value).toBe('夜景, 手机');
+    expect(screen.queryByRole('dialog', { name: '编辑组合' })).not.toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(mocks.updateChain).toHaveBeenCalledWith(original.id, expect.objectContaining({ tags: ['夜景', '手机'] })));
   } finally { back.mockImplementation(() => {}); cleanup(); back.mockRestore(); window.history.replaceState({}, ''); }
 });

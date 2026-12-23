@@ -62,6 +62,7 @@ const pickRandomFragment = (pool: PromptChain[], excludeIds: Set<string>): Promp
 
 interface DraftPart extends PromptCombinationPartInput {
   draftId: string;
+  roleName?: string;
 }
 
 export interface PromptCombinationComposerDialogProps {
@@ -185,6 +186,7 @@ export function PromptCombinationComposerDialog({
       } else {
         setParts(info.parts.map(part => ({
           draftId: nextDraftId(),
+          roleName: part.roleName,
           entryId: part.entryId,
           entryName: part.entryName,
           purposeId: part.purposeId,
@@ -949,9 +951,11 @@ export function PromptCombinationComposerDialog({
                 <div className="divide-y divide-gray-200/70 overflow-hidden rounded-xl border border-gray-200/80 bg-gray-50/50 dark:divide-gray-800/80 dark:border-gray-800 dark:bg-gray-900/40">
                   {parts.map((part, index) => {
                     const dotClass = part.purposeId ? PURPOSE_DOT_CLASS[part.purposeId] : 'bg-gray-400';
-                    const label = part.purposeId
-                      ? t(promptPurposeLabel(part.purposeId))
-                      : (part.directoryName || t('手动补充'));
+                    const label = part.roleName
+                      ? `${part.roleName} · ${part.purposeId ? t(promptPurposeLabel(part.purposeId)) : (part.directoryName || t('手动补充'))}`
+                      : part.purposeId
+                        ? t(promptPurposeLabel(part.purposeId))
+                        : (part.directoryName || t('手动补充'));
                     const isEditing = editingPartId === part.draftId;
                     return (
                       <div key={part.draftId} className="space-y-1.5 px-2.5 py-2">

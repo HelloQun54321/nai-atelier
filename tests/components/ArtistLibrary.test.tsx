@@ -343,7 +343,7 @@ it('分组资料加载或失败不冒充全库，禁止使用未知分组池随�
   localStorage.setItem('nai_catalog_groups_artist', JSON.stringify({ active: 'g1', expanded: false }));
   groupMocks.ready = false;
   const view = setup();
-  await screen.findByText('加载中…');
+  await screen.findAllByText('加载中…');
   expect(sampleCards()).toHaveLength(0);
   expect((screen.getByRole('button', { name: '随机选画师' }) as HTMLButtonElement).disabled).toBe(true);
   groupMocks.error = '合成分组读取失败';

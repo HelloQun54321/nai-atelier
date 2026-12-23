@@ -388,7 +388,7 @@ it('强制清空种子对 Roll 生效：配置窗口同步状态，生成按随�
   fireEvent.click(screen.getByRole('button', { name: '取消草稿' }));
   fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
   await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
-  expect(mocks.generate.mock.calls[0]).toHaveLength(7);
+  expect(mocks.generate.mock.calls[0]).toHaveLength(8);
   expect(mocks.generate.mock.calls[0][6]).toBe(true);
 });
 it.each([['', '1.4'], ['1.5', '1.4'], ['0.7', '3.1'], ['0.75', '1.4']])('无效权重范围 %s～%s 不保存、不提交出图', async (min, max) => {
@@ -545,7 +545,7 @@ it('批量管理保留原工具栏并通过弹出菜单操作，按当前搜索�
   expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('true');
   fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
   await waitFor(() => expect(props.onSaveChain).toHaveBeenCalledOnce());
-  await waitFor(() => expect(screen.getByText('已选 0 个候选')).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('button', { name: /批量操作 · 已选 0 个候选/ })).toBeTruthy());
   expect(mocks.save.mock.calls[0][0].candidates[0].savedChainId).toBe('saved-chain');
   expect(mocks.save.mock.calls[0][0].candidates[1].savedChainId).toBeUndefined();
   fireEvent.click(screen.getByRole('button', { name: '退出多选' })); expect(screen.getByRole('searchbox').getAttribute('value')).toBe('alpha');
@@ -556,11 +556,11 @@ it('批量保存逐项落盘，第二项关联失败保留选择，重试不重�
   fireEvent.click(screen.getByRole('button', { name: '批量选择候选' })); openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '全选筛选结果' }));
   mocks.save.mockImplementationOnce(async value => { experiment = { ...value, revision: value.revision + 1 }; return experiment; }).mockRejectedValueOnce(new Error('第二项合成冲突'));
   fireEvent.click(screen.getByRole('button', { name: '保存所选' }));
-  await screen.findByText(/第二项合成冲突/); expect(screen.getByText('已选 1 个候选')).toBeTruthy();
+  await screen.findByText(/第二项合成冲突/); expect(screen.getByRole('button', { name: /批量操作 · 已选 1 个候选/ })).toBeTruthy();
   expect(props.onSaveChain).toHaveBeenCalledTimes(2); expect(mocks.upload).toHaveBeenCalledTimes(2);
   openSelectionMenu(); fireEvent.click(screen.getByRole('button', { name: '保存所选' })); await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(3));
   expect(props.onSaveChain).toHaveBeenCalledTimes(2); expect(mocks.upload).toHaveBeenCalledTimes(2);
-  await waitFor(() => expect(screen.getByText('已选 0 个候选')).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('button', { name: /批量操作 · 已选 0 个候选/ })).toBeTruthy());
 });
 
 const setFavorites = (ids: string[]) => act(() => { mocks.favorites = new Set(ids); mocks.collectionRevision++; mocks.collectionListeners.forEach(listener => listener()); });

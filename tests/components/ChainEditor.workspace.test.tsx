@@ -434,25 +434,35 @@ it('文生图空白处 Ctrl+V 粘贴 JSON 元数据可直接导入，在输入�
 describe('实验室参考分区', () => {
   it('V4.5 将两种参考移入独立分区，切换保留全局负面词和参考控件', () => {
     const { container } = setup();
-    const vibe = screen.getByLabelText('合成 Vibe 草稿');
-    const reference = screen.getByTestId('precise-reference-manager');
     const module = (id: string) => container.querySelector(`[data-lab-module="${id}"]`)!;
+    const negative = screen.getAllByRole('textbox').find(field => field.tagName === 'TEXTAREA' && (field as HTMLTextAreaElement).value === chain.negativePrompt) as HTMLTextAreaElement;
     expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['全局', '角色', '参考', '参数']);
     expect(module('negative').classList.contains('hidden')).toBe(false);
-    expect(module('vibe').classList.contains('hidden')).toBe(true);
+    expect(screen.queryByTestId('precise-reference-manager')).toBeNull();
+    expect(screen.getByLabelText('合成 Vibe 草稿').closest('.hidden')).not.toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: '参考' }));
     expect(module('negative').classList.contains('hidden')).toBe(true);
-    for (const id of ['vibe', 'characterReference']) expect(module(id).classList.contains('hidden')).toBe(false);
+    expect(screen.getByTestId('precise-reference-manager')).toBeTruthy();
+    const vibe = screen.getByLabelText('合成 Vibe 草稿');
+    expect(vibe.closest('.hidden')).toBeNull();
     fireEvent.change(vibe, { target: { value: '参考页草稿' } });
     fireEvent.click(screen.getByRole('tab', { name: '角色' }));
-    for (const id of ['vibe', 'characterReference']) expect(module(id).classList.contains('hidden')).toBe(true);
-    fireEvent.click(screen.getByRole('tab', { name: '参考' }));
+    expect(module('negative').classList.contains('hidden')).toBe(true);
+    expect(screen.queryByTestId('precise-reference-manager')).toBeNull();
     expect(screen.getByLabelText('合成 Vibe 草稿')).toBe(vibe);
     expect(vibe).toHaveProperty('value', '参考页草稿');
-    expect(screen.getByTestId('precise-reference-manager')).toBe(reference);
+    fireEvent.click(screen.getByRole('tab', { name: '参考' }));
+    expect(screen.getByTestId('precise-reference-manager')).toBeTruthy();
+    expect(screen.getByLabelText('合成 Vibe 草稿')).toBe(vibe);
+    expect(vibe).toHaveProperty('value', '参考页草稿');
+    fireEvent.click(screen.getByRole('tab', { name: '全局' }));
+    expect(negative.value).toBe(chain.negativePrompt);
   });
 
-  it.each(['nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-5-full-medium'])('参考页切到 %s 隐藏并回退全局，再切回保留配置', model => {
+  it.each(['nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-5-full-medium'] as const)('参考页在 %s 运行时禁用参考能力时隐藏并回退全局，再切回保留配置', model => {
+    const runtime = state.runtime!;
+    const capability = runtime.modelCapabilities[model] ?? DEFAULT_NAI_RUNTIME.modelCapabilities[model];
+    state.runtime = { ...runtime, modelCapabilities: { ...runtime.modelCapabilities, [model]: { ...capability, supportsVibes: false, supportsCharacterReferences: false, supportsCharacterReferenceInpainting: false } } };
     const references = { enabled: true, slots: [{ assetId: 'saved-reference', type: 'style' as const, strength: 0.6, fidelity: 1 }] };
     const vibes = { enabled: false, normalizeStrengths: true, slots: [{ vibeId: 'saved-vibe', encodingId: 'saved-encoding', informationExtracted: 0.6, strength: 0.7 }] };
     setup({ ...chain, params: { ...chain.params, characterReferences: references, vibes } });
@@ -1136,7 +1146,7 @@ it('保持打开的实验室继续接收运行时更新，按钮费用不冻结�
   const { rerender, props } = setup(entry);
   expect(screen.getByRole('button', { name: /^生成.*30 Anlas/ })).toBeTruthy();
   state.runtime = { ...state.runtime!, billing: { ...DEFAULT_NAI_RUNTIME.billing, modelMultipliers: { v5: 2 } } };
-  rerender(<ChainEditor {...props} />);
+  rerender(<ChainEditor {...props} labActive />);
   expect(screen.getByRole('button', { name: /^生成.*40 Anlas/ })).toBeTruthy();
   expect(state.startJob).not.toHaveBeenCalled();
 });
@@ -1894,7 +1904,10 @@ describe('统一工作台真实状态链路', () => {
     const entry = { ...chain, type };
     const view = setup(entry);
     await waitFor(() => expect(textPrompt().value).toBe('saved style, subject'));
-    expect(screen.getAllByRole('button', { name: /^(文生图|图生图|局部重绘|扩图)$/ })).toHaveLength(4);
+    fireEvent.click(within(screen.getByRole('navigation', { name: '生成模式' })).getByRole('button'));
+    const modeMenu = screen.getByRole('menu', { name: '生成模式' });
+    expect(within(modeMenu).getAllByRole('menuitemradio').map(item => item.textContent)).toEqual(['文生图', '图生图', '局部重绘', '扩图']);
+    fireEvent.click(within(modeMenu).getByRole('menuitemradio', { name: '文生图' }));
     await switchTo('图生图');
     expect((screen.getByLabelText('编辑提示词') as HTMLInputElement).value).toBe('saved style, subject, soft light');
     fireEvent.change(screen.getByLabelText('编辑提示词'), { target: { value: 'img2img draft' } });
@@ -1929,16 +1942,19 @@ describe('统一工作台真实状态链路', () => {
     if (source === 'playground') {
       if (width === 390) fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: '保存到库' })); });
+      const saveDialog = screen.getByRole('dialog', { name: '存为风格串' });
+      await act(async () => { fireEvent.click(within(saveDialog).getByRole('button', { name: /^存为风格串/ })); });
     } else {
       const saveLabel = source === 'character' ? '保存自定义角色' : '保存风格串';
       fireEvent.click(screen.getByRole('button', { name: saveLabel }));
       await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: saveLabel })).getByRole('button', { name: source === 'character' ? '另存为新角色' : '另存为新串' })); });
       expect(view.props.onUpdateChain).not.toHaveBeenCalled();
     }
-    expect(view.props.onFork).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    expect(view.props.onFork).toHaveBeenCalledOnce();
+    expect(view.props.onFork).toHaveBeenCalledWith(expect.objectContaining({
       basePrompt: 'direct save draft', negativePrompt: chain.negativePrompt, modules: chain.modules,
       params: expect.objectContaining({ model: chain.params.model, width: chain.params.width }),
-    }), targetType);
+    }), targetType, ...(source === 'playground' ? [expect.objectContaining({ sourceDraftId: 'playground' })] : []));
     expect(screen.queryByRole('dialog', { name: '选择保存类型' })).toBeNull();
   });
 
@@ -2514,7 +2530,7 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     expect(mobileActions().getByRole('button', { name: /^生成(?!选项)/ })).toBeTruthy();
   });
 
-  it.each([['text-to-image', '文生图'], ['image-to-image', '图生图'], ['inpaint', '局部重绘'], ['outpaint', '扩图']] as const)('%s 只 POST 一次后台任务，描述符保留提示词、模块、来源与编辑元数据', async (operation, label) => {
+  it.each([['text-to-image', '文生图'], ['image-to-image', '图生图'], ['inpaint', '局部重绘'], ['outpaint', '扩图']] as const)('%s 只 POST 一次后台任务，描述符保留提示词与来源，编辑元数据不夹带文生图模块', async (operation, label) => {
     prepare(); vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 832, height: 1216, close: vi.fn() })));
     setupSeries();
     if (label !== '文生图') { await switchTo(label); await act(async () => fireEvent.click(screen.getByRole('button', { name: '粘贴合成底图' }))); }
@@ -2525,13 +2541,16 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     expect(submitted.operation).toBe(operation);
     expect(submitted.approvedCost).toBe(0);
     expect(submitted.stream).toBe(false);
-    expect(submitted.history.modules).toEqual([expect.objectContaining({ id: 'light', content: 'soft light' })]);
     expect(submitted.history).toMatchObject({ sourceChainId: chain.id, sourceChainName: chain.name, sourceChainType: 'style' });
     if (label === '文生图') {
+      expect(submitted.history.modules).toEqual([expect.objectContaining({ id: 'light', content: 'soft light' })]);
       expect(submitted.prompt).toContain('saved style');
       expect(submitted.edit).toBeUndefined();
       expect(submitted.history.edit).toBeUndefined();
     } else {
+      expect(submitted.history.basePrompt).toBeUndefined();
+      expect(submitted.history.subjectPrompt).toBeUndefined();
+      expect(submitted.history.modules).toBeUndefined();
       expect(submitted.edit).toMatchObject({ image: 'data:image/png;base64,AQID', strength: 1, noise: 0 });
       // 底图来自剪贴板粘贴：真实面板提交 baseImageSource='clipboard' 且不再关联父历史编号。
       expect(submitted.history.edit).toMatchObject({ operation, strength: 1, noise: 0, baseImageSource: 'clipboard', parentHistoryId: undefined });

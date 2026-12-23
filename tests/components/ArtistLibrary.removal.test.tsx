@@ -62,7 +62,8 @@ it('真实卡片取消删除不写入不翻页，确认后只删当前物理页�
   await waitFor(() => expect(mocks.data).toHaveBeenCalledTimes(2));
   expect(currentImage()).toContain('index=2'); expect(screen.getByText('2 / 3')).toBeTruthy();
   expect((search as HTMLInputElement).value).toBe('alpha'); expect(screen.getByRole('button', { name: '选择画师：alpha artist' }).getAttribute('aria-pressed')).toBe('false');
-  expect(notify).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledOnce();
+  expect(notify).toHaveBeenCalledWith('已删除当前样张', 'success');
 });
 
 it('确认等待中切版本，写入仍指向捕获的原版本和原页，失败不改当前样张', async () => {

@@ -190,6 +190,7 @@ const ChainCard = React.memo(function ChainCard({
   onSyncAction: (action: 'requeue' | 'remove', chainId: string) => void;
   onImageLoadRatio: (chainId: string, width: number, height: number) => void;
 }) {
+  useLanguage();
   const { referenceSummary, showPreciseTag, showVibeTag, untested, exportable } = meta;
   const showSyncFooter = Boolean(syncOpen && syncView !== 'pick' && syncEntry);
   const ratio = chainPreviewRatio(chain, measuredRatio);

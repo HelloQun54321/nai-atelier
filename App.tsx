@@ -734,7 +734,12 @@ const App = () => {
       publishWorkspaceSync('inspirations', { action: 'agent' });
     };
     window.addEventListener('nai-project-data-changed', refreshAgentChanges);
-    const refreshCollection = () => { void loadInspirations(true); };
+    // 共享收藏已加载时，同窗口写入已通过 subscribeCollection 更新完整快照；
+    // 事件只需同步快照，不能强制重读整库并覆盖刚保存的收藏。
+    const refreshCollection = () => {
+      if (collectionRevision()) updateCollectionSnapshot();
+      else void loadInspirations(true);
+    };
     window.addEventListener('nai-collection-changed', refreshCollection);
     const onCoverChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ chainId?: string; previewImage?: string }>).detail;

@@ -83,23 +83,29 @@ describe('资料目录工具栏行为', () => {
     expect(startGenerationJob).not.toHaveBeenCalled();
   });
 
-  it('角色来源与收藏由目录导航选择，排序筛选与角色库设置独立', async () => {
+  it('角色来源由目录导航选择，只看收藏与排序筛选独立且角色库设置不受影响', async () => {
     render(<CharacterLibrary chains={[]} onCreate={vi.fn()} onDelete={vi.fn()} onUpdateChain={vi.fn()} onNavigateToPlayground={vi.fn()} notify={vi.fn()} onSelect={vi.fn()} />);
     await waitFor(() => expect(getCharacterDictionaryPage).toHaveBeenCalledWith(0, 'popular'));
-    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    const filterTrigger = () => screen.getByRole('button', { name: /^筛选/ });
+    const openFilters = () => { if (filterTrigger().getAttribute('aria-expanded') !== 'true') fireEvent.click(filterTrigger()); };
+    openFilters();
     pickDirectoryOption('角色排序', 'least');
     await waitFor(() => expect(getCharacterDictionaryPage).toHaveBeenCalledWith(0, 'least'));
     expect(localStorage.getItem('nai_character_sort')).toBe('least');
+    fireEvent.click(screen.getByRole('button', { name: '只看收藏' }));
+    expect(screen.getByRole('button', { name: '只看收藏' }).getAttribute('aria-pressed')).toBe('true');
+    if (filterTrigger().getAttribute('aria-expanded') === 'true') fireEvent.click(filterTrigger());
     fireEvent.click(screen.getByRole('button', { name: '分组导航' }));
     // 桌面分组导航是按钮行，不是手机挑选面板里的 option。
     await screen.findByRole('button', { name: '自定义' });
     pickDirectoryOption('选择分组', '#source:custom');
-    pickDirectoryOption('选择分组', '#favorites');
-    expect(screen.getByRole('button', { name: '筛选 1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '自定义' }).getAttribute('aria-current')).toBe('page');
+    openFilters();
+    expect((screen.getByRole('combobox', { name: '角色排序' }) as HTMLSelectElement).value).toBe('least');
+    expect(screen.getByRole('button', { name: '只看收藏' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: '重置筛选' }));
-    expect(screen.queryByRole('combobox', { name: '角色范围' })).toBeNull();
-    expect(screen.getByRole('button', { name: '收藏' }).getAttribute('aria-current')).toBe('page');
-    expect(screen.queryByRole('checkbox', { name: '只看收藏' })).toBeNull();
+    expect((screen.getByRole('combobox', { name: '角色排序' }) as HTMLSelectElement).value).toBe('popular');
+    expect(screen.getByRole('button', { name: '只看收藏' }).getAttribute('aria-pressed')).toBe('false');
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: '角色库设置' }));
     const settings = screen.getByRole('dialog', { name: '角色库设置' });
@@ -136,7 +142,7 @@ describe('资料目录工具栏行为', () => {
       fireEvent.click(screen.getByRole('button', { name: '批量选择图片' }));
     }
     expect(screen.queryByRole('dialog', { name: '更多操作' })).toBeNull();
-    expect(within(screen.getByRole('banner')).getByText(/多选模式 · 已选/)).toBeTruthy();
+    expect(within(screen.getByRole('banner')).getByRole('button', { name: /批量操作 · 已选 0 张/ })).toBeTruthy();
   });
 
   it('以搜索框为界：筛选位于搜索框左侧，管理与执行操作位于搜索框右侧', async () => {

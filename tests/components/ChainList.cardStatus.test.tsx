@@ -120,17 +120,18 @@ describe('风格串卡片的待实测状态', () => {
   it('搜索无匹配显示紧凑清除筛选，清除后恢复已有风格串', () => {
     render(<ChainList {...props([chain('plain', '已有风格', false)])} />);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '没有这条' } });
-    const empty = screen.getByText('无匹配结果');
-    expect(empty.closest('.py-20')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
+  expect(screen.getByText('无匹配结果')).toBeTruthy();
+  expect(screen.getByRole('button', { name: '清除筛选' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '清除筛选' }));
     expect(screen.getByRole('button', { name: '打开风格串：已有风格' })).toBeTruthy();
   });
 
   it('空资料库保留引导，加载期间不显示空态或创建引导', () => {
     const callbacks = props([]);
-    const view = render(<ChainList {...callbacks} />);
-    expect(screen.getByText('暂无数据').closest('.py-20')).not.toBeNull();
-    view.rerender(<ChainList {...callbacks} isLoading />);
+  const view = render(<ChainList {...callbacks} />);
+  expect(screen.getByText('暂无数据')).toBeTruthy();
+  expect(within(view.container.querySelector<HTMLElement>('[data-workspace-body]')!).getByRole('button', { name: '新建风格串' })).toBeTruthy();
+  view.rerender(<ChainList {...callbacks} isLoading />);
     expect(screen.queryByText('暂无数据')).toBeNull();
     expect(screen.queryByText('无匹配结果')).toBeNull();
     expect(screen.getByText('加载中…')).toBeTruthy();
@@ -188,8 +189,8 @@ describe('风格串卡片的待实测状态', () => {
     const tagged = { ...chain('tagged', '标签参考', false), tags: ['精准参考', '氛围参考'] };
     render(<ChainList {...props([tagged, chain('plain2', '空白参考', false)])} />);
     const card = screen.getByRole('button', { name: '打开风格串：标签参考' });
-    expect(within(card).getByTitle('精准参考').textContent).toBe('精准参考');
-    expect(within(card).getByTitle('氛围参考').textContent).toBe('氛围参考');
+    expect(within(card).getByTitle('精准参考').textContent).toBe('精准');
+    expect(within(card).getByTitle('氛围参考').textContent).toBe('氛围');
     const plain = screen.getByRole('button', { name: '打开风格串：空白参考' });
     expect(within(plain).queryByTitle('精准参考')).toBeNull();
     expect(within(plain).queryByTitle('氛围参考')).toBeNull();

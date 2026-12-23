@@ -103,7 +103,7 @@ describe('共用图片分享操作', () => {
     await waitFor(() => expect(copySharedImage).toHaveBeenCalledWith('/source.png', true, generationData));
     await waitFor(() => expect((screen.getByRole('button', { name: '下载图片' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: '下载图片' }));
-    await waitFor(() => expect(downloadSharedImage).toHaveBeenCalledWith('/source.png', 'source.png', true, generationData));
+    await waitFor(() => expect(downloadSharedImage).toHaveBeenCalledWith('/source.png', 'source.png', true, generationData, { category: 'images-generated' }));
   });
   it('设置选 JSON 且有生成信息时，下载按钮改为导出生成信息', async () => {
     const { setImageDownloadFormat } = await import('../../services/imageSharing');
@@ -112,7 +112,7 @@ describe('共用图片分享操作', () => {
     render(React.createElement(ImageShareActions, { imageUrl: '/source.png', filename: 'source.png', generationData }));
     const download = screen.getByRole('button', { name: '下载生成信息' });
     fireEvent.click(download);
-    await waitFor(() => expect(downloadSharedImage).toHaveBeenCalledWith('/source.png', 'source.png', false, generationData));
+    await waitFor(() => expect(downloadSharedImage).toHaveBeenCalledWith('/source.png', 'source.png', false, generationData, { category: 'images-generated' }));
     setImageDownloadFormat('png');
   });
   it('设置为 JSON 时即使没有页面快照也仍然导出生成信息文件', async () => {
@@ -120,7 +120,7 @@ describe('共用图片分享操作', () => {
     setImageDownloadFormat('json');
     render(React.createElement(ImageShareActions, { imageUrl: '/plain.png', filename: 'plain.png' }));
     fireEvent.click(screen.getByRole('button', { name: '下载生成信息' }));
-    await waitFor(() => expect(downloadSharedImage).toHaveBeenCalledWith('/plain.png', 'plain.png', false, undefined));
+    await waitFor(() => expect(downloadSharedImage).toHaveBeenCalledWith('/plain.png', 'plain.png', false, undefined, { category: 'images-generated' }));
     setImageDownloadFormat('png');
   });
   it.each(['overlay', 'toolbar', 'compact', 'card'] as const)('%s 收藏始终排在下载与复制之前，复制和下载都跟随设置', async variant => {
@@ -137,7 +137,7 @@ describe('共用图片分享操作', () => {
       await waitFor(() => expect(notify).toHaveBeenCalledWith('已复制图片', 'success'));
       await waitFor(() => expect((screen.getByRole('button', { name: '下载图片' }) as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(screen.getByRole('button', { name: '下载图片' }));
-      await waitFor(() => expect(downloadSharedImage).toHaveBeenLastCalledWith('/original-image', 'NAI.png', clean, undefined));
+      await waitFor(() => expect(downloadSharedImage).toHaveBeenLastCalledWith('/original-image', 'NAI.png', clean, undefined, { category: 'images-generated' }));
       await waitFor(() => expect((screen.getByRole('button', { name: '复制图片' }) as HTMLButtonElement).disabled).toBe(false));
     }
     expect(parentClick).not.toHaveBeenCalled();
@@ -172,7 +172,7 @@ describe('共用图片分享操作', () => {
     fireEvent.click(screen.getByRole('button', { name: '下载图片' }));
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', '清洗失败');
     expect(downloadSharedImage).toHaveBeenCalledTimes(1);
-    expect(downloadSharedImage).toHaveBeenCalledWith('/original-image', 'NAI.png', true, undefined);
+    expect(downloadSharedImage).toHaveBeenCalledWith('/original-image', 'NAI.png', true, undefined, { category: 'images-generated' });
     expect((screen.getByRole('button', { name: '复制图片' }) as HTMLButtonElement).disabled).toBe(false);
   });
 

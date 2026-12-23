@@ -1,4 +1,9 @@
 ## 2026-12-23
+- v1.289.116 修复风格串工作台同步、共享收藏刷新、提示词库编辑与旧多人组合展示的回归（`App.tsx`、`components/ChainEditor.tsx`、`ChainList.tsx`、`PromptLibraryBrowser.tsx`、`PromptCombinationComposerDialog.tsx`、`tests/components/ChainEditor.workspace.test.tsx`、`tests/components/TagLibraries.test.tsx`、`tests/components/PromptLibraryBrowser.test.tsx`、`tests/integration/App.externalChain.test.tsx` 等）：
+  - **风格串工作台同步**：缺省 `labActive` 不再被误判为后台标签而吞掉 props 更新；外部底图导入沿用当前编辑模式的提示词与参数，不再借用目标模式旧草稿；保存完成后不再被同一份旧 props 回滚本地草稿。
+  - **语言与共享收藏刷新**：风格串卡片随语言切换刷新；共享收藏已加载时，同窗口收藏变更只同步内存快照，不再强制重读整库覆盖刚保存的收藏。
+  - **提示词库编辑**：原文条目详情恢复「编辑」入口；旧多人组合的编辑弹窗按角色名展示全部成分，与详情页保持一致。
+  - **测试契约同步**：按现行界面迁移画廊、生成历史、画师/角色库、提示词库、风格串工作台与资源工具栏的相关测试；保留行为与数据边界断言，不改动业务契约。
 - v1.289.115 将页面级临时错误与警告横条统一改为一次性确认弹窗，保留弹窗内重试与恢复动作（`components/ConfirmDialog.tsx`、`components/AitagGallery.tsx`、`components/ArtistLibrary.tsx`、`components/ChainEditorPreview.tsx`、`components/ChainList.tsx`、`components/CreationFootprint.tsx`、`components/DanbooruGallery.tsx`、`components/GenHistory.tsx`、`components/GlobalSettings.tsx`、`components/InspirationGallery.tsx`、`components/MobileLabDock.tsx`、`components/PixivGallery.tsx`、`components/PromptAgentPanel.tsx`、`components/PromptAgentSettings.tsx`、`components/RecycleBinPanel.tsx`、`components/footprint/FootprintWorkshop.tsx`、`components/comic/ComicConflictDialog.tsx`、`components/comic/ComicInspectorManualPanelTab.tsx`、`components/comic/ComicInspectorAiPageTab.tsx`、`components/comic/ComicStudio.tsx`）：
   - **弹窗替代横条**：同一错误文案不重复打断；错误消失或重试动作触发后可再次提示；提示不再突然挤出页面或底栏，布局保持稳定。
   - **覆盖入口**：图库与灵感页、画师库、风格串列表与预览生成错误、生成历史、回收站、创作足迹、全局设置与助手配置/会话、移动端实验室底栏，以及漫画工作台版本冲突（加载最新 / 覆盖保存 / 另存为副本）与定位点数量提醒。

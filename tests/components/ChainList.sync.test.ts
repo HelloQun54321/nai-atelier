@@ -62,7 +62,7 @@ it.each(['style', 'character'] as const)('%s 封面保留图片操作与删除�
   const buttons = within(controls).getAllByRole('button');
   expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual([
     '收藏', '下载图片', '复制图片',
-    ...(type === 'style' ? ['发送到实验室：风格 A'] : []),
+    ...(type === 'style' ? ['加入书签：风格 A', '发送到实验室：风格 A'] : []),
     `编辑${label}信息：风格 A`,
   ]);
   expect(within(card).getByRole('button', { name: '删除：风格 A' })).toBeTruthy();
@@ -457,7 +457,7 @@ describe('风格串列表的酒馆筛选交互', () => {
     expect(card.hasAttribute('data-press-revealed')).toBe(false); longPress(card);
     expect(card.getAttribute('data-press-revealed')).toBe('true');
     const controls = card.querySelector('[data-card-action].right-2')!;
-    expect(within(controls as HTMLElement).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['收藏', '下载图片', '复制图片', '发送到实验室：风格 A', '编辑风格串信息：风格 A']);
+    expect(within(controls as HTMLElement).getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['收藏', '下载图片', '复制图片', '加入书签：风格 A', '发送到实验室：风格 A', '编辑风格串信息：风格 A']);
     fireEvent.click(within(card).getByRole('button', { name: '复制图片' }));
     await waitFor(() => expect(copySharedImage).toHaveBeenLastCalledWith('/synthetic/cover.png', false));
     fireEvent.click(within(card).getByRole('button', { name: '编辑风格串信息：风格 A' }));
@@ -494,7 +494,7 @@ describe('风格串列表的酒馆筛选交互', () => {
     const p = props(); const view = render(React.createElement(ChainList, p));
     const header = view.container.querySelector('header')!;
     const desktop = [...header.querySelectorAll('button')].filter(button => !button.closest('.md\\:hidden'));
-    expect(desktop.map(button => button.getAttribute('aria-label') || button.textContent)).toEqual(['展开文件夹', '筛选', '收集模式', '新建风格串', '更多操作']);
+    expect(desktop.map(button => button.getAttribute('aria-label') || button.textContent)).toEqual(['展开文件夹', '筛选', '书签', '收集模式', '新建风格串', '更多操作']);
     const folderToggle = screen.getByRole('button', { name: '展开文件夹' });
     // 手机横滑内层包住整排控件（电脑端为 contents），顺序检查落在实际控件这一层。
     const toolbarRow = header.querySelector('.workspace-toolbar-scroll') || header;

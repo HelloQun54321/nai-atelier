@@ -517,6 +517,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
 
     // --- Initialization ---
     const prevChainIdRef = useRef<string | null>(null);
+    const lastPropsFingerprintRef = useRef<string | null>(null);
     const referenceImportTokenRef = useRef(0);
     const [presetSources, setPresetSources] = useState<Partial<Record<PresetSection, PresetSource>>>({});
     const [characterPresetSources, setCharacterPresetSources] = useState<Record<string, PresetSource>>({});
@@ -1051,6 +1052,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         }, restoredFingerprint);
         editUndoHistoryRef.current = {};
         setBaselineFingerprint(isPlayground ? restoredFingerprint : persistedFingerprint);
+        lastPropsFingerprintRef.current = persistedFingerprint;
         if (restoredDiffers && !isPlayground) {
             notify('已恢复上次未保存的修改，保存后才会写回风格串');
         }
@@ -1078,6 +1080,13 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             modules: persistedModules,
             activeModules: persistedActiveModules,
         });
+        // 保存完成后 props 可能尚未回写本轮草稿；只有 props 本身发生外部变化才允许覆盖本地。
+        if (!lastPropsFingerprintRef.current) {
+            lastPropsFingerprintRef.current = incomingFingerprint;
+            return;
+        }
+        if (incomingFingerprint === lastPropsFingerprintRef.current) return;
+        lastPropsFingerprintRef.current = incomingFingerprint;
         if (!baselineFingerprint || incomingFingerprint === baselineFingerprint) return;
         setBasePrompt(chain.basePrompt || '');
         setNegativePrompt(chain.negativePrompt || '');
@@ -2297,11 +2306,12 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         setArtistSampleTarget(data.mode === 'prompt-fragments' ? data.artistSampleTarget || null : null);
         setArtistSampleRandomSeed(false);
         if (data.mode === 'base-image') {
-            const targetDraft = workspaceSession.edits[data.imageEditOperation];
+            // 外部底图未指定内容来源：沿用当前正在编辑的模式内容，不借用目标模式的旧草稿或文生图配置；
+            // 目标模式已锁定的板块与角色由 respectLocks 保留。
             void createEditDraftFromSource(data.imageEditOperation, data.baseImageUrl, 'upload', undefined,
-                targetDraft?.prompt ?? activeEditDraft?.prompt ?? finalPrompt,
-                targetDraft?.negativePrompt ?? activeEditDraft?.negativePrompt ?? negativePrompt,
-                targetDraft?.params ?? activeEditDraft?.params ?? params,
+                activeEditDraft?.prompt ?? finalPrompt,
+                activeEditDraft?.negativePrompt ?? negativePrompt,
+                activeEditDraft?.params ?? params,
                 undefined, false, true).catch(error => notify(error instanceof Error ? error.message : '底图读取失败', 'error'));
             return;
         }
@@ -5126,9 +5136,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
 // 持续隐藏在后台标签页中的编辑器跳过父级触发的重渲染，多开十余个编辑标签时切页零陪跑开销；
 // 一旦切回前台或收到外部导入 / Roll / 唤起助手指令，立即按最新 props 完整刷新。
 const areChainEditorPropsEqual = (prev: ChainEditorProps, next: ChainEditorProps): boolean => {
+    // labActive 缺省视为前台；只有显式 false（后台保活标签）才跳过父级重渲染。
     if (
-        !prev.labActive &&
-        !next.labActive &&
+        prev.labActive === false &&
+        next.labActive === false &&
         prev.externalImportToken === next.externalImportToken &&
         prev.sectionsRevision === next.sectionsRevision &&
         prev.agentOpenToken === next.agentOpenToken

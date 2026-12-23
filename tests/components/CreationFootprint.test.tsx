@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getDayShots: vi.fn(),
   getSessions: vi.fn(),
   ensureCollection: vi.fn(),
+  downloadFile: vi.fn(async (_blob: Blob, _filename: string, _target?: unknown, _options?: unknown) => ({ saved: true, cancelled: false })),
   collectionRevision: 0,
   collectionListeners: new Set<() => void>(),
   collection: [] as { sourceType: string; sourceId: string; archived?: boolean; boardId?: string; boardIds?: string[] }[],
@@ -34,6 +35,7 @@ vi.mock('../../services/anlasBudget', () => ({ getActiveKeyHash: async () => '' 
 vi.mock('../../services/naiUsage', () => ({ useNovelaiUsage: () => ({ info: null }) }));
 vi.mock('../../services/promptAgent', () => ({ promptAgentService: { listSessions: mocks.getSessions } }));
 vi.mock('../../services/usageEvents', () => ({ getUsageEventStats: mocks.getEvents }));
+vi.mock('../../services/fileDownload', () => ({ downloadFile: mocks.downloadFile }));
 
 const dayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const today = new Date();
@@ -428,27 +430,26 @@ it('没有保留历史图片时也能看到独立用量，并导出带周期的�
   setup(emptyStats());
   expect(await screen.findByText('主号')).toBeTruthy();
   expect(screen.getByText('还没有创作记录')).toBeTruthy();
-  let saved!: Blob;
-  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn((blob: Blob) => { saved = blob; return 'blob:synthetic'; }) });
-  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
-  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  try {
-    fireEvent.click(screen.getByRole('button', { name: '导出 CSV' }));
-    const text = await new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(saved); });
-    expect(text).toContain('"key_model","主号 · nai-diffusion-5-full","3","","' + new Date().getFullYear() + '"');
-    expect(text).toContain('"key_encoding_anlas_estimate","主号","2"');
-    expect(text).not.toContain('a'.repeat(64));
-    expect(text).not.toContain('bbbbbb');
-    expect(text).toContain('历史用量 2');
-    expect(text).toContain('"key_cumulative_anlas_estimate","历史用量 3","150","","累计（含旧版）"');
-    expect(text).not.toContain('"key_images","历史用量 3","0"');
-    const select = screen.getByLabelText('选择年份') as HTMLSelectElement;
-    expect([...select.options].map(option => option.value)).toContain(String(firstYear));
-    fireEvent.change(select, { target: { value: String(firstYear) } });
-    await waitFor(() => expect(mocks.getEvents).toHaveBeenLastCalledWith('all', expect.any(AbortSignal), expect.any(String), String(firstYear), undefined));
-    fireEvent.click(screen.getByRole('button', { name: '月' }));
-    expect([...(screen.getByLabelText('选择月份') as HTMLSelectElement).options].map(option => option.value)).toContain(`${firstYear}-01`);
-  } finally { click.mockRestore(); }
+  fireEvent.click(screen.getByRole('button', { name: '导出 CSV' }));
+  await waitFor(() => expect(mocks.downloadFile).toHaveBeenCalledOnce());
+  const call = mocks.downloadFile.mock.calls[0];
+  expect(call[1]).toMatch(/^creation-footprint-\d{4}-\d{2}-\d{2}\.csv$/);
+  expect(call[3]).toEqual({ category: 'backups' });
+  const saved = call[0];
+  const text = await new Promise<string>(resolve => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.readAsText(saved); });
+  expect(text).toContain('"key_model","主号 · nai-diffusion-5-full","3","","' + new Date().getFullYear() + '"');
+  expect(text).toContain('"key_encoding_anlas_estimate","主号","2"');
+  expect(text).not.toContain('a'.repeat(64));
+  expect(text).not.toContain('bbbbbb');
+  expect(text).toContain('历史用量 2');
+  expect(text).toContain('"key_cumulative_anlas_estimate","历史用量 3","150","","累计（含旧版）"');
+  expect(text).not.toContain('"key_images","历史用量 3","0"');
+  const select = screen.getByLabelText('选择年份') as HTMLSelectElement;
+  expect([...select.options].map(option => option.value)).toContain(String(firstYear));
+  fireEvent.change(select, { target: { value: String(firstYear) } });
+  await waitFor(() => expect(mocks.getEvents).toHaveBeenLastCalledWith('all', expect.any(AbortSignal), expect.any(String), String(firstYear), undefined));
+  fireEvent.click(screen.getByRole('button', { name: '月' }));
+  expect([...(screen.getByLabelText('选择月份') as HTMLSelectElement).options].map(option => option.value)).toContain(`${firstYear}-01`);
 });
 
 it('工坊页模型与创作方式落到真实历史筛选', async () => {

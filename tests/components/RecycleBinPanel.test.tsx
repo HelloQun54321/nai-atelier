@@ -157,7 +157,7 @@ it('浏览器active与bin残留均只读浏览原图、完整参数与蒙版导�
     fireEvent.click(within(dialog).getByRole('button', { name: '图片详情' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '导出原蒙版' }));
     await waitFor(() => expect(localHistory.getBrowserMigrationRecoveryMask).toHaveBeenCalledWith('archive-active', false));
-    expect(downloadFile).toHaveBeenCalledWith(expect.any(Blob), 'NAI-archive-active-mask.png', expect.anything());
+    expect(downloadFile).toHaveBeenCalledWith(expect.any(Blob), 'NAI-archive-active-mask.png', expect.anything(), { category: 'images-postprocess' });
     fireEvent.click(within(dialog).getByRole('button', { name: '返回历史列表' }));
     fireEvent.click(screen.getByRole('button', { name: '重试迁移' })); await waitFor(() => expect(retry).toHaveBeenCalledOnce());
     expect(localHistory.restoreFromRecycleBin).not.toHaveBeenCalled(); expect(localHistory.purgeRecycleBin).not.toHaveBeenCalled();
