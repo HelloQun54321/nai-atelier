@@ -28,7 +28,6 @@ import {
 import type {
   ComicAnchor,
   ComicAnchorKind,
-  ComicBubbleShape,
   ComicPageDraft,
   ComicPanel,
   ComicSelection,
@@ -42,7 +41,6 @@ import { AnchoredToolbarPopover, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import {
   ANCHOR_META,
   AnchorCharacterPicker,
-  BubbleAnchorEditor,
   COMIC_ACTIVE_CONTROL_CLASS,
   COMIC_CONTROL_PROPS,
   COMIC_FIELD_LABEL_CLASS,
@@ -71,7 +69,6 @@ interface ComicInspectorManualPanelTabProps {
   onTogglePanelBorderless?: (panelId: string) => void;
   onBeginPanelSliderEdit?: () => void;
   onCommitPanelSliderEdit?: (panelId: string) => void;
-  onConvertSingleAnchorBubbleToVector: (target: { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }
 
 const ANCHOR_ADD_BUTTON_CLASS = 'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40';
@@ -96,7 +93,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onTogglePanelBorderless,
   onBeginPanelSliderEdit,
   onCommitPanelSliderEdit,
-  onConvertSingleAnchorBubbleToVector,
 }) => {
   const personalLibrary = usePromptLibrary();
   const alertDialog = useAlertDialog();
@@ -194,7 +190,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       x: kind === 'bubble' ? (bubbleCount % 2 === 0 ? 0.25 : 0.75) : 0.5,
       y: kind === 'bubble' ? (bubbleCount % 2 === 0 ? 0.18 : 0.22) : 0.5,
       enabled: true,
-      ...(kind === 'bubble' ? { bubbleShape: 'soft' as ComicBubbleShape, bubbleText: '', bubbleWritingMode: 'vertical' as const } : {}),
+      ...(kind === 'bubble' ? { bubbleShape: undefined, bubbleText: '', bubbleWritingMode: 'vertical' as const } : {}),
       ...(seed?.sourceCharacterId ? { sourceCharacterId: seed.sourceCharacterId } : {}),
     };
     onUpdatePanel(panel.id, current => ({ ...current, anchors: [...current.anchors, next] }), true);
@@ -602,33 +598,53 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                           onBlur={() => onUpdatePanel(activePanel.id, p => p, true)}
                           className="mobile-touch h-8 w-full min-w-0 rounded-[var(--workspace-control-radius,0.5rem)] border border-gray-200 bg-gray-50 px-2.5 text-xs text-gray-900 outline-none transition focus:border-[var(--nai-accent)] focus:ring-1 focus:ring-[var(--nai-accent)] dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
                         />
-                        <ComicPromptField
-                          label={t('定位提示词')}
-                          ariaLabel={`${anchorLabel} · ${t('提示词')}`}
-                          rows={2}
-                          compact
-                          libraryField={POSITIVE_LIBRARY_FIELD}
-                          value={anchor.prompt}
-                          onChange={val => onUpdatePanel(activePanel.id, p => ({
-                            ...p,
-                            anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, prompt: val } : a),
-                          }), false)}
-                          onCopy={copyPrompt}
-                          placeholder={anchor.kind === 'bubble' ? t('气泡补充说明（如 tail pointing right）') : t('外观、动作、物件或景别提示词')}
-                        />
-                        {anchor.kind === 'bubble' && (
-                          <BubbleAnchorEditor
-                            anchor={anchor}
-                            dialogueMode={draft.dialogueMode}
-                            onChangeText={text => onUpdatePanel(activePanel.id, p => ({
+                        {anchor.kind === 'bubble' ? (
+                          <>
+                            <div className="space-y-1">
+                              <span className={COMIC_FIELD_LABEL_CLASS}>{t('台词')}</span>
+                              <input
+                                type="text"
+                                {...COMIC_CONTROL_PROPS}
+                                aria-label={t('台词')}
+                                value={anchor.bubbleText || ''}
+                                onChange={e => onUpdatePanel(activePanel.id, p => ({
+                                  ...p,
+                                  anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, bubbleText: e.target.value } : a),
+                                }), false)}
+                                onBlur={() => onUpdatePanel(activePanel.id, p => p, true)}
+                                placeholder={t('留空 = AI 画空泡；填词 = AI 直出文字')}
+                                className="mobile-touch h-8 w-full min-w-0 rounded-[var(--workspace-control-radius,0.5rem)] border border-gray-200 bg-gray-50 px-2.5 text-xs text-gray-900 outline-none transition focus:border-[var(--nai-accent)] focus:ring-1 focus:ring-[var(--nai-accent)] dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
+                              />
+                            </div>
+                            <ComicPromptField
+                              label={t('补充提示词')}
+                              ariaLabel={`${anchorLabel} · ${t('补充提示词')}`}
+                              rows={2}
+                              compact
+                              promptLibraryActions={false}
+                              value={anchor.prompt}
+                              onChange={val => onUpdatePanel(activePanel.id, p => ({
+                                ...p,
+                                anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, prompt: val } : a),
+                              }), false)}
+                              onCopy={copyPrompt}
+                              placeholder={t('选填，默认普通黑边白底对白泡（如 spiky shout bubble）')}
+                            />
+                          </>
+                        ) : (
+                          <ComicPromptField
+                            label={t('定位提示词')}
+                            ariaLabel={`${anchorLabel} · ${t('提示词')}`}
+                            rows={2}
+                            compact
+                            libraryField={POSITIVE_LIBRARY_FIELD}
+                            value={anchor.prompt}
+                            onChange={val => onUpdatePanel(activePanel.id, p => ({
                               ...p,
-                              anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, bubbleText: text } : a),
+                              anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, prompt: val } : a),
                             }), false)}
-                            onChangeShape={shape => onUpdatePanel(activePanel.id, p => ({
-                              ...p,
-                              anchors: p.anchors.map(a => a.id === anchor.id ? { ...a, bubbleShape: shape, customAssetId: undefined } : a),
-                            }), true)}
-                            onConvert={() => onConvertSingleAnchorBubbleToVector({ kind: 'panel-anchor', panelId: activePanel.id, anchorId: anchor.id })}
+                            onCopy={copyPrompt}
+                            placeholder={t('外观、动作、物件或景别提示词')}
                           />
                         )}
                       </div>

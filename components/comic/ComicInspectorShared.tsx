@@ -2,13 +2,10 @@ import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import { ChevronRight, Layers, MapPin, MessageCircle, Palette, Plus, Search, User, UserPlus, type LucideIcon } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { CharacterDictionaryEntry } from '../../services/tagDictionary';
-import { COMIC_BUBBLE_SHAPES } from '../../services/comic/comicArtwork';
-import { ComicBubbleShapeIcon } from './ComicBubbleShapeIcon';
 import type {
   ComicAnchor,
   ComicAnchorKind,
   ComicBubbleShape,
-  ComicDialogueMode,
   ComicV5ModelId,
 } from '../../services/comic/comicTypes';
 import type { PromptChain } from '../../types';
@@ -499,92 +496,3 @@ export const AnchorCharacterPicker: React.FC<{
   </div>
 );
 
-export const BubbleAnchorEditor: React.FC<{
-  anchor: ComicAnchor;
-  dialogueMode?: ComicDialogueMode;
-  onChangeText: (text: string) => void;
-  onChangeShape: (shape: ComicBubbleShape) => void;
-  onConvert: () => void;
-}> = ({
-  anchor,
-  dialogueMode,
-  onChangeText,
-  onChangeShape,
-  onConvert,
-}) => {
-  const [expanded, setExpanded] = useState(false);
-  const currentShape: ComicBubbleShape = anchor.bubbleShape || 'soft';
-  const visibleShapeIds = CORE_BUBBLE_SHAPE_IDS.includes(currentShape)
-    ? CORE_BUBBLE_SHAPE_IDS
-    : [...CORE_BUBBLE_SHAPE_IDS.slice(0, 3), currentShape];
-  const displayedShapes = expanded
-    ? COMIC_BUBBLE_SHAPES
-    : COMIC_BUBBLE_SHAPES.filter(shape => visibleShapeIds.includes(shape.id));
-
-  return (
-    <div className="appearance-group space-y-2 rounded-lg p-2.5">
-      <div className="flex items-center justify-between gap-1">
-        <span className={COMIC_FIELD_LABEL_CLASS}>
-          {t('气泡设置')}
-        </span>
-        <button
-          type="button"
-          onClick={e => {
-            e.stopPropagation();
-            onConvert();
-          }}
-          className="flex-none rounded-md bg-amber-600 px-1.5 py-0.5 text-micro font-semibold text-white transition hover:bg-amber-500"
-        >
-          {dialogueMode === 'ai-bubble' ? t('转为后期文字') : t('转为可编辑气泡')}
-        </button>
-      </div>
-      <input
-        type="text"
-        data-appearance="control"
-        data-tone="neutral"
-        value={anchor.bubbleText || ''}
-        onClick={e => e.stopPropagation()}
-        onChange={e => onChangeText(e.target.value)}
-        placeholder={t('留空 = AI 画空泡；填词 = AI 直出文字')}
-        className="w-full rounded-[var(--workspace-control-radius,0.5rem)] border border-gray-200 bg-white px-2.5 py-1 text-meta text-gray-900 outline-none focus:border-[var(--nai-accent)] dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
-      />
-      <div className="grid grid-cols-4 gap-1">
-        {displayedShapes.map(shape => {
-          const isActive = currentShape === shape.id && !anchor.customAssetId;
-          return (
-            <button
-              key={shape.id}
-              type="button"
-              title={t(shape.label)}
-              aria-pressed={isActive}
-              {...COMIC_CONTROL_PROPS}
-              data-active={isActive || undefined}
-              onClick={e => {
-                e.stopPropagation();
-                onChangeShape(shape.id);
-              }}
-              className={`flex flex-col items-center justify-center rounded-[var(--workspace-control-radius,0.5rem)] border px-1 py-0.5 text-micro outline-none transition focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)] ${isActive ? `${COMIC_ACTIVE_CONTROL_CLASS} font-semibold` : 'border-transparent text-gray-600 hover:border-gray-200 hover:bg-gray-50 dark:text-gray-300 dark:hover:border-gray-700 dark:hover:bg-white/5'}`}
-            >
-              <ComicBubbleShapeIcon shape={shape.id} className="h-4 w-6" />
-              <span className="w-full truncate text-center">{t(shape.label)}</span>
-            </button>
-          );
-        })}
-      </div>
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={e => {
-          e.stopPropagation();
-          setExpanded(open => !open);
-        }}
-        className="w-full text-center text-micro font-semibold text-[var(--nai-accent)] transition-colors hover:underline"
-      >
-        {expanded ? t('收起样式') : `${t('更多样式')} (${COMIC_BUBBLE_SHAPES.length})`}
-      </button>
-      {anchor.y > 0.55 && (
-        <p className="text-micro text-amber-600/90 dark:text-amber-400/80">{t('上半区定位更稳')}</p>
-      )}
-    </div>
-  );
-};

@@ -558,7 +558,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect((await readPage()).bubbles).toHaveLength(1);
   });
 
-  it('renders ai-bubble anchors as point pins synced with inspector cards and converts to post text from the card', async () => {
+  it('renders ai-bubble anchors as point pins synced with inspector cards and keeps bubble cards to dialogue and supplement prompt only', async () => {
     renderStudio();
 
     // 顶层气泡方式切 AI 出气泡，进入步骤 2「分镜」选中画格后添加气泡定位点
@@ -612,23 +612,35 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：气泡定位 1' })[0].getAttribute('aria-expanded')).toBe('true');
     expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
 
-    // 通过右侧折叠卡片编辑气泡台词并转为后期文字，自动切到步骤 3「后期」
+    // 气泡定位点卡片只保留台词与补充提示词，不渲染 12 款款式选择器与后期转换按钮
     const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
-    fireEvent.change(within(inspectorAside).getByPlaceholderText('留空 = AI 画空泡；填词 = AI 直出文字'), { target: { value: '右卡改词成功' } });
-    fireEvent.click(within(inspectorAside).getByRole('button', { name: '转为后期文字' }));
-    expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
-    expect(within(inspectorAside).getByText('独立文字')).toBeTruthy();
-    const afterConvert = await executeAgentCommand('read_comic_page', {}, true) as {
-      texts: Array<{ text: string }>;
-      selection: { kind: string } | null;
-    };
-    expect(afterConvert.texts.map(item => item.text)).toContain('右卡改词成功');
-    expect(afterConvert.selection).toMatchObject({ kind: 'text' });
-    expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
+    expect(within(inspectorAside).getByText('台词')).toBeTruthy();
+    const dialogueInput = within(inspectorAside).getByRole('textbox', { name: '台词' }) as HTMLInputElement;
+    expect(dialogueInput.placeholder).toBe('留空 = AI 画空泡；填词 = AI 直出文字');
+    expect(within(inspectorAside).getByText('补充提示词')).toBeTruthy();
+    const supplementInput = within(inspectorAside).getByPlaceholderText('选填，默认普通黑边白底对白泡（如 spiky shout bubble）') as HTMLTextAreaElement;
+    expect(supplementInput.placeholder).toBe('选填，默认普通黑边白底对白泡（如 spiky shout bubble）');
+    expect(within(inspectorAside).queryByText('气泡设置')).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '转为后期文字' })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '转为可编辑气泡' })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: /更多样式/ })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '收起样式' })).toBeNull();
+    for (const shapeLabel of ['蓬松对白', '标准椭圆', '爆裂吼叫', '思考云朵']) {
+      expect(within(inspectorAside).queryByRole('button', { name: shapeLabel })).toBeNull();
+    }
 
-    // 切回分镜选中第 1 格：气泡锚点已移除，剩余角色锚点与右侧列表同步重排为 1 号
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    // 台词直接写回气泡锚点；补充提示词同样绑定锚点 prompt
+    fireEvent.change(dialogueInput, { target: { value: '右卡改词成功' } });
+    fireEvent.change(supplementInput, { target: { value: 'spiky shout bubble' } });
+    const listedAfterEdit = await executeAgentCommand('list_comic_anchors', {}, true) as {
+      anchors: Array<{ kind: string; prompt?: string; bubbleText?: string }>;
+    };
+    const editedBubble = listedAfterEdit.anchors.find(anchor => anchor.kind === 'bubble');
+    expect(editedBubble?.bubbleText).toBe('右卡改词成功');
+    expect(editedBubble?.prompt).toBe('spiky shout bubble');
+
+    // 删除气泡定位点后：画布气泡锚点移除，剩余角色锚点与右侧列表同步重排为 1 号
+    fireEvent.click(within(inspectorAside).getByRole('button', { name: '删除定位点 1：气泡定位 1' }));
     expect(stage.querySelectorAll('button[data-anchor-kind="bubble"]')).toHaveLength(0);
     expect(
       Array.from(stage.querySelectorAll<HTMLButtonElement>('button[data-anchor-kind]'))
@@ -710,6 +722,17 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(listed.anchors).toHaveLength(0);
   });
 
+  it('creates bubble anchors without forcing a legacy bubbleShape so neutral prompt tags apply by default', async () => {
+    renderStudio();
+    const created = await executeAgentCommand(
+      'add_comic_anchor',
+      { kind: 'bubble', label: '气泡', bubbleText: '喂', x: 0.5, y: 0.2 },
+      false,
+    ) as { anchor?: { kind?: string; bubbleShape?: string } };
+    expect(created.anchor?.kind).toBe('bubble');
+    expect(created.anchor?.bubbleShape).toBeUndefined();
+  });
+
   it('keeps canvas anchor indexes aligned with the inspector 1-based list when earlier anchors are disabled', async () => {
     const page = createInitialComicDraft();
     page.panels[0].anchors = [
@@ -735,7 +758,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 3：走廊背景' })[0]).toBeTruthy();
   });
 
-  it('hides legacy bubble anchors on the canvas in clean-vector mode while keeping them convertible or deletable in the inspector', async () => {
+  it('hides legacy bubble anchors on the canvas in clean-vector mode while keeping them viewable and deletable in the inspector', async () => {
     const page = createInitialComicDraft();
     page.dialogueMode = 'clean-vector';
     page.panels[0].anchors = [
@@ -759,16 +782,28 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getAllByText('后期模式忽略')).toHaveLength(1);
     expect(screen.queryByRole('button', { name: '展开或收起定位点 2：旧气泡乙' })).toBeNull();
 
-    // 展开剩余卡片并转为正式可编辑气泡
+    // 展开剩余卡片可查看台词与补充提示词，不提供 12 款样式选择器与后期转换按钮
+    const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
     fireEvent.click(screen.getAllByRole('button', { name: '展开或收起定位点 1：旧气泡甲' })[0]);
-    fireEvent.click(screen.getByRole('button', { name: '转为可编辑气泡' }));
+    expect((within(inspectorAside).getByRole('textbox', { name: '台词' }) as HTMLInputElement).value).toBe('旧台词甲');
+    expect(within(inspectorAside).getByPlaceholderText('选填，默认普通黑边白底对白泡（如 spiky shout bubble）')).toBeTruthy();
+    expect(within(inspectorAside).queryByText('气泡设置')).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '转为可编辑气泡' })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '转为后期文字' })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: /更多样式/ })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '收起样式' })).toBeNull();
+
+    // 剩余历史气泡锚点同样可直接删除
+    fireEvent.click(screen.getByRole('button', { name: '删除定位点 1：旧气泡甲' }));
     expect(screen.queryByText('后期模式忽略')).toBeNull();
+    const listedAfterDelete = await executeAgentCommand('list_comic_anchors', {}, true) as {
+      anchors: Array<{ kind: string }>;
+    };
+    expect(listedAfterDelete.anchors).toHaveLength(0);
     const pageAfter = await executeAgentCommand('read_comic_page', {}, true) as {
       bubbles: Array<{ text: string }>;
-      selection: { kind: string } | null;
     };
-    expect(pageAfter.bubbles.map(bubble => bubble.text)).toEqual(['旧台词甲']);
-    expect(pageAfter.selection).toMatchObject({ kind: 'bubble' });
+    expect(pageAfter.bubbles).toHaveLength(0);
   });
 
   it('removes scene anchor add button and overlay legend while keeping legacy scene anchors renderable, editable and deletable', async () => {

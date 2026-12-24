@@ -73,7 +73,6 @@ interface ComicInspectorProps {
   onDuplicateText?: (textId: string) => void;
   onDeleteText: (id: string) => void;
   onMoveOverlayLayer?: (kind: 'bubble' | 'text' | 'sticker' | 'image', id: string, direction: 'up' | 'down') => void;
-  onConvertSingleAnchorBubbleToVector: (target: { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
   fontCatalog: ComicFontCatalogState;
   defaultFontId?: string | null;
   downloadingFontId: string | null;
@@ -125,7 +124,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onDuplicateText,
   onDeleteText,
   onMoveOverlayLayer,
-  onConvertSingleAnchorBubbleToVector,
   fontCatalog,
   defaultFontId = null,
   downloadingFontId,
@@ -345,7 +343,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onTogglePanelBorderless={onTogglePanelBorderless}
             onBeginPanelSliderEdit={onBeginPanelSliderEdit}
             onCommitPanelSliderEdit={onCommitPanelSliderEdit}
-            onConvertSingleAnchorBubbleToVector={onConvertSingleAnchorBubbleToVector}
           />
         )}
 

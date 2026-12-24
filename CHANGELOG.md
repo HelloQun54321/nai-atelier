@@ -1,4 +1,7 @@
 ## 2026-12-24
+- v1.289.125 精简分镜气泡定位点卡片，移除 12 款样式选择器与后期转换器（`components/comic/ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspector.tsx`、`ComicStudio.tsx`、`locales/messages.json`）：
+  - **回归定位 + 提示词定位**：气泡定位点卡片仅保留名称、台词（留空 = AI 画空泡 / 填词 = AI 直出文字）与补充提示词，彻底移除 12 款矢量样式选择器与「转为后期文字 / 转为可编辑气泡」转换器，12 款矢量气泡样式仅归属后期页。
+  - **中性气泡默认词**：新建气泡定位点不再写死 `soft` 形状，默认走中性黑描边白底对白泡（不与手写补充形状词冲突），旧草稿已有 `bubbleShape` 继续兼容读取。
 - v1.289.124 统一漫画分镜定位点为点状坐标锚点，移除气泡虚线预演框、「+ 场景」入口与死图例（`components/comic/ComicCanvas.tsx`、`ComicCanvasFloatingToolbars.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicStudio.tsx`、`scripts/agent-tools-library.mjs`、`services/comic/comicStoryboardAgent.mjs`）：
   - **统一点状坐标锚点**：气泡定位点不再以可缩放的虚线椭圆「气泡预演」或独立悬浮条展示，与角色统一为「颜色 + 类型图标 + 与右侧 1:1 对应序号 + 短名/台词胶囊」点状标记；支持画格旋转换算、偏移防跳变拖拽、空格平移保护、单步撤销恢复与点击同步展开右侧卡片。
   - **入口与图例收敛**：分镜区标题收敛为「定位点」，移除「+ 场景」新增入口与失效的 `● 叠框` 图例（整格环境统一写进「画面」描述，Agent `add_comic_anchor` 同步收敛为 `character | bubble`）；旧草稿中的 `scene` / `inset` 锚点保持展示、编辑、删除与生图兼容。

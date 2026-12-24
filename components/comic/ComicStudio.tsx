@@ -1925,88 +1925,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }, false);
   }, [handleUpdatePanel]);
 
-  const handleConvertSingleAnchorBubbleToVector = useCallback((
-    target: { kind: 'panel-anchor'; panelId: string; anchorId: string },
-  ) => {
-    const panel = draft.panels.find(p => p.id === target.panelId);
-    const anchor = panel?.anchors.find(a => a.id === target.anchorId);
-    if (!panel || !anchor) return;
-    const pb = getPanelBoundingBox(panel.points, 1, 1);
-    const localAnchorPt = {
-      x: pb.minX + anchor.x * pb.width,
-      y: pb.minY + anchor.y * pb.height,
-    };
-    // 与画布一致：旋转画格上的锚点需绕面板中心旋转后再作为转换结果坐标
-    const displayAnchorPt = panel.rotation
-      ? rotatePointAround(localAnchorPt, { x: pb.cx, y: pb.cy }, panel.rotation, draft.width / draft.height)
-      : localAnchorPt;
-    const x = displayAnchorPt.x;
-    const y = displayAnchorPt.y;
-    if (draft.dialogueMode === 'ai-bubble') {
-      const createdText: ComicTextItem = {
-        id: createUuid(),
-        x,
-        y,
-        text: anchor.bubbleText?.trim() || '输入台词…',
-        writingMode: anchor.bubbleWritingMode || defaultBubbleWritingMode,
-        fontFamily: preferredMangaFontId,
-        fontSize: anchor.bubbleFontSize ?? 22,
-        color: '#111827',
-        strokeColor: '#ffffff',
-        rotation: 0,
-        bold: true,
-      };
-      applyDraftChange(cur => ({
-        ...cur,
-        texts: [...cur.texts, createdText],
-        panels: cur.panels.map(p => (
-          p.id === target.panelId
-            ? { ...p, anchors: p.anchors.filter(a => a.id !== target.anchorId) }
-            : p
-        )),
-      }), true);
-      handleSelectWithTab({ kind: 'text', id: createdText.id });
-      notify(t('已转为后期文字，可在后期页调整字号与字体'));
-      return;
-    }
-    const width = anchor.bubbleWidth ?? Math.min(0.45, Math.max(0.18, pb.width * 0.48));
-    const height = anchor.bubbleHeight ?? Math.min(0.32, Math.max(0.11, pb.height * 0.34));
-    const shape: ComicBubbleShape = anchor.bubbleShape || defaultBubbleShape;
-    const created: ComicBubbleItem = {
-      id: createUuid(),
-      shape,
-      ...(anchor.meta ? { meta: anchor.meta } : {}),
-      x,
-      y,
-      width,
-      height,
-      hasTail: getBubbleShapeMeta(shape).supportsTail,
-      tailX: anchor.bubbleTailX ?? Math.min(0.95, x + 0.06),
-      tailY: anchor.bubbleTailY ?? Math.min(0.95, y + height / 2 + 0.05),
-      text: anchor.bubbleText?.trim() || '输入台词…',
-      writingMode: anchor.bubbleWritingMode || defaultBubbleWritingMode,
-      fontFamily: preferredMangaFontId,
-      fontSize: anchor.bubbleFontSize ?? 22,
-      textColor: '#111827',
-      fillColor: '#ffffff',
-      strokeColor: '#111827',
-      strokeWidth: 3,
-      rotation: 0,
-    };
-
-    applyDraftChange(cur => ({
-      ...cur,
-      bubbles: [...cur.bubbles, created],
-      panels: cur.panels.map(p => (
-        p.id === target.panelId
-          ? { ...p, anchors: p.anchors.filter(a => a.id !== target.anchorId) }
-          : p
-      )),
-    }), true);
-    handleSelectWithTab({ kind: 'bubble', id: created.id });
-    notify(t('已转为正式矢量漫画气泡，可在画布与后期页自由编辑'));
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.dialogueMode, draft.panels, handleSelectWithTab, notify, preferredMangaFontId]);
-
   // 核心：单格 V5 生图（走工坊统一 Key 池、Opus 守卫与后端单并发队列）
   const handleGeneratePanel = useCallback(async (panelId: string) => {
     const panel = draft.panels.find(p => p.id === panelId);
@@ -3403,7 +3321,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         x: clampAnchorCoord(args.x, 0.3 + ((count * 0.2) % 0.45)),
         y: clampAnchorCoord(args.y, 0.3 + ((count * 0.2) % 0.45)),
         enabled: true,
-        ...(kind === 'bubble' ? { bubbleText: typeof args.bubbleText === 'string' ? args.bubbleText : '', bubbleShape: 'soft' as ComicBubbleShape, bubbleWritingMode: 'vertical' as const } : {}),
+        ...(kind === 'bubble' ? { bubbleText: typeof args.bubbleText === 'string' ? args.bubbleText : '', bubbleShape: undefined, bubbleWritingMode: 'vertical' as const } : {}),
       };
       const nextSelection: ComicSelection = { kind: 'panel-anchor', panelId: panel.id, id: anchor.id };
       latestComicDraftRef.current = {
@@ -3752,7 +3670,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                     setSelection(null);
                   }}
                   onMoveOverlayLayer={handleMoveOverlayLayer}
-                  onConvertSingleAnchorBubbleToVector={handleConvertSingleAnchorBubbleToVector}
                   onBrushColorChange={setBrushColor}
                   onBrushSizeChange={setBrushSize}
                   onSelectTool={tool => {
