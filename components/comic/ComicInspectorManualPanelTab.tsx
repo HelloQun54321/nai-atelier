@@ -212,42 +212,130 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     }
   }, [alertDialog, anchorWarningLevel]);
 
-  if (!activePanel) {
-    if (draft.panels.length === 0) {
-      return (
-        <EmptyState
-          title={t('当前页面还没有分镜格')}
-          className="flex-1"
-          action={(
-            <ToolbarButton tone="primary" onClick={onQuickAddPanel}>
-              <Plus aria-hidden="true" />
-              <span>{t('新建分镜格')}</span>
-            </ToolbarButton>
-          )}
-        />
-      );
-    }
-    return (
-      <EmptyState
-        title={t('请点选画格或顶部格号条')}
-        className="flex-1"
-        action={(
-          <div className="flex flex-wrap justify-center gap-2">
-            {draft.panels.slice(0, 4).map((panel, index) => (
-              <ToolbarButton
-                key={panel.id}
-                tone={index === 0 ? 'primary' : 'neutral'}
-                onClick={() => onSelect({ kind: 'panel', id: panel.id })}
-              >
-                {t('编辑第 {0} 格', [index + 1])}
-              </ToolbarButton>
-            ))}
-          </div>
+  const indexBar = draft.panels.length === 0 ? null : (
+    <div className="flex h-9 flex-none items-center gap-1.5 border-b border-gray-200/60 px-3 dark:border-gray-800/60">
+      <span className="flex-none text-meta font-semibold text-gray-400">{t('格')}</span>
+      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {draft.panels.map((panel, index) => {
+          const isActive = activePanel?.id === panel.id;
+          const hasImg = Boolean(panel.image?.url);
+          return (
+            <button
+              key={panel.id}
+              type="button"
+              aria-label={t('切换到第 {0} 格', [index + 1])}
+              aria-pressed={isActive}
+              onClick={() => onSelect({ kind: 'panel', id: panel.id })}
+              {...COMIC_CONTROL_PROPS}
+              data-control-size="compact"
+              data-active={isActive ? 'true' : undefined}
+              className={`comic-panel-index relative inline-flex h-6 min-w-6 flex-none items-center justify-center rounded-md border px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                isActive
+                  ? COMIC_ACTIVE_CONTROL_CLASS
+                  : 'border-transparent text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
+              }`}
+            >
+              <span>{index + 1}</span>
+              {hasImg && (
+                <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-none items-center gap-0.5">
+        <ComicMiniIconButton size="sm" label={t('新增分镜格')} onClick={onQuickAddPanel}>
+          <Plus />
+        </ComicMiniIconButton>
+        {activePanel && (
+          <>
+            <span aria-hidden="true" className="mx-1 h-3.5 w-px flex-none bg-gray-200 dark:bg-gray-800" />
+            {onUploadImageToPanel && (
+              <>
+                <input
+                  ref={panelFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  aria-hidden="true"
+                  className="hidden"
+                  onChange={e => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) onUploadImageToPanel(activePanel.id, file);
+                  }}
+                />
+                <ComicMiniIconButton
+                  size="sm"
+                  label={t('上传本地图片填入')}
+                  onClick={() => panelFileInputRef.current?.click()}
+                >
+                  <Upload />
+                </ComicMiniIconButton>
+              </>
+            )}
+            <ComicMiniIconButton
+              size="sm"
+              label={t('从生成历史选图填入')}
+              onClick={onOpenHistoryPicker}
+            >
+              <ImageIcon />
+            </ComicMiniIconButton>
+            <ComicMiniIconButton
+              ref={panelMenuBtnRef}
+              size="sm"
+              label={t('分镜格更多操作')}
+              aria-haspopup="menu"
+              aria-expanded={panelMenuOpen}
+              active={panelMenuOpen}
+              onClick={() => setPanelMenuOpen(open => !open)}
+            >
+              <MoreVertical />
+            </ComicMiniIconButton>
+          </>
         )}
-      />
+      </div>
+    </div>
+  );
+
+  if (!activePanel) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {indexBar}
+        <div className="comic-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto text-xs">
+          {draft.panels.length === 0 ? (
+          <EmptyState
+            title={t('当前页面还没有分镜格')}
+            className="flex-1"
+            action={(
+              <ToolbarButton tone="primary" onClick={onQuickAddPanel}>
+                <Plus aria-hidden="true" />
+                <span>{t('新建分镜格')}</span>
+              </ToolbarButton>
+            )}
+          />
+        ) : (
+          <EmptyState
+            title={t('请点选画格或顶部格号条')}
+            className="flex-1"
+            action={(
+              <div className="flex flex-wrap justify-center gap-2">
+                {draft.panels.slice(0, 4).map((panel, index) => (
+                  <ToolbarButton
+                    key={panel.id}
+                    tone={index === 0 ? 'primary' : 'neutral'}
+                    onClick={() => onSelect({ kind: 'panel', id: panel.id })}
+                  >
+                    {t('编辑第 {0} 格', [index + 1])}
+                  </ToolbarButton>
+                ))}
+              </div>
+            )}
+          />
+        )}
+        </div>
+      </div>
     );
   }
-  const activePanelNumber = Math.max(1, draft.panels.findIndex(panel => panel.id === activePanel.id) + 1);
   const guard = evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode);
   const canUndoClear = Boolean(clearedPromptBackup && clearedPromptBackup.panelId === activePanel.id);
   const negativeMeta = activePanel.negativePrompt.trim() ? (
@@ -259,59 +347,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
 
   return (
     <>
-      <div className="comic-scroll-area min-h-0 flex-1 overflow-y-auto text-xs">
-        {/* 1. 当前格（不折叠） */}
-        <ComicInspectorSection
-          titleSlot={(
-            <span className="truncate text-sm font-bold text-gray-900 dark:text-gray-100">
-              {t('第 {0} 格', [activePanelNumber])}
-            </span>
-          )}
-          actions={(
-            <>
-              {onUploadImageToPanel && (
-                <>
-                  <input
-                    ref={panelFileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    aria-hidden="true"
-                    className="hidden"
-                    onChange={e => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
-                      if (file) onUploadImageToPanel(activePanel.id, file);
-                    }}
-                  />
-                  <ComicMiniIconButton
-                    label={t('上传本地图片填入')}
-                    onClick={() => panelFileInputRef.current?.click()}
-                  >
-                    <Upload />
-                  </ComicMiniIconButton>
-                </>
-              )}
-              <ComicMiniIconButton
-                label={t('从生成历史选图填入')}
-                onClick={onOpenHistoryPicker}
-              >
-                <ImageIcon />
-              </ComicMiniIconButton>
-              <ComicMiniIconButton
-                ref={panelMenuBtnRef}
-                label={t('分镜格更多操作')}
-                aria-haspopup="menu"
-                aria-expanded={panelMenuOpen}
-                active={panelMenuOpen}
-                onClick={() => setPanelMenuOpen(open => !open)}
-              >
-                <MoreVertical />
-              </ComicMiniIconButton>
-            </>
-          )}
-        >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {indexBar}
+        <div className="comic-scroll-area min-h-0 flex-1 overflow-y-auto text-xs">
           {activePanel.image?.url && (
-            <div className="flex h-7 items-center gap-2">
+            <div className="flex items-center gap-2 border-b border-gray-200/60 px-3.5 py-2 dark:border-gray-800/60">
               <span className={`flex-none ${COMIC_FIELD_LABEL_CLASS}`}>{t('缩放')}</span>
               <input
                 type="range"
@@ -331,6 +371,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               </span>
               <button
                 type="button"
+                data-control-size="compact"
                 onClick={() => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } }) : p, true)}
                 className="inline-flex h-7 flex-none items-center rounded-md px-2 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
               >
@@ -338,6 +379,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               </button>
               <button
                 type="button"
+                data-control-size="compact"
                 onClick={() => onUpdatePanel(activePanel.id, p => ({ ...p, image: undefined }), true)}
                 className="inline-flex h-7 flex-none items-center rounded-md px-2 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-red-600 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-red-400"
               >
@@ -345,9 +387,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               </button>
             </div>
           )}
-        </ComicInspectorSection>
 
-        {/* 2. 画面（不折叠） */}
+          {/* 画面（不折叠） */}
         <ComicInspectorSection
           title={t('画面')}
           actions={(
@@ -425,6 +466,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               <button
                 type="button"
                 {...COMIC_CONTROL_PROPS}
+                data-control-size="compact"
                 data-active={characterPickerOpen || undefined}
                 aria-label={t('添加角色定位')}
                 aria-expanded={characterPickerOpen}
@@ -440,6 +482,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 <button
                   type="button"
                   {...COMIC_CONTROL_PROPS}
+                  data-control-size="compact"
                   aria-label={t('添加气泡定位')}
                   disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
                   onClick={() => addAnchorToPanel(activePanel, 'bubble')}
@@ -589,6 +632,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                         <input
                           type="text"
                           {...COMIC_CONTROL_PROPS}
+                          data-control-size="compact"
                           aria-label={t('定位点名称')}
                           value={anchor.label}
                           onChange={e => onUpdatePanel(activePanel.id, p => ({
@@ -605,6 +649,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                               <input
                                 type="text"
                                 {...COMIC_CONTROL_PROPS}
+                                data-control-size="compact"
                                 aria-label={t('台词')}
                                 value={anchor.bubbleText || ''}
                                 onChange={e => onUpdatePanel(activePanel.id, p => ({
@@ -655,10 +700,11 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             </div>
           )}
         </ComicInspectorSection>
+        </div>
       </div>
 
       {/* 当前格 ⋮ 菜单 */}
-      {panelMenuOpen && (
+      {panelMenuOpen && activePanel && (
         <AnchoredToolbarPopover
           anchorRef={panelMenuBtnRef}
           title={t('分镜格操作')}
@@ -781,7 +827,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       )}
 
       {/* 画面 ⋮ 菜单 */}
-      {promptMenuOpen && (
+      {promptMenuOpen && activePanel && (
         <AnchoredToolbarPopover
           anchorRef={promptMenuBtnRef}
           title={t('画面操作')}

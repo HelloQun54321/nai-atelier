@@ -1,4 +1,7 @@
 ## 2026-12-24
+- v1.289.129 修复漫画工坊分镜顶条与紧凑控件在外观细节/窄屏主题下的几何变形，并合并精简重复的「第 X 格」标题行（`components/themeDetails.css`、`index.css`、`components/comic/ComicInspector.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspectorFontLibrary.tsx`、`ComicBookshelfModal.tsx`、`ComicInsertPageModal.tsx`）：
+  - **紧凑控件尺寸豁免**：为漫画检查器及书架弹窗的紧凑按钮、格号索引、迷你图标、色块与自定义比例卡片接入 `data-control-size="compact" | "custom"` 豁免，不再被液态玻璃/外观细节主题的 `--nai-control-height`、大圆角或窄屏 44px 底线拉伸成竖椭圆或压扁卡片。
+  - **分镜顶条合并去重**：移除重复的「第 X 格」标题行，将当前格的「上传本地图片 / 历史选图 / 更多操作」并入 36px 单行顶条右侧（`格 1 2 3 4  + | ↑ 🖼 ⋮`，未选格隐藏、0 格不展示空顶条）；当前格有配图时在滚动区顶部展示对称缩放条，无图时直接进入「画面」，并修复无内容分节的上下留白对称性。
 - v1.289.128 隔离漫画「AI 出气泡」模式下的历史手工气泡（`components/comic/ComicCanvas.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicStudio.tsx`、`ComicPageStrip.tsx`、`services/comic/comicBubbleMode.ts`、`comicExporter.ts`、`locales/messages.json`）：
   - **忽略隔离**：选「AI 出气泡」后历史手工气泡不再显示在画布上，也不可拖动或改字；导出成图与页面缩略图同样不绘制，避免与 AI 气泡重复。
   - **保留与手动转换**：后期页嵌字列表保留被忽略的手工气泡并淡化标注「AI 出气泡模式忽略」，仅保留「转为气泡定位」与删除；支持「全部转为气泡定位」一键批量。原手工气泡数据完整保留，切回「后期加气泡」原样恢复。

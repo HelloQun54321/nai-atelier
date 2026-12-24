@@ -234,6 +234,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             aria-label={t('涂抹遮字')}
             aria-pressed={brushActive}
             {...COMIC_CONTROL_PROPS}
+            data-control-size="compact"
             data-active={brushActive || undefined}
             onClick={() => onSelectTool(brushActive ? 'select' : 'brush')}
             className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-meta font-semibold transition-colors ${
@@ -261,6 +262,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                     aria-pressed={active}
                     title={color === '#ffffff' ? t('纯白 (#ffffff)') : t('纯黑 (#0f172a)')}
                     {...COMIC_CONTROL_PROPS}
+                    data-control-size="compact"
                     data-active={active || undefined}
                     data-swatch="true"
                     onClick={() => {
@@ -284,6 +286,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 aria-pressed={activeTool === 'eyedropper'}
                 title={t('吸管取色（画布上 Alt 点击亦可）')}
                 {...COMIC_CONTROL_PROPS}
+                data-control-size="compact"
                 data-active={activeTool === 'eyedropper' || undefined}
                 onClick={() => onSelectTool('eyedropper')}
                 className={`${COMIC_GHOST_BTN_CLASS} min-w-0 flex-1 ${activeTool === 'eyedropper' ? COMIC_CHIP_ACTIVE_CLASS : ''}`}
@@ -296,6 +299,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 aria-label={t('橡皮')}
                 aria-pressed={activeTool === 'eraser'}
                 {...COMIC_CONTROL_PROPS}
+                data-control-size="compact"
                 data-active={activeTool === 'eraser' || undefined}
                 onClick={() => onSelectTool(activeTool === 'eraser' ? 'brush' : 'eraser')}
                 className={`${COMIC_GHOST_BTN_CLASS} min-w-0 flex-1 ${activeTool === 'eraser' ? COMIC_CHIP_ACTIVE_CLASS : ''}`}
@@ -308,6 +312,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 aria-label={t('清空遮字笔迹')}
                 title={t('清空本页遮字笔迹（Ctrl+Z 可撤销）')}
                 {...COMIC_CONTROL_PROPS}
+                data-control-size="compact"
                 onClick={onClearBrushStrokes}
                 className={`${COMIC_GHOST_BTN_CLASS} min-w-0 flex-1 hover:border-rose-300 hover:text-rose-600 dark:hover:border-rose-800 dark:hover:text-rose-400`}
               >
@@ -394,6 +399,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           type="button"
                           aria-pressed={active}
                           {...COMIC_CONTROL_PROPS}
+                          data-control-size="custom"
                           data-active={active || undefined}
                           onClick={() => onUpdateBubble(selectedBubble.id, i => ({
                             ...i,
@@ -416,6 +422,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                   </div>
                   <button
                     type="button"
+                    data-control-size="compact"
                     aria-expanded={showAllBubbleShapes}
                     onClick={() => setShowAllBubbleShapes(open => !open)}
                     className="flex h-7 w-full items-center justify-center gap-1 rounded-lg text-micro font-semibold text-[var(--nai-accent)] transition-colors hover:bg-gray-50 dark:hover:bg-gray-800/60"
@@ -445,6 +452,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                       type="button"
                       aria-label={isCustomBubble ? t('换图') : t('自定义气泡图')}
                       {...COMIC_CONTROL_PROPS}
+                      data-control-size="compact"
                       onClick={() => customBubbleInputRef.current?.click()}
                       className={COMIC_GHOST_BTN_CLASS}
                     >
@@ -457,6 +465,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           type="button"
                           aria-label={t('恢复矢量')}
                           {...COMIC_CONTROL_PROPS}
+                          data-control-size="compact"
                           onClick={() => onUpdateBubble(selectedBubble.id, i => ({
                             ...i,
                             customImageUrl: undefined,
@@ -473,6 +482,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           aria-label={t('水平翻转')}
                           aria-pressed={Boolean(selectedBubble.flipX)}
                           {...COMIC_CONTROL_PROPS}
+                          data-control-size="compact"
                           data-active={selectedBubble.flipX || undefined}
                           onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, flipX: !i.flipX }), true)}
                           className={`${COMIC_GHOST_BTN_CLASS} ${selectedBubble.flipX ? COMIC_CHIP_ACTIVE_CLASS : ''}`}
@@ -485,6 +495,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           aria-label={t('垂直翻转')}
                           aria-pressed={Boolean(selectedBubble.flipY)}
                           {...COMIC_CONTROL_PROPS}
+                          data-control-size="compact"
                           data-active={selectedBubble.flipY || undefined}
                           onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, flipY: !i.flipY }), true)}
                           className={`${COMIC_GHOST_BTN_CLASS} ${selectedBubble.flipY ? COMIC_CHIP_ACTIVE_CLASS : ''}`}
@@ -904,6 +915,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             type="button"
             aria-label={t('全部转为气泡定位')}
             {...COMIC_CONTROL_PROPS}
+            data-control-size="compact"
             onClick={onConvertAllBubblesToAnchors}
             className="inline-flex h-6 flex-none items-center gap-1 rounded-md border border-gray-200 bg-white px-1.5 text-micro font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800"
           >
@@ -918,11 +930,12 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             title={t('本页还没有嵌字')}
             hint={t('在画布创建气泡或文字后会列在这里，可上下调整层级。')}
             action={(
-              <button
-                type="button"
-                {...COMIC_CONTROL_PROPS}
-                onClick={() => setFontLibraryOpen(true)}
-                className={COMIC_GHOST_BTN_CLASS}
+                <button
+                  type="button"
+                  {...COMIC_CONTROL_PROPS}
+                  data-control-size="compact"
+                  onClick={() => setFontLibraryOpen(true)}
+                  className={COMIC_GHOST_BTN_CLASS}
               >
                 <Type className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('管理字体')}</span>
@@ -989,6 +1002,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                       aria-label={t('转为气泡定位')}
                       title={t('转为气泡定位')}
                       {...COMIC_CONTROL_PROPS}
+                      data-control-size="compact"
                       onClick={() => onConvertBubbleToAnchor(id)}
                       className="inline-flex h-6 flex-none items-center gap-1 rounded-md border border-gray-200 bg-white px-1.5 text-micro font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800"
                     >

@@ -1855,9 +1855,9 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
     touch-action: manipulation;
   }
 
-  button,
-  select,
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]) {
+  button:not([data-control-size='compact']):not([data-control-size='custom']),
+  select:not([data-control-size='compact']):not([data-control-size='custom']),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([data-control-size='compact']):not([data-control-size='custom']) {
     min-height: 44px;
   }
 
@@ -1867,7 +1867,7 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
   }
 
   /* 图标控件统一 44×44 命中区：全局 min-height 只管高度，宽度会缩到 40 甚至 28。 */
-  button[data-control-kind="icon"] {
+  button[data-control-kind="icon"]:not([data-control-size='compact']):not([data-control-size='custom']) {
     min-width: 44px;
   }
 

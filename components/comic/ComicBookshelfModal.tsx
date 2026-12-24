@@ -270,6 +270,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                   type="button"
                   data-appearance="control"
                   data-tone="neutral"
+                  data-control-size="compact"
                   onClick={() => (onOpenCreateBook ? onOpenCreateBook() : setCreatingBook(open => !open))}
                   className="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white/80 px-2 py-1 text-meta font-semibold text-gray-600 transition hover:border-gray-300 hover:bg-white hover:text-gray-900 dark:border-gray-700 dark:bg-gray-900/80 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800 dark:hover:text-white"
                 >
@@ -282,6 +283,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                   <input
                     type="text"
                     autoFocus
+                    data-control-size="compact"
                     aria-label={t('新作品名称')}
                     value={newBookTitle}
                     onChange={e => setNewBookTitle(e.target.value)}
@@ -293,6 +295,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                     type="button"
                     data-appearance="control"
                     data-tone="primary"
+                    data-control-size="compact"
                     onClick={submitCreateBook}
                     className="rounded bg-indigo-600 px-2 py-1 text-meta font-semibold text-white hover:bg-indigo-500"
                   >
@@ -332,6 +335,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                             <input
                               type="text"
                               autoFocus
+                              data-control-size="compact"
                               value={renameDraft}
                               onChange={e => setRenameDraft(e.target.value)}
                               onBlur={() => submitRename(book.id)}
@@ -546,6 +550,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                   type="button"
                   data-appearance="control"
                   data-tone="neutral"
+                  data-control-size="custom"
                   onClick={() => onAddPage(selectedBook.id)}
                   className="flex aspect-[3/4] w-full flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-gray-300 bg-gray-50/60 text-gray-400 transition hover:border-indigo-400 hover:bg-indigo-50/50 hover:text-indigo-600 dark:border-gray-700 dark:bg-gray-900/30 dark:hover:border-indigo-500 dark:hover:bg-indigo-950/20 dark:hover:text-indigo-300"
                 >
@@ -573,6 +578,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
                         type="button"
                         data-appearance="control"
                         data-tone="neutral"
+                        data-control-size="compact"
                         onClick={() => { onSelectPage(selectedBook.id, page.id); onClose(); }}
                         className="inline-flex items-center gap-1 rounded-md border border-gray-700 bg-gray-900 px-2 py-0.5 text-meta font-medium text-gray-200 hover:border-indigo-400"
                       >

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, WandSparkles } from 'lucide-react';
+import { WandSparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
@@ -25,10 +25,7 @@ import { formatGenerationCostLabel } from '../../services/anlasBudget';
 import { getPanelTargetResolution } from '../../services/comic/comicGeometry';
 import { evaluateAnchorGuard } from '../../services/comic/comicPromptBuilder';
 import {
-  COMIC_ACTIVE_CONTROL_CLASS,
-  COMIC_CONTROL_PROPS,
   ComicGenerateBar,
-  ComicMiniIconButton,
   type ComicInspectorTab,
 } from './ComicInspectorShared';
 import { ComicInspectorStyleTab } from './ComicInspectorStyleTab';
@@ -274,43 +271,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* 上下文条：仅分镜页显示，整行专供格号切换 */}
-        {activeTab === 'panel' && (
-          <div className="flex h-8 flex-none items-center gap-2 border-b border-gray-200/60 px-3 dark:border-gray-800/60">
-            <span className="flex-none text-meta font-semibold text-gray-400">{t('格')}</span>
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {draft.panels.map((panel, index) => {
-                const isActive = activePanel?.id === panel.id;
-                const hasImg = Boolean(panel.image?.url);
-                return (
-                  <button
-                    key={panel.id}
-                    type="button"
-                    aria-label={t('切换到第 {0} 格', [index + 1])}
-                    aria-pressed={isActive}
-                    onClick={() => onSelect({ kind: 'panel', id: panel.id })}
-                    {...COMIC_CONTROL_PROPS}
-                    data-active={isActive ? 'true' : undefined}
-                    className={`relative inline-flex h-6 min-w-6 flex-none items-center justify-center rounded-md border px-1.5 text-xs font-semibold tabular-nums transition-colors ${
-                      isActive
-                        ? COMIC_ACTIVE_CONTROL_CLASS
-                        : 'border-transparent text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
-                    }`}
-                  >
-                    <span>{index + 1}</span>
-                    {hasImg && (
-                      <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-            <ComicMiniIconButton label={t('新增分镜格')} onClick={onQuickAddPanel} className="h-6! w-6! flex-none">
-              <Plus />
-            </ComicMiniIconButton>
-          </div>
-        )}
-
         {activeTab === 'style' && (
           <ComicInspectorStyleTab
             draft={draft}

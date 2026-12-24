@@ -294,9 +294,14 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByText('请点选画格或顶部格号条')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '上传本地图片填入' })).toBeNull();
 
-    // 选中第 1 格后才显示该格编辑属性与单生成按钮
-    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
-    expect(screen.getByText('第 1 格')).toBeTruthy();
+    // 选中第 1 格后顶条当前格操作出现、当前格按钮高亮，且不再重复渲染「第 1 格」标题
+    const panelIndex1 = screen.getByRole('button', { name: '切换到第 1 格' });
+    fireEvent.click(panelIndex1);
+    expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('第 1 格')).toBeNull();
+    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '从生成历史选图填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
     // 分镜页负面词默认折叠，点击标题行原地展开
     const panelNegativeToggle = screen.getByRole('button', { name: /^负面词/ });
     expect(panelNegativeToggle.getAttribute('aria-expanded')).toBe('false');
@@ -329,11 +334,27 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '直接新建角色定位' }));
     expect(screen.getByText('已用 2 / 建议 12')).toBeTruthy();
 
-    // 点击格号条切换到第 2 格，只展示「第 2 格」标题文本且不再有可编辑格名输入框；Delete 键删除，撤销恢复
+    // 点击格号条切换到第 2 格：当前格按钮高亮且不再有重复标题或可编辑格名输入框；菜单在切格与删格后关闭
     fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
-    expect(screen.getByText('第 2 格')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '切换到第 2 格' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('第 2 格')).toBeNull();
+    expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: '分镜格名称' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
+    expect(screen.getByRole('slider', { name: '画格旋转角度' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    expect(screen.queryByRole('slider', { name: '画格旋转角度' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
+    // Delete 键删除当前格，撤销恢复
     fireEvent.keyDown(window, { key: 'Delete' });
+    expect(screen.queryByRole('button', { name: '切换到第 4 格' })).toBeNull();
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
+    expect(screen.getByRole('button', { name: '切换到第 4 格' })).toBeTruthy();
+    // 从更多操作菜单点击删除后菜单关闭，撤销恢复
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
+    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(screen.queryByRole('slider', { name: '画格旋转角度' })).toBeNull();
     expect(screen.queryByRole('button', { name: '切换到第 4 格' })).toBeNull();
     fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
     expect(screen.getByRole('button', { name: '切换到第 4 格' })).toBeTruthy();
@@ -2701,6 +2722,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     renderStudio();
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     expect(screen.getByText('请点选画格或顶部格号条')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: '新增分镜格' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '上传本地图片填入' })).toBeNull();
     expect(screen.queryByRole('button', { name: '从生成历史选图填入' })).toBeNull();
     expect(screen.queryByRole('button', { name: '清图' })).toBeNull();
@@ -2710,8 +2733,12 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     saveComicDraft(createInitialComicDraft('single-splash'));
     renderStudio();
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    expect(screen.getByText('第 1 格')).toBeTruthy();
+    const singleIndex = screen.getByRole('button', { name: '切换到第 1 格' });
+    expect(singleIndex.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText('第 1 格')).toBeNull();
     expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '从生成历史选图填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
     expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
   });
 

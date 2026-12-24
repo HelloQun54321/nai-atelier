@@ -128,6 +128,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
               <button
                 type="button"
                 {...COMIC_CONTROL_PROPS}
+                data-control-size="compact"
                 disabled={Boolean(downloadingFontId) || isBusy}
                 onClick={() => onDownloadFont(font.id)}
                 className={FONT_ACTION_BTN_CLASS}
@@ -153,6 +154,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
                     <input
                       type="text"
                       autoFocus
+                      data-control-size="compact"
                       aria-label={t('重命名字体')}
                       value={renameFontValue}
                       onChange={e => setRenameFontValue(e.target.value)}
@@ -254,6 +256,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
               <button
                 type="button"
                 {...COMIC_CONTROL_PROPS}
+                data-control-size="compact"
                 onClick={onTriggerFontUpload}
                 className={FONT_ACTION_BTN_CLASS}
               >
@@ -284,6 +287,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
           <button
             type="button"
             {...COMIC_CONTROL_PROPS}
+            data-control-size="compact"
             onClick={onTriggerFontUpload}
             className={FONT_ACTION_BTN_CLASS}
           >

@@ -62,6 +62,16 @@ export const COMIC_ACTIVE_CONTROL_PROPS = { ...COMIC_CONTROL_PROPS, 'data-active
 /** 统一轻激活态类名：主题变量柔透底 + 细描边 + 强调文字，替代手拼 indigo 与 ring 堆叠。 */
 export const COMIC_ACTIVE_CONTROL_CLASS = 'border-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-indigo-700 ring-1 ring-inset ring-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] dark:text-indigo-300';
 
+/** 递归判断节点中是否存在实际可渲染内容，避免空数组或 [false, false] 撑出空分区底部留白。 */
+const hasRenderableChildren = (node: React.ReactNode): boolean => {
+  if (node === null || node === undefined || typeof node === 'boolean' || node === '') return false;
+  if (Array.isArray(node)) return node.some(hasRenderableChildren);
+  if (React.isValidElement<{ children?: React.ReactNode }>(node) && node.type === React.Fragment) {
+    return hasRenderableChildren(node.props.children);
+  }
+  return true;
+};
+
 export interface ComicInspectorSectionProps {
   title?: React.ReactNode;
   /** 标题左侧自定义内容（如可编辑名称输入框）；传了 titleSlot 时忽略 title。 */
@@ -98,6 +108,7 @@ export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
     if (isControlled) setInnerOpen(controlledOpen);
   }, [isControlled, controlledOpen]);
   const isOpen = collapsible ? (isControlled ? controlledOpen : innerOpen) : true;
+  const hasBody = hasRenderableChildren(children);
   const toggle = () => {
     if (!collapsible) return;
     const next = !isOpen;
@@ -108,7 +119,7 @@ export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
   return (
     <section className={`border-b border-gray-200/60 last:border-b-0 dark:border-gray-800/60 ${className}`}>
       <div
-        className={`flex items-center gap-2 px-3.5 ${collapsible ? 'min-h-9 cursor-pointer select-none py-1.5 hover:bg-gray-50/70 dark:hover:bg-gray-800/30' : 'pt-3 pb-1.5'}`}
+        className={`flex items-center gap-2 px-3.5 ${collapsible ? 'min-h-9 cursor-pointer select-none py-1.5 hover:bg-gray-50/70 dark:hover:bg-gray-800/30' : hasBody ? 'pt-3 pb-1.5' : 'py-2.5'}`}
         onClick={collapsible ? event => {
           if ((event.target as HTMLElement).closest('button, input, select, a, [data-section-action]')) return;
           toggle();
@@ -146,7 +157,7 @@ export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
           />
         )}
       </div>
-      {isOpen && children !== undefined && children !== null && children !== false && (
+      {isOpen && hasBody && (
         <div className={`space-y-2.5 px-3.5 pb-3.5 ${bodyClassName}`}>
           {children}
         </div>
@@ -159,13 +170,16 @@ export interface ComicMiniIconButtonProps extends Omit<React.ButtonHTMLAttribute
   label: string;
   danger?: boolean;
   active?: boolean;
+  /** md 为 28px，sm 为 24px。 */
+  size?: 'sm' | 'md';
 }
 
-/** 漫画检查器 28px 迷你图标按钮（规格 §1.4）。 */
+/** 漫画检查器 28px（sm 24px）迷你图标按钮（规格 §1.4）。 */
 export const ComicMiniIconButton = forwardRef<HTMLButtonElement, ComicMiniIconButtonProps>(({
   label,
   danger = false,
   active = false,
+  size = 'md',
   className = '',
   children,
   ...props
@@ -176,10 +190,11 @@ export const ComicMiniIconButton = forwardRef<HTMLButtonElement, ComicMiniIconBu
     data-appearance="control"
     data-tone="neutral"
     data-control-kind="icon"
+    data-control-size="compact"
     data-active={active || undefined}
     aria-label={label}
     title={label}
-    className={`inline-flex h-7 w-7 flex-none items-center justify-center rounded-[var(--workspace-control-radius,0.5rem)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0 ${
+    className={`inline-flex ${size === 'sm' ? 'h-6 w-6' : 'h-7 w-7'} flex-none items-center justify-center rounded-[min(var(--workspace-control-radius,0.5rem),0.5rem)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0 ${
       active
         ? COMIC_ACTIVE_CONTROL_CLASS
         : danger
@@ -432,6 +447,7 @@ export const AnchorCharacterPicker: React.FC<{
     <button
       type="button"
       {...COMIC_CONTROL_PROPS}
+      data-control-size="compact"
       aria-label={t('直接新建角色定位')}
       onClick={onAddBlank}
       className="flex w-full items-center justify-center gap-1 rounded-[var(--workspace-control-radius,0.5rem)] border border-dashed border-[color-mix(in_srgb,var(--nai-accent)_35%,transparent)] bg-[color-mix(in_srgb,var(--nai-accent)_8%,transparent)] px-2 py-1 text-meta font-semibold text-[var(--nai-accent)] transition hover:bg-[color-mix(in_srgb,var(--nai-accent)_14%,transparent)]"
@@ -445,6 +461,7 @@ export const AnchorCharacterPicker: React.FC<{
         type="text"
         data-appearance="control"
         data-tone="neutral"
+        data-control-size="compact"
         aria-label={t('搜索角色库或 Danbooru 角色')}
         value={query}
         onChange={e => onChangeQuery(e.target.value)}
@@ -460,6 +477,7 @@ export const AnchorCharacterPicker: React.FC<{
             <button
               key={char.id}
               type="button"
+              data-control-size="compact"
               onClick={() => onAddFromChain(char)}
               className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-meta hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]"
             >
@@ -480,6 +498,7 @@ export const AnchorCharacterPicker: React.FC<{
             <button
               key={entry.name}
               type="button"
+              data-control-size="compact"
               onClick={() => onAddFromDict(entry)}
               className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-meta hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]"
             >

@@ -30,7 +30,9 @@ html[data-theme-details='true'] .font-extrabold { font-weight: min(900, calc(var
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(button, label, legend, summary, select):where(.text-xs, .text-meta, .text-micro),
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.settings-content, .chain-editor-main) :where(.text-xs.font-bold, .text-xs.font-semibold) { font-size: .8125rem; }
 html[data-theme-details='true'] .lucide { stroke-width: var(--nai-icon-stroke, revert-layer); }
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) button:where(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl):not(.segmented-track > button):not(.appearance-segmented > button) { border-radius: var(--workspace-control-radius); }
+/* 材质圆角与紧凑控件：custom 保留自身卡片圆角，compact 封顶 0.5rem，避免矮按钮被大圆角预设挤成椭圆。 */
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) button:where(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl):not(.segmented-track > button):not(.appearance-segmented > button):not([data-control-size='custom']):not([data-control-size='compact']) { border-radius: var(--workspace-control-radius); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) button:where(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl)[data-control-size='compact']:not(.segmented-track > button):not(.appearance-segmented > button) { border-radius: min(var(--workspace-control-radius, 0.5rem), 0.5rem); }
 /* 仅矮工具栏分段（如权重类型）缩小选项圆角并吃满高度；模式／分区 Tab 仍用主题控件圆角，避免被一并压扁。 */
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) .appearance-segmented.flex:is(.h-7, .h-8) > button {
   border-radius: max(3px, calc(var(--nai-seg-radius, 0.5rem) - 2px));
@@ -40,23 +42,30 @@ html[data-control-style='filled'] .appearance-segmented.flex:is(.h-7, .h-8) > bu
   min-height: 0;
   align-self: stretch;
 }
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [data-appearance='control'] {
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [data-appearance='control']:not([data-control-size='custom']):not([data-control-size='compact']) {
   border-radius: var(--workspace-control-radius);
+}
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [data-appearance='control'][data-control-size='compact'] {
+  border-radius: min(var(--workspace-control-radius, 0.5rem), 0.5rem);
 }
 html[data-theme-details='true'] [data-appearance='control'] {
   transition-duration: var(--nai-motion-duration, revert-layer);
   transition-timing-function: var(--nai-motion-curve, revert-layer);
 }
-/* 多行文本域由行数与自动增高决定高度，不能被主题控件高度锁成单行。 */
-html[data-theme-details='true'] [data-appearance='control']:not(textarea) {
+/* 多行文本域由行数与自动增高决定高度，不能被主题控件高度锁成单行；紧凑控件与自定义卡片保持自身尺寸。 */
+html[data-theme-details='true'] [data-appearance='control']:not(textarea):not([data-control-size='compact']):not([data-control-size='custom']) {
   height: var(--nai-control-height, revert-layer);
   min-height: var(--nai-control-height, revert-layer);
 }
-html[data-theme-details='true'] [data-control-kind='icon'] { width: var(--nai-control-height, revert-layer); min-width: var(--nai-control-height, revert-layer); padding: 0; }
-html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
+html[data-theme-details='true'] [data-control-kind='icon'] { padding: 0; }
+html[data-theme-details='true'] [data-control-kind='icon']:not([data-control-size='compact']):not([data-control-size='custom']) { width: var(--nai-control-height, revert-layer); min-width: var(--nai-control-height, revert-layer); }
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])):not([data-control-size='custom']):not([data-control-size='compact']) {
   border-radius: var(--workspace-control-radius);
 }
-html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])) {
+html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true']))[data-control-size='compact'] {
+  border-radius: min(var(--workspace-control-radius, 0.5rem), 0.5rem);
+}
+html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([type='hidden']):not([data-composite-input='true']), select:not([data-composite-input='true'])):not([data-control-size='compact']):not([data-control-size='custom']) {
   min-height: var(--nai-control-height, revert-layer);
   height: var(--nai-control-height, revert-layer);
 }
@@ -816,11 +825,11 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
 /* 仅对窄屏或主输入为触控的设备（手机/平板）锁 44px 底线，避免误伤带触屏的 Windows 鼠键电脑。 */
 @media (max-width: 767px), (pointer: coarse) {
   html[data-control-style='filled'] :is([role='tablist']:not(.workspace-tabbar):not([data-inline-header='true']):not(.ref-pill-strip):not(.flex-wrap), .appearance-segmented):not([data-segmented-size='sm']) > button,
-  html[data-theme-details='true'] [data-appearance='control'],
-  html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select),
-  html[data-theme-details='true'] .composite-input-field { min-height: 44px; }
+  html[data-theme-details='true'] [data-appearance='control']:not([data-control-size='compact']):not([data-control-size='custom']),
+  html[data-theme-details='true'] :where(input:not([type='range']):not([type='color']):not([type='checkbox']):not([type='radio']):not([type='file']):not([data-composite-input='true']), select):not([data-control-size='compact']):not([data-control-size='custom']),
+  html[data-theme-details='true'] .composite-input-field:not([data-control-size='compact']):not([data-control-size='custom']) { min-height: 44px; }
   html[data-control-style='filled'] :is([role='tablist'], .appearance-segmented)[data-segmented-size='sm'] > button { min-height: 36px; height: 36px; }
-  html[data-theme-details='true'] [data-control-kind='icon'] { width: max(44px, var(--nai-control-height, 40px)); min-width: 44px; }
+  html[data-theme-details='true'] [data-control-kind='icon']:not([data-control-size='compact']):not([data-control-size='custom']) { width: max(44px, var(--nai-control-height, 40px)); min-width: 44px; }
   html[data-theme-details='true'] .app-sidebar nav button { min-height: 44px; }
 }
 @media (prefers-reduced-transparency: reduce) {

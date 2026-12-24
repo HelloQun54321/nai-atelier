@@ -418,6 +418,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                 type="button"
                 data-appearance="control"
                 data-tone="neutral"
+                data-control-size="compact"
                 disabled={submitting}
                 onClick={() => fileInputRef.current?.click()}
                 className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-meta font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
@@ -429,6 +430,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
                 type="button"
                 data-appearance="control"
                 data-tone="neutral"
+                data-control-size="compact"
                 disabled={submitting}
                 onClick={() => setHistoryPickerOpen(true)}
                 className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-meta font-semibold text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:opacity-40 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200"
