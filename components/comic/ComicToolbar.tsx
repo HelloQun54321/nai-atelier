@@ -177,7 +177,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
       {/* 中区：桌面端内嵌画布工具条（由父级按断点注入），弹性占用中段空间并与左右区互不重叠 */}
       {centerSlot && (
         <div ref={centerTrackRef} className="@container hidden min-w-0 flex-1 items-center justify-center px-1 md:flex">
-          <div ref={centerInnerRef} className="inline-flex max-w-full flex-none">
+          <div ref={centerInnerRef} className="inline-flex min-w-0 max-w-full flex-none">
             {centerSlot}
           </div>
         </div>

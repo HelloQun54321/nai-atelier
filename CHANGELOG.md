@@ -1,4 +1,5 @@
 ## 2026-12-24
+- v1.289.130 去除漫画工坊桌面顶栏工具条的外层灰胶囊，改为适度舒展与语义短竖线分组（`components/comic/ComicToolRail.tsx`、`ComicToolbar.tsx`）：桌面端移除顶栏中区工具的灰色外框与胶囊包裹，直接平铺于顶栏平面并保持画布居中对齐，适度放宽间距与横向热区，用与右侧一致的 `ToolbarDivider` 短竖线分为「选择｜模板 加格 切格｜气泡 文字」三组；工具按钮补齐 `data-control-size="compact"` 并改用跟随主题强调色的内描边激活态，手机端底部悬浮工具坞保持不变。
 - v1.289.129 修复漫画工坊分镜顶条与紧凑控件在外观细节/窄屏主题下的几何变形，并合并精简重复的「第 X 格」标题行（`components/themeDetails.css`、`index.css`、`components/comic/ComicInspector.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspectorFontLibrary.tsx`、`ComicBookshelfModal.tsx`、`ComicInsertPageModal.tsx`）：
   - **紧凑控件尺寸豁免**：为漫画检查器及书架弹窗的紧凑按钮、格号索引、迷你图标、色块与自定义比例卡片接入 `data-control-size="compact" | "custom"` 豁免，不再被液态玻璃/外观细节主题的 `--nai-control-height`、大圆角或窄屏 44px 底线拉伸成竖椭圆或压扁卡片。
   - **分镜顶条合并去重**：移除重复的「第 X 格」标题行，将当前格的「上传本地图片 / 历史选图 / 更多操作」并入 36px 单行顶条右侧（`格 1 2 3 4  + | ↑ 🖼 ⋮`，未选格隐藏、0 格不展示空顶条）；当前格有配图时在滚动区顶部展示对称缩放条，无图时直接进入「画面」，并修复无内容分节的上下留白对称性。

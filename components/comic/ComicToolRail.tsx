@@ -15,7 +15,7 @@ import { t, useLanguage } from '../../services/i18n';
 import type { ComicDialogueMode, ComicPageDraft, ComicTool } from '../../services/comic/comicTypes';
 import type { ComicTemplateScope } from '../../services/comic/comicGeometry';
 import type { ComicCustomTemplate, ComicTemplateLibraryPrefs } from '../../services/comic/comicCustomTemplates';
-import { SegmentedControl } from '../DesignSystem';
+import { SegmentedControl, ToolbarDivider } from '../DesignSystem';
 import { SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { AnchoredToolbarPopover } from '../ToolbarPopover';
 import {
@@ -27,7 +27,7 @@ import { buildComicTemplateLibraryEntries } from './comicTemplateLibraryView';
 
 interface ComicToolRailProps {
   activeTool: ComicTool;
-  /** 渲染位置：'dock' 为底部悬浮胶囊（手机），'toolbar' 为桌面顶栏内嵌。 */
+  /** 渲染位置：'dock' 为手机底部悬浮工具坞，'toolbar' 为桌面顶栏内嵌。 */
   placement?: 'dock' | 'toolbar';
   inspectorOpen?: boolean;
   draft?: ComicPageDraft;
@@ -64,8 +64,8 @@ const PRIMARY_TOOLS: ToolDef[] = [
 const EMPTY_PREFS: ComicTemplateLibraryPrefs = { pinnedIds: [], hiddenIds: [], updatedAt: 0 };
 
 /**
- * 画布轻量工具胶囊：仅保留 6 颗核心工具（选择 | 模板 | 加格 | 切格 | 气泡 | 文字），
- * 桌面端内嵌顶栏中区，手机端悬浮于画布底部。
+ * 画布轻量工具条：保留 6 颗核心工具（选择｜模板 加格 切格｜气泡 文字），
+ * 桌面端去壳平铺在顶栏中区，手机端保留悬浮工具坞。
  */
 export const ComicToolRail: React.FC<ComicToolRailProps> = ({
   activeTool,
@@ -87,18 +87,16 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
   useLanguage();
   const isToolbar = placement === 'toolbar';
   const toolButtonSizeClass = isToolbar ? 'h-8 w-8 rounded-lg' : 'h-9 w-9 rounded-xl';
+  // 桌面展开阈值配合去壳后的舒展宽度，窄桌面保持图标成组，避免挤压左右区。
   const toolButtonExpandClass = isToolbar
-    ? '@[26rem]:w-auto @[26rem]:gap-1.5 @[26rem]:px-2.5'
-    : '@[46rem]:w-auto @[46rem]:gap-1.5 @[46rem]:px-3';
+    ? '@[32rem]:w-auto @[32rem]:px-3'
+    : '@[46rem]:w-auto @[46rem]:px-3';
   const toolButtonLabelClass = isToolbar
-    ? 'hidden whitespace-nowrap @[26rem]:inline'
+    ? 'hidden whitespace-nowrap @[32rem]:inline'
     : 'hidden whitespace-nowrap @[46rem]:inline';
-  const activeButtonClass = isToolbar
-    ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200/80 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-800/70'
-    : 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60';
-  const idleButtonClass = isToolbar
-    ? 'text-gray-600 hover:bg-white/80 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700/70 dark:hover:text-white'
-    : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white';
+  // 桌面顶栏与手机工具坞共用同一激活/悬停反馈，跟随主题强调色并用内描边避免横向滚动容器裁切。
+  const activeButtonClass = 'bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-[var(--nai-accent-text-700,#4338ca)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--nai-accent)_34%,transparent)] dark:bg-[color-mix(in_srgb,var(--nai-accent)_22%,transparent)] dark:text-[var(--nai-accent-text-300,#a5b4fc)] dark:ring-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)]';
+  const idleButtonClass = 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white';
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [internalScope, setInternalScope] = useState<ComicTemplateScope>('full');
   const [newTemplateName, setNewTemplateName] = useState('');
@@ -130,11 +128,11 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
       role="toolbar"
       aria-label={t('漫画画布工具')}
       className={isToolbar
-        ? 'pointer-events-auto relative inline-flex max-w-full flex-none items-center gap-0.5 whitespace-nowrap rounded-xl border border-gray-200/80 bg-gray-100/75 p-0.5 dark:border-gray-800 dark:bg-gray-800/65'
-        : 'appearance-panel pointer-events-auto relative inline-flex max-w-full flex-none items-center whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95'}
+        ? 'pointer-events-auto relative inline-flex min-w-0 max-w-full flex-none items-center whitespace-nowrap'
+        : 'appearance-panel pointer-events-auto relative inline-flex min-w-0 max-w-full flex-none items-center whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95'}
     >
-      {/* 内层横向滚动区：保证手机窄屏可滑动且隐藏滚动条 */}
-      <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
+      {/* 内层横向滚动区：手机窄屏与极窄桌面均可滑动，避免工具组挤压左右区 */}
+      <div className={`flex min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${isToolbar ? 'gap-1.5' : 'gap-1'}`}>
         {PRIMARY_TOOLS.map((item, index) => {
           const Icon = item.icon;
           const bubbleDisabled = dialogueMode === 'ai-bubble' && item.id === 'bubble';
@@ -147,6 +145,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                 aria-pressed={active}
                 aria-disabled={bubbleDisabled || undefined}
                 disabled={bubbleDisabled}
+                data-control-size="compact"
                 data-glass-active={active || undefined}
                 title={bubbleDisabled ? t('当前为 AI 出气泡模式，后期请使用文字或涂抹遮字') : t(item.tip)}
                 onClick={() => {
@@ -154,11 +153,12 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                   onSelectTool(item.id);
                   setTemplatesOpen(false);
                 }}
-                className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 ${toolButtonExpandClass} ${active ? activeButtonClass : idleButtonClass}`}
+                className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center gap-1.5 whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40 ${toolButtonExpandClass} ${active ? activeButtonClass : idleButtonClass}`}
               >
                 <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
                 <span className={toolButtonLabelClass}>{t(item.shortLabel)}</span>
               </button>
+              {index === 0 && <ToolbarDivider />}
               {index === 0 && draft && onApplyTemplate && (
                 <button
                   type="button"
@@ -166,33 +166,36 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                   aria-label={t('分镜模板')}
                   aria-haspopup="dialog"
                   aria-expanded={templatesOpen}
+                  data-control-size="compact"
                   data-glass-active={templatesOpen || undefined}
                   title={t('分镜模板')}
                   onClick={() => setTemplatesOpen(open => !open)}
-                  className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${toolButtonExpandClass} ${templatesOpen ? activeButtonClass : idleButtonClass}`}
+                  className={`inline-flex ${toolButtonSizeClass} flex-none items-center justify-center gap-1.5 whitespace-nowrap text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--nai-accent)] ${toolButtonExpandClass} ${templatesOpen ? activeButtonClass : idleButtonClass}`}
                 >
                   <LayoutTemplate className="h-4 w-4 flex-none" aria-hidden="true" />
                   <span className={toolButtonLabelClass}>{t('模板')}</span>
                 </button>
               )}
+              {index === 2 && <ToolbarDivider />}
             </React.Fragment>
           );
         })}
       </div>
 
       {!isToolbar && onOpenInspector && (
-        <span className="inline-flex flex-none items-center md:hidden">
-          <span aria-hidden="true" className="mx-1 h-5 w-px flex-none self-center bg-gray-200 dark:bg-gray-700" />
+        <span className="ml-1 inline-flex flex-none items-center gap-1 md:hidden">
+          <ToolbarDivider />
           <button
             type="button"
             aria-label={t('编辑')}
             aria-pressed={inspectorOpen}
             title={t('编辑')}
+            data-control-size="compact"
             onClick={() => {
               setTemplatesOpen(false);
               onOpenInspector();
             }}
-            className={`inline-flex h-9 w-9 flex-none items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${inspectorOpen ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white'}`}
+            className={`inline-flex h-9 w-9 flex-none items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${inspectorOpen ? activeButtonClass : idleButtonClass}`}
           >
             <SlidersHorizontal className="h-4 w-4 flex-none" aria-hidden="true" />
           </button>
