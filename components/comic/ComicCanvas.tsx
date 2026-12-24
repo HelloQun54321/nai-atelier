@@ -1186,8 +1186,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const stickerMap = useMemo(() => new Map(draft.stickers.map(s => [s.id, s])), [draft.stickers]);
   const imageLayerMap = useMemo(() => new Map((syncedDraft.imageLayers || []).map(img => [img.id, img])), [syncedDraft.imageLayers]);
 
-  // 选中气泡（正式矢量气泡）用于画布上的 PS 上下文悬浮迷你工具条
+  // 选中气泡（正式矢量气泡）用于画布上的 PS 上下文悬浮迷你工具条；AI 出气泡模式下历史手工气泡整体忽略
   const activeFloatingBubble = useMemo(() => {
+    if (draft.dialogueMode === 'ai-bubble') return null;
     if (selection?.kind === 'bubble') {
       const b = bubbleMap.get(selection.id);
       if (b) {
@@ -1202,7 +1203,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       }
     }
     return null;
-  }, [bubbleMap, selection]);
+  }, [bubbleMap, draft.dialogueMode, selection]);
 
   // 所见即所得原地编辑目标定位（支持正式矢量气泡、自由文字）
   const inlineEditTarget = useMemo(() => {
@@ -1485,6 +1486,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 }
 
                 if (layerNode.kind === 'bubble' && layerNode.refId) {
+                  // AI 出气泡模式下历史手工气泡不渲染、不可交互，数据保留待切回后期模式恢复
+                  if (draft.dialogueMode === 'ai-bubble') return null;
                   const bubble = bubbleMap.get(layerNode.refId);
                   if (!bubble) return null;
                   const cx = bubble.x * pageW;

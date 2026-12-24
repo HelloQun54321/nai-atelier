@@ -1,4 +1,8 @@
 ## 2026-12-24
+- v1.289.128 隔离漫画「AI 出气泡」模式下的历史手工气泡（`components/comic/ComicCanvas.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicStudio.tsx`、`ComicPageStrip.tsx`、`services/comic/comicBubbleMode.ts`、`comicExporter.ts`、`locales/messages.json`）：
+  - **忽略隔离**：选「AI 出气泡」后历史手工气泡不再显示在画布上，也不可拖动或改字；导出成图与页面缩略图同样不绘制，避免与 AI 气泡重复。
+  - **保留与手动转换**：后期页嵌字列表保留被忽略的手工气泡并淡化标注「AI 出气泡模式忽略」，仅保留「转为气泡定位」与删除；支持「全部转为气泡定位」一键批量。原手工气泡数据完整保留，切回「后期加气泡」原样恢复。
+  - **切换提示**：从「后期加气泡」切到「AI 出气泡」且存在未转手工气泡时提示一次，可选「全部转为气泡定位」或「仅忽略」，不自动转换。
 - v1.289.127 修复 Windows 11 默认终端（Windows Terminal `1.25+`）双击桌面快捷方式或 `NaiPromptManager.bat` 时窗口一闪而过、无法启动服务的竞态问题（`NaiPromptManager.bat`、`tests/scripts/desktop-launcher.test.mjs`）：将 `wt.exe` 重开新窗改为 `start "" /wait` 同步等待交接完成再退出原窗，并在 `wt.exe` 异常返回时自动回退至当前控制台直接启动服务。
 - v1.289.126 修复漫画右侧操作台展开/收起折叠区时垂直滚动条撑出导致的水平抖动（`index.css`、`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorLayersTab.tsx`、`ComicPageStrip.tsx`）：为漫画三页操作台与左侧页面列表统一接入 `.comic-scroll-area`（`scrollbar-gutter: stable` + 6px 无箭头透明轨道细滚动条），展开卡片时内容宽度恒定不跳动。
 - v1.289.125 精简分镜气泡定位点卡片，移除 12 款样式选择器与后期转换器（`components/comic/ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspector.tsx`、`ComicStudio.tsx`、`locales/messages.json`）：

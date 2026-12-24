@@ -31,6 +31,8 @@ interface ComicInspectorStyleTabProps {
   notify?: (message: string, type?: 'success' | 'error') => void;
   onApplyStyleChain: (chain: PromptChain) => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
+  /** 气泡方式切换（含历史手工气泡忽略提示与批量转换由上层统一处理）。 */
+  onDialogueModeChange: (mode: ComicDialogueMode) => void;
   /** 正面词防呆标红（角色/主体词 → 提示文案）。 */
   positiveWarningTags: ReadonlyMap<string, string>;
   /** 正面词防呆命中数量（用于标题栏警示徽章与自动展开保护）。 */
@@ -58,6 +60,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   notify,
   onApplyStyleChain,
   onUpdateDraft,
+  onDialogueModeChange,
   positiveWarningTags,
   positiveWarningCount,
   positiveOpen,
@@ -162,7 +165,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
             size="sm"
             ariaLabel={t('气泡方式')}
             value={draft.dialogueMode === 'ai-bubble' ? 'ai-bubble' : 'clean-vector'}
-            onChange={mode => onUpdateDraft(cur => ({ ...cur, dialogueMode: mode }), true)}
+            onChange={onDialogueModeChange}
             className="w-full [&>button]:min-w-0 [&>button]:flex-1"
             options={[
               { value: 'clean-vector', label: t('后期加气泡') },

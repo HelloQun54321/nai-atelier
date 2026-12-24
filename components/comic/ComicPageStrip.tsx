@@ -217,6 +217,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
         }
 
         if (layerNode.kind === 'bubble' && layerNode.refId) {
+          if (page.dialogueMode === 'ai-bubble') return null;
           const bubble = bubbleMap.get(layerNode.refId);
           if (!bubble) return null;
           const cx = bubble.x * pageW;

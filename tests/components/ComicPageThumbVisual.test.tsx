@@ -93,6 +93,27 @@ describe('ComicPageThumbVisual 整页缩略图', () => {
     expect(hiddenSvg!.textContent).toContain('效果标题');
   });
 
+  it('AI 出气泡模式下缩略图隐藏历史矢量气泡但保留独立文字，切回后期加气泡模式恢复显示', () => {
+    const page = makeManualPage();
+    page.bubbles = [makeBubble('bubble-1', '气泡台词')];
+    page.texts = [makeText('text-1', '独立文字')];
+
+    page.dialogueMode = 'ai-bubble';
+    const ai = render(<ComicPageThumbVisual page={page} />);
+    const aiSvg = ai.container.querySelector('svg');
+    expect(aiSvg).toBeTruthy();
+    expect(aiSvg!.textContent).not.toContain('气泡台词');
+    expect(aiSvg!.textContent).toContain('独立文字');
+    cleanup();
+
+    page.dialogueMode = 'clean-vector';
+    const vector = render(<ComicPageThumbVisual page={page} />);
+    const vectorSvg = vector.container.querySelector('svg');
+    expect(vectorSvg).toBeTruthy();
+    expect(vectorSvg!.textContent).toContain('气泡台词');
+    expect(vectorSvg!.textContent).toContain('独立文字');
+  });
+
   it('逐格页按 zIndex 绘制叠框并保留叠框描边', () => {
     const page = makeManualPage();
     const base = page.panels[0];

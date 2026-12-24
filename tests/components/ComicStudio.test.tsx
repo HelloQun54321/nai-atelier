@@ -882,22 +882,35 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(inspectorAside).getByRole('textbox', { name: '文字内容' })).toBeTruthy();
   });
 
-  it('disables pasting bubbles under AI 出气泡 while keeping mask, text and font library usable', () => {
+  it('AI 出气泡模式下历史手工气泡被忽略且保留转换入口，可选仅忽略后再逐条转换', async () => {
     renderStudio();
     const stage = screen.getByRole('application', { name: '漫画分镜画布' });
     vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
       x: 0, y: 0, left: 0, top: 0, right: 500, bottom: 700, width: 500, height: 700, toJSON: () => ({}),
     });
 
-    // 先在后期加气泡模式下创建一枚历史矢量气泡
+    // 先在后期加气泡模式下创建一枚历史矢量气泡并写入台词
     fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
     fireEvent(stage, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 120, clientY: 120 }));
     expect(screen.getByText('当前对白气泡')).toBeTruthy();
+    fireEvent.change(screen.getByRole('textbox', { name: '气泡台词' }), { target: { value: '是啊。吃什么' } });
+    expect(within(stage).getByText('是啊。吃什么')).toBeTruthy();
 
     // 切到 AI 出气泡前先激活气泡工具，切换后自动复位为选择工具
     fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
     fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
     fireEvent.click(within(screen.getByRole('group', { name: '气泡方式' })).getByRole('button', { name: 'AI 出气泡' }));
+
+    // 切换时提示历史手工气泡会被忽略，可选择仅忽略
+    const switchDialog = screen.getByRole('alertdialog');
+    expect(within(switchDialog).getByText('切换到 AI 出气泡')).toBeTruthy();
+    expect(within(switchDialog).getByText(/有 1 个手工气泡会被忽略/)).toBeTruthy();
+    fireEvent.click(within(switchDialog).getByRole('button', { name: '仅忽略' }));
+
+    // 画布不再渲染历史手工气泡并清除选中态
+    await waitFor(() => expect(within(stage).queryByText('是啊。吃什么')).toBeNull());
+    expect(screen.queryByText('当前对白气泡')).toBeNull();
+    expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
 
     const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
     const bubbleBtn = within(rail).getByRole('button', { name: '添加气泡' }) as HTMLButtonElement;
@@ -918,26 +931,18 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(menu).queryByRole('menuitem', { name: '添加气泡' })).toBeNull();
     fireEvent.click(within(menu).getByRole('menuitem', { name: '适应屏幕' }));
 
-    // 选中历史矢量气泡时：画布悬浮条只留文字相关与删除，隐藏形状/尾巴/复制
-    const floating = screen.getByRole('toolbar', { name: '气泡快捷编辑条' });
-    expect(within(floating).queryByRole('button', { name: '切换气泡样式' })).toBeNull();
-    expect(within(floating).queryByRole('button', { name: '切换气泡尾巴' })).toBeNull();
-    expect(within(floating).queryByRole('button', { name: '复制气泡' })).toBeNull();
-    expect(within(floating).getByRole('button', { name: '切换横排竖排' })).toBeTruthy();
-    expect(within(floating).getByRole('button', { name: '缩小字号' })).toBeTruthy();
-    expect(within(floating).getByRole('button', { name: '放大字号' })).toBeTruthy();
-    expect(within(floating).getByRole('button', { name: '删除气泡' })).toBeTruthy();
-
-    // 后期页仅保留台词查看/编辑与删除气泡，隐藏整套贴气泡外观区
+    // 后期页列表保留被忽略的手工气泡：淡化标识 + 转为气泡定位 + 删除，不进入气泡属性编辑区
     fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
     const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
-    expect(within(inspectorAside).getByText('当前为 AI 出气泡模式')).toBeTruthy();
-    expect(within(inspectorAside).getByRole('textbox', { name: '气泡台词' })).toBeTruthy();
-    expect(within(inspectorAside).getAllByRole('button', { name: '删除气泡' }).length).toBeGreaterThan(0);
+    expect(within(inspectorAside).getByText('AI 出气泡模式忽略')).toBeTruthy();
+    expect(within(inspectorAside).queryByText('当前对白气泡')).toBeNull();
+    expect(within(inspectorAside).queryByRole('textbox', { name: '气泡台词' })).toBeNull();
     expect(within(inspectorAside).queryByRole('button', { name: '爆裂吼叫' })).toBeNull();
     expect(within(inspectorAside).queryByRole('button', { name: '自定义气泡图' })).toBeNull();
     expect(within(inspectorAside).queryByRole('button', { name: '复制气泡' })).toBeNull();
-    expect(within(inspectorAside).queryByText('外观微调')).toBeNull();
+    expect(within(inspectorAside).getAllByRole('button', { name: '删除气泡' }).length).toBeGreaterThan(0);
+    expect(within(inspectorAside).getByRole('button', { name: '转为气泡定位' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '全部转为气泡定位' })).toBeTruthy();
 
     // 涂抹遮字、文字工具与字体库保持可用
     const maskBtn = within(inspectorAside).getByRole('button', { name: '涂抹遮字' }) as HTMLButtonElement;
@@ -948,13 +953,82 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(textBtn.disabled).toBe(false);
     fireEvent.click(textBtn);
     fireEvent(stage, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 220, clientY: 260 }));
-    // 选中独立文字后经「管理字体」打开标准 operation-dialog 字体库模态框
     fireEvent.click(within(inspectorAside).getByRole('button', { name: '管理字体' }));
     const fontDialog = screen.getByRole('dialog', { name: '字体库' });
     expect(fontDialog.className).toContain('operation-dialog');
     expect(within(fontDialog).getByRole('button', { name: '导入本机字体' })).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: '字体库' })).toBeNull();
+
+    // 转为气泡定位：台词带入画格定位点，手工气泡保留为已转状态
+    fireEvent.click(within(inspectorAside).getByRole('button', { name: '转为气泡定位' }));
+    expect(within(inspectorAside).getByText('已转为气泡定位')).toBeTruthy();
+    expect(within(inspectorAside).queryByRole('button', { name: '转为气泡定位' })).toBeNull();
+    const pageInfo = await executeAgentCommand('read_comic_page', {}, true) as {
+      panels: Array<{ id: string }>;
+      bubbles: Array<{ text: string; convertedAnchorId?: string }>;
+    };
+    expect(pageInfo.bubbles).toHaveLength(1);
+    expect(pageInfo.bubbles[0].convertedAnchorId).toBeTruthy();
+    let bubbleAnchor: { kind: string; bubbleText?: string; x: number; y: number } | undefined;
+    for (const panel of pageInfo.panels) {
+      const anchorInfo = await executeAgentCommand('list_comic_anchors', { panelId: panel.id }, true) as {
+        anchors: Array<{ kind: string; bubbleText?: string; x: number; y: number }>;
+      };
+      bubbleAnchor = anchorInfo.anchors.find(anchor => anchor.kind === 'bubble');
+      if (bubbleAnchor) break;
+    }
+    expect(bubbleAnchor?.bubbleText).toBe('是啊。吃什么');
+    expect(bubbleAnchor!.x).toBeGreaterThanOrEqual(0.15);
+    expect(bubbleAnchor!.x).toBeLessThanOrEqual(0.85);
+    expect(bubbleAnchor!.y).toBeGreaterThanOrEqual(0.15);
+    expect(bubbleAnchor!.y).toBeLessThanOrEqual(0.35);
+
+    // 切回后期加气泡：手工气泡恢复显示，气泡定位点按后期模式忽略
+    fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: '气泡方式' })).getByRole('button', { name: '后期加气泡' }));
+    expect(within(stage).getByText('是啊。吃什么')).toBeTruthy();
+    expect(stage.querySelectorAll('button[data-anchor-kind="bubble"]')).toHaveLength(0);
+  });
+
+  it('切换到 AI 出气泡时可在提示中把历史手工气泡全部转为气泡定位', async () => {
+    renderStudio();
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 500, bottom: 700, width: 500, height: 700, toJSON: () => ({}),
+    });
+    fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
+    fireEvent(stage, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 140, clientY: 140 }));
+    fireEvent.change(screen.getByRole('textbox', { name: '气泡台词' }), { target: { value: '第一句' } });
+    fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: '气泡方式' })).getByRole('button', { name: 'AI 出气泡' }));
+    const switchDialog = screen.getByRole('alertdialog');
+    fireEvent.click(within(switchDialog).getByRole('button', { name: '全部转为气泡定位' }));
+    await waitFor(async () => {
+      const pendingInfo = await executeAgentCommand('read_comic_page', {}, true) as { dialogueMode: string };
+      expect(pendingInfo.dialogueMode).toBe('ai-bubble');
+    });
+    const pageInfo = await executeAgentCommand('read_comic_page', {}, true) as {
+      dialogueMode: string;
+      panels: Array<{ id: string }>;
+      bubbles: Array<{ convertedAnchorId?: string }>;
+    };
+    expect(pageInfo.dialogueMode).toBe('ai-bubble');
+    expect(pageInfo.bubbles[0].convertedAnchorId).toBeTruthy();
+    let bubbleAnchor: { kind: string; bubbleText?: string } | undefined;
+    for (const panel of pageInfo.panels) {
+      const anchorInfo = await executeAgentCommand('list_comic_anchors', { panelId: panel.id }, true) as {
+        anchors: Array<{ kind: string; bubbleText?: string }>;
+      };
+      bubbleAnchor = anchorInfo.anchors.find(anchor => anchor.kind === 'bubble');
+      if (bubbleAnchor) break;
+    }
+    expect(bubbleAnchor?.bubbleText).toBe('第一句');
+    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
+    const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
+    expect(within(inspectorAside).getByText('已转为气泡定位')).toBeTruthy();
+    expect(within(inspectorAside).queryByRole('button', { name: '转为气泡定位' })).toBeNull();
+    expect(within(inspectorAside).queryByRole('button', { name: '全部转为气泡定位' })).toBeNull();
   });
 
   it('flags mixed-in character tags in imported style chains inside the built-in prompt delete mode without extra banners', () => {

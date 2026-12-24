@@ -248,6 +248,8 @@ export interface ComicBubbleItem {
   strokeColor: string;
   strokeWidth: number;
   rotation: number;
+  /** 已转换出的气泡定位点 ID：AI 出气泡模式下据此标记「已转为气泡定位」，原手工气泡仍保留供切回后期模式恢复。 */
+  convertedAnchorId?: string;
   aiPromptTags?: string;
   aiDescription?: string;
   meta?: ComicExtensionMeta;

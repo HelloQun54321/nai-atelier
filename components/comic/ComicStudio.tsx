@@ -101,6 +101,7 @@ import {
   resolveActiveDrawingLayerId,
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
+import { convertBubblesToAnchors, resolveBubbleConvertedAnchor } from '../../services/comic/comicBubbleMode';
 import { buildComicPanelGenerationInput, COMIC_ANCHOR_HARD_LIMIT } from '../../services/comic/comicPromptBuilder';
 import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
 import {
@@ -141,6 +142,7 @@ import type {
   ComicBookSpec,
   ComicBubbleItem,
   ComicBubbleShape,
+  ComicDialogueMode,
   ComicNewPageOptions,
   ComicPageDraft,
   ComicPanel,
@@ -440,6 +442,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    // AI 出气泡模式下历史手工气泡整体忽略，清除其选中态避免残留编辑入口
+    if (draft.dialogueMode === 'ai-bubble' && selection?.kind === 'bubble') setSelection(null);
+  }, [draft.dialogueMode, selection]);
 
   const handleSelectWithTab = useCallback((next: ComicSelection) => {
     setSelection(next);
@@ -1881,6 +1888,52 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     handleSelectWithTab({ kind: 'bubble', id: created.id });
     setActiveTool('select');
   }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.dialogueMode, handleSelectWithTab, preferredMangaFontId]);
+
+  const handleConvertBubblesToAnchors = useCallback((bubbleIds?: string[]) => {
+    let convertedCount = 0;
+    let skippedCount = 0;
+    applyDraftChange(current => {
+      const result = convertBubblesToAnchors(current, bubbleIds);
+      convertedCount = result.convertedBubbleIds.length;
+      skippedCount = result.skippedBubbleIds.length;
+      return result.next;
+    }, true);
+    if (convertedCount > 0) notify(t('已转为 {0} 个气泡定位', [convertedCount]));
+    if (skippedCount > 0) notify(t('{0} 个气泡未能转换', [skippedCount]), 'error');
+  }, [applyDraftChange, notify]);
+
+  const handleDialogueModeChange = useCallback(async (mode: ComicDialogueMode) => {
+    if (mode === draftRef.current.dialogueMode) return;
+    let pendingIds: string[] = [];
+    let convertPending = false;
+    if (mode === 'ai-bubble') {
+      const current = draftRef.current;
+      const pending = current.bubbles.filter(bubble => !resolveBubbleConvertedAnchor(current, bubble));
+      if (pending.length > 0) {
+        pendingIds = pending.map(bubble => bubble.id);
+        convertPending = await confirmAction({
+          title: t('切换到 AI 出气泡'),
+          message: t('有 {0} 个手工气泡会被忽略，不显示也不导出。转为气泡定位后由 AI 重画。', [pending.length]),
+          confirmLabel: t('全部转为气泡定位'),
+          cancelLabel: t('仅忽略'),
+        });
+      }
+    }
+    let convertedCount = 0;
+    let skippedCount = 0;
+    applyDraftChange(current => {
+      let next = current;
+      if (convertPending && pendingIds.length > 0) {
+        const result = convertBubblesToAnchors(current, pendingIds);
+        next = result.next;
+        convertedCount = result.convertedBubbleIds.length;
+        skippedCount = result.skippedBubbleIds.length;
+      }
+      return { ...next, dialogueMode: mode };
+    }, true);
+    if (convertedCount > 0) notify(t('已转为 {0} 个气泡定位', [convertedCount]));
+    if (skippedCount > 0) notify(t('{0} 个气泡未能转换', [skippedCount]), 'error');
+  }, [applyDraftChange, confirmAction, notify]);
 
   const handleAddTextAt = useCallback((pt: ComicPoint) => {
     const created: ComicTextItem = {
@@ -3639,6 +3692,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onSelect={handleSelectWithTab}
                   onQuickAddPanel={() => handleAddPanel(rectToPolygon(0.18, 0.22, 0.64, 0.32))}
                   onUpdateDraft={applyDraftChange}
+                  onDialogueModeChange={handleDialogueModeChange}
                   onApplyStyleChain={handleApplyStyleChain}
                   onUpdatePanel={handleUpdatePanel}
                   onDeletePanel={handleDeletePanel}
@@ -3670,6 +3724,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                     setSelection(null);
                   }}
                   onMoveOverlayLayer={handleMoveOverlayLayer}
+                  onConvertBubbleToAnchor={id => handleConvertBubblesToAnchors([id])}
+                  onConvertAllBubblesToAnchors={() => handleConvertBubblesToAnchors()}
                   onBrushColorChange={setBrushColor}
                   onBrushSizeChange={setBrushSize}
                   onSelectTool={tool => {

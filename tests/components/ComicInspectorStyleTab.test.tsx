@@ -13,6 +13,7 @@ const styleTabProps = {
   chains: [],
   onApplyStyleChain: vi.fn(),
   onUpdateDraft: vi.fn(),
+  onDialogueModeChange: vi.fn(),
   onSelectTab: vi.fn(),
 };
 
@@ -93,10 +94,12 @@ describe('漫画画风页签', () => {
 
   it('顶层只保留 2 档气泡方式，不再渲染创作模式、色彩模式与页面底色', () => {
     const onUpdateDraft = vi.fn();
+    const onDialogueModeChange = vi.fn();
     render(
       <ComicInspectorStyleTab
         {...styleTabProps}
         onUpdateDraft={onUpdateDraft}
+        onDialogueModeChange={onDialogueModeChange}
         draft={{ ...baseDraft, dialogueMode: 'clean-vector' }}
         positiveWarningTags={new Map()}
         positiveWarningCount={0}
@@ -116,10 +119,9 @@ describe('漫画画风页签', () => {
     expect(within(bubbleGroup).getByRole('button', { name: '后期加气泡' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' }).getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' }));
-    expect(onUpdateDraft).toHaveBeenCalledTimes(1);
-    const updater = onUpdateDraft.mock.calls[0][0] as (current: ComicPageDraft) => ComicPageDraft;
-    expect(updater(baseDraft).dialogueMode).toBe('ai-bubble');
-    expect(onUpdateDraft.mock.calls[0][1]).toBe(true);
+    expect(onDialogueModeChange).toHaveBeenCalledTimes(1);
+    expect(onDialogueModeChange).toHaveBeenCalledWith('ai-bubble');
+    expect(onUpdateDraft).not.toHaveBeenCalled();
   });
 
   it('高级生图参数折叠区顶部保留 V5 模型档位，并保留强制置空开关', () => {

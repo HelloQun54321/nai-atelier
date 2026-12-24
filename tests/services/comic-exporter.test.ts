@@ -432,6 +432,56 @@ describe('comicExporter 贴纸不透明度、离屏画布池化与自定义素�
     expect(mainMock.drawImageCalls[0].scaleX).toBe(-1);
     expect(mainMock.records.map(r => r.text)).toEqual(['测试', '回退']);
   });
+
+  it('AI 出气泡模式下导出跳过历史矢量气泡，后期加气泡模式正常导出', async () => {
+    const created = installCanvasMock();
+    const page = createInitialComicDraft();
+    page.title = 'ai-bubble-export-test';
+    page.width = 400;
+    page.height = 400;
+    page.panels = [];
+    page.texts = [];
+    page.drawingLayers = [];
+    page.stickers = [];
+    page.layerStack = [];
+    page.bubbles = [
+      {
+        id: 'b-history',
+        shape: 'rounded',
+        x: 0.5,
+        y: 0.5,
+        width: 0.4,
+        height: 0.2,
+        hasTail: false,
+        tailX: 0.5,
+        tailY: 0.62,
+        text: '历史气泡',
+        writingMode: 'horizontal',
+        fontSize: 20,
+        textColor: '#111827',
+        fillColor: '#ffffff',
+        strokeColor: '#111827',
+        strokeWidth: 2,
+        rotation: 0,
+      },
+    ];
+    page.layerStack = [
+      { id: 'n-history-bubble', kind: 'bubble', refId: 'b-history', name: '历史气泡', visible: true, locked: false, opacity: 1, blendMode: 'normal' },
+    ];
+
+    page.dialogueMode = 'ai-bubble';
+    await renderComicPageToBlob(page);
+    const aiRecords = created[0].mock.records.map(r => r.text).join('');
+    expect(aiRecords).not.toContain('历史气泡');
+    expect(created[0].mock.getStackDepth()).toBe(0);
+
+    created.length = 0;
+    page.dialogueMode = 'clean-vector';
+    await renderComicPageToBlob(page);
+    const vectorRecords = created[0].mock.records.map(r => r.text).join('');
+    expect(vectorRecords).toContain('历史气泡');
+    expect(created[0].mock.getStackDepth()).toBe(0);
+  });
 });
 
 describe('comicLayoutTemplateRenderer 自定义气泡与未知形状兼容', () => {

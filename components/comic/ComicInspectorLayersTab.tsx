@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowRightLeft,
   ArrowUp,
   Brush,
   ChevronRight,
@@ -28,6 +29,7 @@ import {
 } from '../../services/comic/comicAssets';
 import { COMIC_BUBBLE_SHAPES, COMIC_FONT_PRESETS } from '../../services/comic/comicArtwork';
 import { syncComicLayerStack } from '../../services/comic/comicLayers';
+import { getPendingAiBubbleConversions, resolveBubbleConvertedAnchor } from '../../services/comic/comicBubbleMode';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type {
   ComicBubbleItem,
@@ -71,6 +73,9 @@ interface ComicInspectorLayersTabProps {
   onDuplicateText?: (textId: string) => void;
   onDeleteText: (id: string) => void;
   onMoveOverlayLayer?: (kind: 'bubble' | 'text' | 'sticker' | 'image', id: string, direction: 'up' | 'down') => void;
+  /** AI 出气泡模式下把被忽略的手工气泡转为气泡定位点。 */
+  onConvertBubbleToAnchor?: (id: string) => void;
+  onConvertAllBubblesToAnchors?: () => void;
   onDownloadFont: (id: string) => void;
   onUploadCustomFont: (fileOrFiles: File | File[]) => void;
   onRenameCustomFont?: (id: string, name: string) => void;
@@ -132,6 +137,8 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
   onDuplicateText,
   onDeleteText,
   onMoveOverlayLayer,
+  onConvertBubbleToAnchor,
+  onConvertAllBubblesToAnchors,
   onDownloadFont,
   onUploadCustomFont,
   onRenameCustomFont,
@@ -144,7 +151,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
   const fontFileInputRef = useRef<HTMLInputElement>(null);
   const customBubbleInputRef = useRef<HTMLInputElement>(null);
 
-  const selectedBubble = selection?.kind === 'bubble'
+  const selectedBubble = !aiBubbleMode && selection?.kind === 'bubble'
     ? draft.bubbles.find(item => item.id === selection.id)
     : undefined;
   const selectedText = selection?.kind === 'text'
@@ -163,6 +170,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
     }
     return entries;
   }, [syncedLayerStack]);
+  const pendingAiBubbleCount = useMemo(() => getPendingAiBubbleConversions(draft).length, [draft]);
 
   const brushActive = activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'eyedropper';
   const normalizedBrushColor = brushColor.toLowerCase();
@@ -348,7 +356,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             title={t('当前对白气泡')}
             actions={(
               <>
-                {!aiBubbleMode && onDuplicateBubble && (
+                {onDuplicateBubble && (
                   <ComicMiniIconButton
                     label={t('复制气泡')}
                     onClick={() => onDuplicateBubble(selectedBubble.id)}
@@ -375,10 +383,6 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               className={SETTINGS_TEXTAREA_CLASS}
             />
 
-            {aiBubbleMode ? (
-              <p className="text-meta text-gray-500 dark:text-gray-400">{t('当前为 AI 出气泡模式')}</p>
-            ) : (
-              <>
                 {/* 12 款内置矢量气泡：固定 4 列，收起 1 行 4 款 / 展开 3 行 12 款 */}
                 <div className="space-y-1.5">
                   <div className="grid grid-cols-4 gap-1">
@@ -720,8 +724,6 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                     )}
                   </div>
                 </SettingsDisclosure>
-              </>
-            )}
           </ComicInspectorSection>
         );
       })()}
@@ -894,7 +896,22 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
       })()}
 
       {/* 4. 页面嵌字列表（单层滚动，不设内层滚动容器） */}
-      <ComicInspectorSection title={t('页面嵌字列表')} meta={overlayEntries.length}>
+      <ComicInspectorSection
+        title={t('页面嵌字列表')}
+        meta={overlayEntries.length}
+        actions={aiBubbleMode && pendingAiBubbleCount > 0 && onConvertAllBubblesToAnchors ? (
+          <button
+            type="button"
+            aria-label={t('全部转为气泡定位')}
+            {...COMIC_CONTROL_PROPS}
+            onClick={onConvertAllBubblesToAnchors}
+            className="inline-flex h-6 flex-none items-center gap-1 rounded-md border border-gray-200 bg-white px-1.5 text-micro font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800"
+          >
+            <ArrowRightLeft className="h-3 w-3" aria-hidden="true" />
+            <span>{t('全部转为气泡定位')}</span>
+          </button>
+        ) : undefined}
+      >
         {overlayEntries.length === 0 ? (
           <EmptyState
             icon={<Type aria-hidden="true" />}
@@ -916,11 +933,13 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           <div className="space-y-0.5">
             {overlayEntries.map((entry, index) => {
               const { kind, id } = entry;
-              const active = selection?.kind === kind && selection.id === id;
+              const isIgnoredAiBubble = aiBubbleMode && kind === 'bubble';
+              const active = !isIgnoredAiBubble && selection?.kind === kind && selection.id === id;
               let leading: React.ReactNode = null;
               let label = '';
               let deleteLabel = t('删除');
               let handleDelete: (() => void) | undefined;
+              let aiBubbleConverted = false;
               if (kind === 'bubble') {
                 const bubble = draft.bubbles.find(item => item.id === id);
                 if (!bubble) return null;
@@ -932,6 +951,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 label = bubble.text || t('空白气泡');
                 deleteLabel = t('删除气泡');
                 handleDelete = () => onDeleteBubble(bubble.id);
+                aiBubbleConverted = isIgnoredAiBubble && Boolean(resolveBubbleConvertedAnchor(draft, bubble));
               } else {
                 const item = draft.texts.find(txt => txt.id === id);
                 if (!item) return null;
@@ -945,32 +965,55 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                   key={`${kind}:${id}`}
                   data-overlay-kind={kind}
                   data-active={active || undefined}
-                  className={`${OUTLINE_ROW_CLASS} ${active ? COMIC_CHIP_ACTIVE_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
+                  className={`${OUTLINE_ROW_CLASS} ${isIgnoredAiBubble ? 'opacity-70' : active ? COMIC_CHIP_ACTIVE_CLASS : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'}`}
                 >
                   <button
                     type="button"
+                    disabled={isIgnoredAiBubble}
                     onClick={() => onSelect({ kind, id })}
-                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    className={`flex min-w-0 flex-1 items-center gap-2 text-left ${isIgnoredAiBubble ? 'cursor-default' : ''}`}
                   >
                     {leading}
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-gray-800 dark:text-gray-100">
                       {label}
                     </span>
+                    {isIgnoredAiBubble && (
+                      <span className="flex-none rounded bg-slate-100 px-1 py-px text-micro font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        {aiBubbleConverted ? t('已转为气泡定位') : t('AI 出气泡模式忽略')}
+                      </span>
+                    )}
                   </button>
-                  <ComicMiniIconButton
-                    label={t('上移一层')}
-                    disabled={index === 0 || !onMoveOverlayLayer}
-                    onClick={() => onMoveOverlayLayer?.(kind, id, 'up')}
-                  >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                  </ComicMiniIconButton>
-                  <ComicMiniIconButton
-                    label={t('下移一层')}
-                    disabled={index === overlayEntries.length - 1 || !onMoveOverlayLayer}
-                    onClick={() => onMoveOverlayLayer?.(kind, id, 'down')}
-                  >
-                    <ArrowDown className="h-3.5 w-3.5" />
-                  </ComicMiniIconButton>
+                  {isIgnoredAiBubble && !aiBubbleConverted && onConvertBubbleToAnchor && (
+                    <button
+                      type="button"
+                      aria-label={t('转为气泡定位')}
+                      title={t('转为气泡定位')}
+                      {...COMIC_CONTROL_PROPS}
+                      onClick={() => onConvertBubbleToAnchor(id)}
+                      className="inline-flex h-6 flex-none items-center gap-1 rounded-md border border-gray-200 bg-white px-1.5 text-micro font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800"
+                    >
+                      <ArrowRightLeft className="h-3 w-3" aria-hidden="true" />
+                      <span>{t('转为气泡定位')}</span>
+                    </button>
+                  )}
+                  {!isIgnoredAiBubble && (
+                    <>
+                      <ComicMiniIconButton
+                        label={t('上移一层')}
+                        disabled={index === 0 || !onMoveOverlayLayer}
+                        onClick={() => onMoveOverlayLayer?.(kind, id, 'up')}
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </ComicMiniIconButton>
+                      <ComicMiniIconButton
+                        label={t('下移一层')}
+                        disabled={index === overlayEntries.length - 1 || !onMoveOverlayLayer}
+                        onClick={() => onMoveOverlayLayer?.(kind, id, 'down')}
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </ComicMiniIconButton>
+                    </>
+                  )}
                   <ComicMiniIconButton label={deleteLabel} danger onClick={handleDelete}>
                     <Trash2 className="h-3.5 w-3.5" />
                   </ComicMiniIconButton>

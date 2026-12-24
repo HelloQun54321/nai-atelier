@@ -5,6 +5,7 @@ import { t, useLanguage } from '../../services/i18n';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type {
   ComicBubbleItem,
+  ComicDialogueMode,
   ComicPageDraft,
   ComicPanel,
   ComicSelection,
@@ -54,6 +55,7 @@ interface ComicInspectorProps {
   onSelect: (selection: ComicSelection) => void;
   onQuickAddPanel: () => void;
   onUpdateDraft: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
+  onDialogueModeChange: (mode: ComicDialogueMode) => void;
   onApplyStyleChain: (chain: PromptChain) => void;
   onUpdatePanel: (panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit?: boolean) => void;
   onDeletePanel: (panelId: string) => void;
@@ -73,6 +75,8 @@ interface ComicInspectorProps {
   onDuplicateText?: (textId: string) => void;
   onDeleteText: (id: string) => void;
   onMoveOverlayLayer?: (kind: 'bubble' | 'text' | 'sticker' | 'image', id: string, direction: 'up' | 'down') => void;
+  onConvertBubbleToAnchor?: (id: string) => void;
+  onConvertAllBubblesToAnchors?: () => void;
   fontCatalog: ComicFontCatalogState;
   defaultFontId?: string | null;
   downloadingFontId: string | null;
@@ -105,6 +109,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onSelect,
   onQuickAddPanel,
   onUpdateDraft,
+  onDialogueModeChange,
   onApplyStyleChain,
   onUpdatePanel,
   onDeletePanel,
@@ -124,6 +129,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onDuplicateText,
   onDeleteText,
   onMoveOverlayLayer,
+  onConvertBubbleToAnchor,
+  onConvertAllBubblesToAnchors,
   fontCatalog,
   defaultFontId = null,
   downloadingFontId,
@@ -313,6 +320,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             notify={notify}
             onApplyStyleChain={onApplyStyleChain}
             onUpdateDraft={onUpdateDraft}
+            onDialogueModeChange={onDialogueModeChange}
             positiveWarningTags={positiveWarningTags}
             positiveWarningCount={positiveWarningCount}
             positiveOpen={stylePositiveOpen}
@@ -369,6 +377,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onDuplicateText={onDuplicateText}
             onDeleteText={onDeleteText}
             onMoveOverlayLayer={onMoveOverlayLayer}
+            onConvertBubbleToAnchor={onConvertBubbleToAnchor}
+            onConvertAllBubblesToAnchors={onConvertAllBubblesToAnchors}
             onDownloadFont={onDownloadFont}
             onUploadCustomFont={onUploadCustomFont}
             onRenameCustomFont={onRenameCustomFont}

@@ -543,6 +543,10 @@ export const renderComicPageToBlob = async (
       }
 
       if (node.kind === 'bubble' && node.refId) {
+        if (page.dialogueMode === 'ai-bubble') {
+          ctx.restore();
+          continue;
+        }
         const bubble = bubbleMap.get(node.refId);
         if (bubble) {
           const cx = bubble.x * page.width;
