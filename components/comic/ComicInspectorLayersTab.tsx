@@ -45,6 +45,7 @@ import {
   COMIC_ACTIVE_CONTROL_CLASS,
   COMIC_CONTROL_PROPS,
   COMIC_FIELD_LABEL_CLASS,
+  COMIC_SWATCH_SURFACE_CLASS,
   ComicInspectorSection,
   ComicMiniIconButton,
   CORE_BUBBLE_SHAPE_IDS,
@@ -86,7 +87,7 @@ interface ComicInspectorLayersTabProps {
 const OUTLINE_ROW_CLASS = 'group flex h-9 items-center gap-2 rounded-lg border border-transparent px-2 transition-colors';
 const MASK_SWATCHES = ['#ffffff', '#0f172a'] as const;
 const COMIC_RANGE_CLASS = 'w-full min-w-0 flex-1 cursor-pointer [accent-color:var(--nai-accent)]';
-const COMIC_COLOR_INPUT_CLASS = 'h-7 w-8 flex-none cursor-pointer rounded-md border border-gray-300 bg-transparent dark:border-gray-600';
+const COMIC_COLOR_INPUT_CLASS = `h-7 w-8 flex-none cursor-pointer rounded-md bg-transparent ${COMIC_SWATCH_SURFACE_CLASS}`;
 const COMIC_GHOST_BTN_CLASS = 'inline-flex h-7 flex-none items-center justify-center gap-1 rounded-lg border border-gray-200 bg-white px-2 text-micro font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800';
 const COMIC_FONT_MANAGE_BTN_CLASS = 'inline-flex h-9 flex-none items-center justify-center gap-1 rounded-xl border border-gray-200 bg-white px-2.5 text-xs font-semibold text-gray-700 transition-colors hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-200 dark:hover:border-gray-600 dark:hover:bg-gray-800';
 const COMIC_CHIP_ACTIVE_CLASS = COMIC_ACTIVE_CONTROL_CLASS;
@@ -270,7 +271,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                       if (activeTool === 'eraser') onSelectTool('brush');
                     }}
                     style={{ backgroundColor: color }}
-                    className={`h-7 w-7 flex-none rounded-lg border transition ${active ? 'border-transparent ring-2 ring-[var(--nai-accent)] ring-offset-1 ring-offset-white dark:ring-offset-gray-900' : 'border-gray-300 dark:border-gray-600'}`}
+                    className={`h-7 w-7 flex-none rounded-lg border transition ${active ? 'border-[var(--nai-accent)] ring-2 ring-[var(--nai-accent)] ring-offset-1 ring-offset-[var(--nai-panel-solid-surface,#ffffff)] dark:ring-offset-[var(--nai-panel-solid-surface,#0f172a)]' : COMIC_SWATCH_SURFACE_CLASS}`}
                   />
                 );
               })}
@@ -278,8 +279,9 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 aria-label={t('当前颜色')}
                 title={`${t('当前颜色')} ${brushColor}`}
                 style={{ backgroundColor: brushColor }}
-                className="mx-0.5 h-4 w-4 flex-none rounded-full border border-gray-300 shadow-inner dark:border-gray-600"
+                className={`mx-0.5 h-4 w-4 flex-none rounded-full ${COMIC_SWATCH_SURFACE_CLASS}`}
               />
+              <span aria-hidden="true" className="h-4 w-px flex-none bg-gray-200 dark:bg-gray-700" />
               <button
                 type="button"
                 aria-label={t('吸管取色')}
@@ -631,6 +633,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           <span>{t('字色')}</span>
                           <input
                             type="color"
+                            data-swatch="true"
                             aria-label={t('气泡字色')}
                             value={selectedBubble.textColor}
                             onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, textColor: e.target.value }), true)}
@@ -705,6 +708,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           <span>{t('底色')}</span>
                           <input
                             type="color"
+                            data-swatch="true"
                             aria-label={t('气泡底色')}
                             value={selectedBubble.fillColor === 'transparent' ? '#ffffff' : selectedBubble.fillColor}
                             onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, fillColor: e.target.value }), true)}
@@ -715,6 +719,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           <span>{t('字色')}</span>
                           <input
                             type="color"
+                            data-swatch="true"
                             aria-label={t('气泡字色')}
                             value={selectedBubble.textColor}
                             onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, textColor: e.target.value }), true)}
@@ -725,6 +730,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                           <span>{t('边框')}</span>
                           <input
                             type="color"
+                            data-swatch="true"
                             aria-label={t('气泡边框颜色')}
                             value={selectedBubble.strokeColor === 'transparent' ? '#111827' : selectedBubble.strokeColor}
                             onChange={e => onUpdateBubble(selectedBubble.id, i => ({ ...i, strokeColor: e.target.value }), true)}
@@ -883,6 +889,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                     <span>{t('字色')}</span>
                     <input
                       type="color"
+                      data-swatch="true"
                       aria-label={t('文字字色')}
                       value={selectedText.color}
                       onChange={e => onUpdateText(selectedText.id, i => ({ ...i, color: e.target.value }), true)}
@@ -893,6 +900,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                     <span>{t('描边')}</span>
                     <input
                       type="color"
+                      data-swatch="true"
                       aria-label={t('文字描边色')}
                       value={selectedText.strokeColor || '#ffffff'}
                       onChange={e => onUpdateText(selectedText.id, i => ({ ...i, strokeColor: e.target.value }), true)}

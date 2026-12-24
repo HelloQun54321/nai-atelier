@@ -8,6 +8,7 @@ import type {
 } from '../../services/comic/comicTypes';
 import { SegmentedControl } from '../DesignSystem';
 import { AnchoredToolbarPopover } from '../ToolbarPopover';
+import { COMIC_SWATCH_SURFACE_CLASS } from './ComicInspectorShared';
 
 const COMIC_SLIM_RANGE_CLASS = 'w-full min-w-0 cursor-pointer accent-indigo-600 [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-gray-200 dark:[&::-webkit-slider-runnable-track]:bg-gray-700 [&::-webkit-slider-thumb]:mt-[-4px] [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-indigo-600 [&::-webkit-slider-thumb]:shadow-sm';
 
@@ -332,10 +333,11 @@ export const ComicCanvasAssistPopover: React.FC<ComicCanvasAssistPopoverProps> =
               />
               <input
                 type="color"
+                data-swatch="true"
                 aria-label={t('默认框线颜色')}
                 value={spec.borderColor}
                 onChange={e => onLayoutChange({ borderColor: e.target.value })}
-                className="h-6 w-6 flex-none cursor-pointer rounded-md border border-gray-300 bg-transparent p-0.5 dark:border-gray-700"
+                className={`h-6 w-6 flex-none cursor-pointer rounded-md bg-transparent p-0.5 ${COMIC_SWATCH_SURFACE_CLASS}`}
               />
             </div>
           </div>

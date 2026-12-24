@@ -1,4 +1,5 @@
 ## 2026-12-24
+- v1.289.131 修复漫画后期「涂抹遮字」色块与漫画区取色框在深色/玻璃主题下看不清边框、选中圈被吞的问题（`components/themeDetails.css`、`components/comic/ComicInspectorShared.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicSettingsPopover.tsx`、`ComicBookSpecModal.tsx`）：在玻璃/填充/降透明度/高对比及强制色规则中为 `data-swatch="true"` 增加豁免，恢复纯白/纯黑色块与选中 `--nai-accent` 描边高亮圈；统一全漫画区色块与取色框的高对比描边，并在涂抹色块与吸管/橡皮工具间加细竖线分隔。
 - v1.289.130 去除漫画工坊桌面顶栏工具条的外层灰胶囊，改为适度舒展与语义短竖线分组（`components/comic/ComicToolRail.tsx`、`ComicToolbar.tsx`）：桌面端移除顶栏中区工具的灰色外框与胶囊包裹，直接平铺于顶栏平面并保持画布居中对齐，适度放宽间距与横向热区，用与右侧一致的 `ToolbarDivider` 短竖线分为「选择｜模板 加格 切格｜气泡 文字」三组；工具按钮补齐 `data-control-size="compact"` 并改用跟随主题强调色的内描边激活态，手机端底部悬浮工具坞保持不变。
 - v1.289.129 修复漫画工坊分镜顶条与紧凑控件在外观细节/窄屏主题下的几何变形，并合并精简重复的「第 X 格」标题行（`components/themeDetails.css`、`index.css`、`components/comic/ComicInspector.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspectorFontLibrary.tsx`、`ComicBookshelfModal.tsx`、`ComicInsertPageModal.tsx`）：
   - **紧凑控件尺寸豁免**：为漫画检查器及书架弹窗的紧凑按钮、格号索引、迷你图标、色块与自定义比例卡片接入 `data-control-size="compact" | "custom"` 豁免，不再被液态玻璃/外观细节主题的 `--nai-control-height`、大圆角或窄屏 44px 底线拉伸成竖椭圆或压扁卡片。

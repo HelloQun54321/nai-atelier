@@ -44,6 +44,7 @@ import {
   COMIC_ACTIVE_CONTROL_CLASS,
   COMIC_CONTROL_PROPS,
   COMIC_FIELD_LABEL_CLASS,
+  COMIC_SWATCH_SURFACE_CLASS,
   ComicInspectorSection,
   ComicMiniIconButton,
   ComicPromptField,
@@ -797,20 +798,22 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 <span className={COMIC_FIELD_LABEL_CLASS}>{t('边框色')}</span>
                 <input
                   type="color"
+                  data-swatch="true"
                   aria-label={t('画格边框颜色')}
                   value={activePanel.borderColor || '#111827'}
                   onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderColor: e.target.value }), true)}
-                  className="h-6 w-8 cursor-pointer rounded-md border border-gray-200 bg-transparent dark:border-gray-700"
+                  className={`h-6 w-8 cursor-pointer rounded-md bg-transparent ${COMIC_SWATCH_SURFACE_CLASS}`}
                 />
               </label>
               <label className="flex items-center justify-between gap-1.5">
                 <span className={COMIC_FIELD_LABEL_CLASS}>{t('底色')}</span>
                 <input
                   type="color"
+                  data-swatch="true"
                   aria-label={t('画格背景底色')}
                   value={activePanel.backgroundColor || '#f8fafc'}
                   onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, backgroundColor: e.target.value }), true)}
-                  className="h-6 w-8 cursor-pointer rounded-md border border-gray-200 bg-transparent dark:border-gray-700"
+                  className={`h-6 w-8 cursor-pointer rounded-md bg-transparent ${COMIC_SWATCH_SURFACE_CLASS}`}
                 />
               </label>
             </div>

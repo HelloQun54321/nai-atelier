@@ -59,6 +59,9 @@ export const COMIC_CONTROL_PROPS = { 'data-appearance': 'control', 'data-tone': 
 /** 统一轻激活态属性：仅在激活时挂 data-active，由 themeDetails.css 映射主题强调色。 */
 export const COMIC_ACTIVE_CONTROL_PROPS = { ...COMIC_CONTROL_PROPS, 'data-active': 'true' } as const;
 
+/** 色块（含原生取色框）统一高对比外框：亮/暗、玻璃与磨砂主题下纯白/纯黑都不融进面板背景。 */
+export const COMIC_SWATCH_SURFACE_CLASS = 'border border-gray-400/90 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.28)] dark:border-white/50 dark:shadow-[inset_0_0_0_1px_rgba(0,0,0,0.35)]';
+
 /** 统一轻激活态类名：主题变量柔透底 + 细描边 + 强调文字，替代手拼 indigo 与 ring 堆叠。 */
 export const COMIC_ACTIVE_CONTROL_CLASS = 'border-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-indigo-700 ring-1 ring-inset ring-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] dark:text-indigo-300';
 
