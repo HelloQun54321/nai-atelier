@@ -48,7 +48,6 @@ import {
 import type {
   ComicBlendMode,
   ComicBubbleItem,
-  ComicBubbleShape,
   ComicPageDraft,
   ComicPanel,
   ComicPoint,
@@ -59,6 +58,7 @@ import type {
 import { blendModeToCss, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
 import { ComicBubbleFloatingBar } from './ComicCanvasFloatingToolbars';
 import { ComicCanvasContextMenu } from './ComicCanvasContextMenu';
+import { ANCHOR_META, getComicAnchorCanvasCaption } from './ComicInspectorShared';
 
 /** 移除多边形中位于相邻两边同一直线上的冗余中间顶点（如 L 形台阶拉平后合并为干净矩形）。 */
 const simplifyCollinearPoints = (points: ComicPoint[], pageW: number, pageH: number): ComicPoint[] => {
@@ -123,7 +123,7 @@ interface ComicCanvasProps {
   onUpdatePanel: (panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit?: boolean) => void;
   onBatchUpdatePanels?: (updates: Array<{ id: string; points: ComicPoint[] }>, commit?: boolean) => void;
   onBeginPanelDrag?: () => void;
-  onCommitPanelEdit?: (panelId: string) => void;
+  onCommitPanelEdit?: (panelId: string, changeKind?: 'geometry' | 'anchor') => void;
   onTogglePanelOverlay?: (panelId: string) => void;
   onTogglePanelBorderless?: (panelId: string) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
@@ -148,7 +148,6 @@ interface ComicCanvasProps {
   onMoveBubbleTail: (id: string, tailX: number, tailY: number, commit?: boolean) => void;
   onMoveText: (id: string, x: number, y: number, commit?: boolean) => void;
   onEditFreeText: (id: string, text: string, commit?: boolean) => void;
-  onConvertAnchorBubbleToVector?: (source: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }
 
 type ResizeHandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -161,8 +160,18 @@ type DragAction =
   | { kind: 'edge'; panelId: string; edgeIndex: number; startPoint: ComicPoint; origPoints: ComicPoint[]; rotation: number; origSiblings?: Array<{ id: string; points: ComicPoint[]; locked?: boolean; inset?: boolean; rotation?: number }> }
   | { kind: 'rotate-panel'; panelId: string; cx: number; cy: number; startAngle: number; origRotation: number }
   | { kind: 'gesture-panel'; panelId: string; origPoints: ComicPoint[]; origRotation: number; startCenter: ComicPoint; startAngle: number }
-  | { kind: 'move-anchor'; panelId: string; anchorId: string }
-  | { kind: 'resize-panel-anchor-bubble'; panelId: string; anchorId: string; cx: number; cy: number }
+  | {
+    kind: 'move-anchor';
+    panelId: string;
+    anchorId: string;
+    startClientX: number;
+    startClientY: number;
+    grabOffsetX: number;
+    grabOffsetY: number;
+    origAnchorX: number;
+    origAnchorY: number;
+    moved: boolean;
+  }
   | { kind: 'draw-panel'; startPoint: ComicPoint; currentPoint: ComicPoint }
   | { kind: 'slice'; startPoint: ComicPoint; currentPoint: ComicPoint }
   | { kind: 'move-bubble'; id: string; dx: number; dy: number; origX: number; origY: number; origRotation: number }
@@ -176,7 +185,6 @@ type DragAction =
 type InlineEditState =
   | { kind: 'bubble'; id: string; value: string; openedAt?: number }
   | { kind: 'text'; id: string; value: string; openedAt?: number }
-  | { kind: 'panel-anchor-bubble'; panelId: string; anchorId: string; value: string; openedAt?: number }
   | null;
 
 export const ComicCanvas: React.FC<ComicCanvasProps> = ({
@@ -232,7 +240,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onMoveBubbleTail,
   onMoveText,
   onEditFreeText,
-  onConvertAnchorBubbleToVector,
 }) => {
   useLanguage();
   // 黑白网点漫编辑态（仅兼容旧数据）：仅空分镜叠加网点纸纹理，不进入导出像素
@@ -294,7 +301,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [inlineEdit?.kind, inlineEdit && 'id' in inlineEdit ? inlineEdit.id : '', inlineEdit && 'anchorId' in inlineEdit ? inlineEdit.anchorId : '']);
+  }, [inlineEdit?.kind, inlineEdit && 'id' in inlineEdit ? inlineEdit.id : '']);
 
   // 检测画布内元素双击（避免 pointerdown 拖拽捕获吞掉原生 dblclick）
   const checkDoubleTap = (key: string, clientX: number, clientY: number): boolean => {
@@ -461,11 +468,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       onEditBubbleText(inlineEdit.id, inlineEdit.value, true);
     } else if (inlineEdit.kind === 'text') {
       onEditFreeText(inlineEdit.id, inlineEdit.value, true);
-    } else if (inlineEdit.kind === 'panel-anchor-bubble') {
-      onUpdatePanel(inlineEdit.panelId, panel => ({
-        ...panel,
-        anchors: panel.anchors.map(a => a.id === inlineEdit.anchorId ? { ...a, bubbleText: inlineEdit.value } : a),
-      }), true);
     }
     setInlineEdit(null);
   };
@@ -909,17 +911,32 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     }
 
     if (drag.kind === 'move-anchor') {
-      const panel = draft.panels.find(p => p.id === drag.panelId);
+      const liveDrag = activeDragRef.current?.kind === 'move-anchor' ? activeDragRef.current : drag;
+      let activeMove = liveDrag;
+      if (!liveDrag.moved) {
+        const dxClient = event.clientX - liveDrag.startClientX;
+        const dyClient = event.clientY - liveDrag.startClientY;
+        const moveThreshold = event.pointerType === 'touch' ? 8 : 4;
+        if (dxClient * dxClient + dyClient * dyClient < moveThreshold * moveThreshold) return;
+        activeMove = { ...liveDrag, moved: true };
+        setDrag(activeMove);
+      }
+      const panel = draft.panels.find(p => p.id === activeMove.panelId);
       if (!panel) return;
       const bounds = getPanelBoundingBox(panel.points, 1, 1);
+      // 保留按下点到锚点的偏移，避免点中下方标签胶囊时锚点瞬移到指针处
+      const anchorCanvasPt = {
+        x: pt.x + activeMove.grabOffsetX,
+        y: pt.y + activeMove.grabOffsetY,
+      };
       const localPt = panel.rotation
-        ? rotatePointAround(pt, { x: bounds.cx, y: bounds.cy }, -panel.rotation, pageW / pageH)
-        : pt;
+        ? rotatePointAround(anchorCanvasPt, { x: bounds.cx, y: bounds.cy }, -panel.rotation, pageW / pageH)
+        : anchorCanvasPt;
       const nx = clampAnchorCoord((localPt.x - bounds.minX) / Math.max(0.01, bounds.width));
       const ny = clampAnchorCoord((localPt.y - bounds.minY) / Math.max(0.01, bounds.height));
-      onUpdatePanel(drag.panelId, current => ({
+      onUpdatePanel(activeMove.panelId, current => ({
         ...current,
-        anchors: current.anchors.map(a => a.id === drag.anchorId ? { ...a, x: nx, y: ny } : a),
+        anchors: current.anchors.map(a => a.id === activeMove.anchorId ? { ...a, x: nx, y: ny } : a),
       }), false);
       return;
     }
@@ -1008,19 +1025,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       onMoveBubbleTail(drag.id, Math.min(0.99, Math.max(0.01, pt.x)), Math.min(0.99, Math.max(0.01, pt.y)), false);
       return;
     }
-    if (drag.kind === 'resize-panel-anchor-bubble') {
-      const nextW = Math.min(0.85, Math.max(0.1, Math.abs(pt.x - drag.cx) * 2));
-      const nextH = Math.min(0.6, Math.max(0.07, Math.abs(pt.y - drag.cy) * 2));
-      onUpdatePanel(drag.panelId, panel => ({
-        ...panel,
-        anchors: panel.anchors.map(a => a.id === drag.anchorId ? {
-          ...a,
-          bubbleWidth: Number(nextW.toFixed(3)),
-          bubbleHeight: Number(nextH.toFixed(3)),
-        } : a),
-      }), false);
-      return;
-    }
     if (drag.kind === 'move-text') {
       onMoveText(drag.id, Math.min(0.98, Math.max(0.02, pt.x - drag.dx)), Math.min(0.98, Math.max(0.02, pt.y - drag.dy)), false);
     }
@@ -1094,12 +1098,25 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       } else {
         onUpdatePanel(drag.panelId, panel => panel, true);
       }
+    } else if (drag.kind === 'move-anchor') {
+      if (drag.moved && event?.type === 'pointercancel') {
+        // 手势被系统打断：回滚到拖动前坐标并清空基线，不压入撤销栈
+        onUpdatePanel(drag.panelId, panel => ({
+          ...panel,
+          anchors: panel.anchors.map(a => a.id === drag.anchorId ? { ...a, x: drag.origAnchorX, y: drag.origAnchorY } : a),
+        }), false);
+        onCommitPanelEdit?.(drag.panelId, 'anchor');
+      } else if (drag.moved) {
+        if (onCommitPanelEdit) onCommitPanelEdit(drag.panelId, 'anchor');
+        else onUpdatePanel(drag.panelId, panel => panel, true);
+      } else if (onCommitPanelEdit) {
+        // 仅按下选中未移动：清空 pointerdown 记录的基线，不入撤销栈
+        onCommitPanelEdit(drag.panelId, 'anchor');
+      }
     } else if (
       drag.kind === 'rotate-panel'
       || drag.kind === 'gesture-panel'
       || drag.kind === 'pan-image'
-      || drag.kind === 'move-anchor'
-      || drag.kind === 'resize-panel-anchor-bubble'
     ) {
       onUpdatePanel(drag.panelId, panel => panel, true);
     } else if (drag.kind === 'move-bubble' || drag.kind === 'gesture-bubble') {
@@ -1169,50 +1186,25 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const stickerMap = useMemo(() => new Map(draft.stickers.map(s => [s.id, s])), [draft.stickers]);
   const imageLayerMap = useMemo(() => new Map((syncedDraft.imageLayers || []).map(img => [img.id, img])), [syncedDraft.imageLayers]);
 
-  // 选中气泡（正式矢量气泡 OR 可视化气泡锚点）用于画布上的 PS 上下文悬浮迷你工具条
+  // 选中气泡（正式矢量气泡）用于画布上的 PS 上下文悬浮迷你工具条
   const activeFloatingBubble = useMemo(() => {
     if (selection?.kind === 'bubble') {
       const b = bubbleMap.get(selection.id);
       if (b) {
         return {
-          mode: 'vector' as const,
           id: b.id,
           x: b.x,
           y: b.y,
-          width: b.width,
           height: b.height,
-          shape: b.shape,
           writingMode: b.writingMode,
-          hasTail: b.hasTail,
-          isCustomImage: Boolean(b.customImageUrl),
           fontSize: b.fontSize,
         };
       }
     }
-    if (selection?.kind === 'panel-anchor') {
-      const p = draft.panels.find(item => item.id === selection.panelId);
-      const a = p?.anchors.find(item => item.id === selection.id && item.kind === 'bubble');
-      if (p && a) {
-        const pb = getPanelBoundingBox(p.points, 1, 1);
-        return {
-          mode: 'panel-anchor' as const,
-          panelId: p.id,
-          id: a.id,
-          x: pb.minX + a.x * pb.width,
-          y: pb.minY + a.y * pb.height,
-          width: a.bubbleWidth ?? Math.min(0.45, Math.max(0.18, pb.width * 0.48)),
-          height: a.bubbleHeight ?? Math.min(0.32, Math.max(0.11, pb.height * 0.34)),
-          shape: (a.bubbleShape || 'soft') as ComicBubbleShape,
-          writingMode: a.bubbleWritingMode || 'vertical',
-          hasTail: true,
-          fontSize: a.bubbleFontSize ?? 19,
-        };
-      }
-    }
     return null;
-  }, [bubbleMap, draft.panels, selection]);
+  }, [bubbleMap, selection]);
 
-  // 所见即所得原地编辑目标定位（支持正式矢量气泡、自由文字、AI/手动气泡锚点）
+  // 所见即所得原地编辑目标定位（支持正式矢量气泡、自由文字）
   const inlineEditTarget = useMemo(() => {
     if (!inlineEdit) return null;
     if (inlineEdit.kind === 'bubble') {
@@ -1251,30 +1243,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         transparent: false,
       };
     }
-    if (inlineEdit.kind === 'panel-anchor-bubble') {
-      const p = draft.panels.find(item => item.id === inlineEdit.panelId);
-      const a = p?.anchors.find(item => item.id === inlineEdit.anchorId);
-      if (!p || !a) return null;
-      const pb = getPanelBoundingBox(p.points, 1, 1);
-      const w = a.bubbleWidth ?? Math.min(0.45, Math.max(0.18, pb.width * 0.48));
-      const h = a.bubbleHeight ?? Math.min(0.32, Math.max(0.11, pb.height * 0.34));
-      const writingMode = a.bubbleWritingMode || 'vertical';
-      const fontSize = computeAutoFitFontSize(inlineEdit.value || a.bubbleText || '', a.bubbleFontSize ?? 19, w * pageW * 0.68, h * pageH * 0.66, writingMode);
-      return {
-        x: pb.minX + a.x * pb.width,
-        y: pb.minY + a.y * pb.height,
-        width: w * 0.72,
-        height: h * 0.68,
-        fontFamily: resolveComicFont('comic-sans').cssFamily,
-        fontSize: Math.max(11, Math.round(fontSize * zoom)),
-        color: '#111827',
-        writingMode,
-        rotation: 0,
-        transparent: true,
-      };
-    }
     return null;
-  }, [bubbleMap, draft.panels, inlineEdit, pageH, pageW, textMap, zoom]);
+  }, [bubbleMap, inlineEdit, pageH, pageW, textMap, zoom]);
 
   return (
     <div
@@ -1900,109 +1870,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 return null;
               })}
 
-              {draft.creationMode === 'manual' && selectedPanel && (
-                <g>
-                  {selectedPanel.anchors.filter(a => a.enabled && a.kind === 'bubble').map(anchor => {
-                    const pb = getPanelBoundingBox(selectedPanel.points, 1, 1);
-                    const ax = pb.minX + anchor.x * pb.width;
-                    const ay = pb.minY + anchor.y * pb.height;
-                    const cx = ax * pageW;
-                    const cy = ay * pageH;
-                    const normW = anchor.bubbleWidth ?? Math.min(0.45, Math.max(0.18, pb.width * 0.48));
-                    const normH = anchor.bubbleHeight ?? Math.min(0.32, Math.max(0.11, pb.height * 0.34));
-                    const rx = (normW * pageW) / 2;
-                    const ry = (normH * pageH) / 2;
-                    const shape = (anchor.bubbleShape || 'soft') as ComicBubbleShape;
-                    const writingMode = anchor.bubbleWritingMode || 'vertical';
-                    const isSelected = selection?.kind === 'panel-anchor' && selection.panelId === selectedPanel.id && selection.id === anchor.id;
-                    const isEditing = inlineEdit?.kind === 'panel-anchor-bubble' && inlineEdit.panelId === selectedPanel.id && inlineEdit.anchorId === anchor.id;
-                    const model = buildComicBubbleRenderModel(cx, cy, rx, ry, shape, `panel-anchor-${anchor.id}`);
-                    const textVal = anchor.bubbleText?.trim() || '';
-                    const fittedSize = computeAutoFitFontSize(textVal || '双击输入台词', anchor.bubbleFontSize ?? 19, rx * 1.5, ry * 1.5, writingMode);
-                    return (
-                      <g
-                        key={`vis-panel-bubble-${anchor.id}`}
-                        opacity={0.88}
-                        className="pointer-events-auto cursor-move"
-                        onDoubleClick={event => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          onSelect({ kind: 'panel-anchor', panelId: selectedPanel.id, id: anchor.id });
-                          openInlineEdit({ kind: 'panel-anchor-bubble', panelId: selectedPanel.id, anchorId: anchor.id, value: anchor.bubbleText || '' });
-                        }}
-                        onPointerDown={event => {
-                          if (isPanningMode || activeTool !== 'select') return;
-                          event.stopPropagation();
-                          onSelect({ kind: 'panel-anchor', panelId: selectedPanel.id, id: anchor.id });
-                          if (event.detail >= 2 || checkDoubleTap(`panel-anchor:${selectedPanel.id}:${anchor.id}`, event.clientX, event.clientY)) {
-                            event.preventDefault();
-                            openInlineEdit({ kind: 'panel-anchor-bubble', panelId: selectedPanel.id, anchorId: anchor.id, value: anchor.bubbleText || '' });
-                            return;
-                          }
-                          setDrag({ kind: 'move-anchor', panelId: selectedPanel.id, anchorId: anchor.id });
-                        }}
-                      >
-                        <path
-                          d={model.bodyPath}
-                          fill="rgba(255, 251, 235, 0.94)"
-                          stroke={isSelected ? 'var(--color-indigo-500, #6366f1)' : '#d97706'}
-                          strokeWidth={isSelected ? 3.5 : 2.5}
-                          strokeDasharray="8 5"
-                          strokeLinejoin="round"
-                        />
-                        {!isEditing && (
-                          <foreignObject x={cx - rx * 0.78} y={cy - ry * 0.78} width={rx * 1.56} height={ry * 1.56}>
-                            <div
-                              style={{
-                                width: '100%',
-                                height: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                textAlign: 'center',
-                                color: textVal ? '#111827' : '#78350f',
-                                fontSize: `${fittedSize}px`,
-                                fontWeight: 700,
-                                lineHeight: 1.22,
-                                writingMode: writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
-                                wordBreak: 'break-word',
-                                overflow: 'hidden',
-                                userSelect: 'none',
-                              }}
-                            >
-                              {textVal || t('台词')}
-                            </div>
-                          </foreignObject>
-                        )}
-                        <rect x={cx - rx} y={cy - ry - 26} width={76} height={24} rx={5} fill={isSelected ? 'var(--color-indigo-500, #6366f1)' : '#d97706'} />
-                        <text x={cx - rx + 38} y={cy - ry - 14} textAnchor="middle" dominantBaseline="central" fontSize={13} fontWeight={700} fill="#ffffff">
-                          {t('气泡预演')}
-                        </text>
-                        {isSelected && (
-                          <rect
-                            x={cx + rx - handleSize / 2}
-                            y={cy + ry - handleSize / 2}
-                            width={handleSize}
-                            height={handleSize}
-                            rx={2 * invZ}
-                            fill="#ffffff"
-                            stroke="var(--color-indigo-500, #6366f1)"
-                            strokeWidth={1.5}
-                            vectorEffect="non-scaling-stroke"
-                            className="cursor-nwse-resize"
-                            onPointerDown={event => {
-                              event.stopPropagation();
-                              stageRef.current?.setPointerCapture?.(event.pointerId);
-                              setDrag({ kind: 'resize-panel-anchor-bubble', panelId: selectedPanel.id, anchorId: anchor.id, cx: ax, cy: ay });
-                            }}
-                          />
-                        )}
-                      </g>
-                    );
-                  })}
-                </g>
-              )}
-
               {/* 页边距安全框虚线辅助线（仅画布编辑态可见，不进入导出） */}
               {showMarginGuides && (resolvedMargins.marginX > 0.001 || resolvedMargins.marginY > 0.001) && (
                 <rect
@@ -2222,33 +2089,77 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               );
               return (
                 <div className="pointer-events-none absolute inset-0 z-20">
-                  {selectedPanel.anchors.filter(a => a.enabled && a.kind !== 'bubble').map((anchor, idx) => {
-                    const localPt = {
-                      x: normBounds.minX + anchor.x * normBounds.width,
-                      y: normBounds.minY + anchor.y * normBounds.height,
-                    };
-                    const rotated = rotatePointAround(localPt, center, selectedPanel.rotation, aspect);
-                    const colorClass = anchor.kind === 'character' ? 'bg-blue-600'
-                      : anchor.kind === 'scene' ? 'bg-emerald-600'
-                        : 'bg-purple-600';
-                    return (
-                      <button
-                        key={anchor.id}
-                        type="button"
-                        aria-label={t('画布定位点 {0}', [anchor.label])}
-                        title={`${anchor.label} (${anchor.x.toFixed(2)}, ${anchor.y.toFixed(2)})`}
-                        onPointerDown={event => {
-                          event.stopPropagation();
-                          stageRef.current?.setPointerCapture?.(event.pointerId);
-                          setDrag({ kind: 'move-anchor', panelId: selectedPanel.id, anchorId: anchor.id });
-                        }}
-                        style={{ left: `${rotated.x * 100}%`, top: `${rotated.y * 100}%` }}
-                        className={`pointer-events-auto absolute flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-grab items-center justify-center rounded-full border-2 border-white text-meta font-bold text-white shadow-md hover:scale-110 ${colorClass}`}
-                      >
-                        {idx + 1}
-                      </button>
-                    );
-                  })}
+                  {selectedPanel.anchors
+                    .map((anchor, idx) => ({ anchor, number: idx + 1 }))
+                    .filter(({ anchor }) => anchor.enabled && (anchor.kind !== 'bubble' || draft.dialogueMode === 'ai-bubble'))
+                    .map(({ anchor, number }) => {
+                      const localPt = {
+                        x: normBounds.minX + anchor.x * normBounds.width,
+                        y: normBounds.minY + anchor.y * normBounds.height,
+                      };
+                      const rotated = rotatePointAround(localPt, center, selectedPanel.rotation, aspect);
+                      const isSelected = selection?.kind === 'panel-anchor' && selection.panelId === selectedPanel.id && selection.id === anchor.id;
+                      const meta = ANCHOR_META[anchor.kind];
+                      const KindIcon = meta.icon;
+                      const caption = getComicAnchorCanvasCaption(anchor, number, t);
+                      const labelAbove = rotated.y > 0.88;
+                      return (
+                        <button
+                          key={anchor.id}
+                          type="button"
+                          data-anchor-kind={anchor.kind}
+                          data-anchor-index={number}
+                          data-selected={isSelected ? 'true' : undefined}
+                          aria-label={`${t('画布定位点')} ${anchor.label?.trim() || caption}`}
+                          aria-pressed={isSelected}
+                          title={`${number}. ${caption} (${anchor.x.toFixed(2)}, ${anchor.y.toFixed(2)})`}
+                          onPointerDown={event => {
+                            if (isPanningMode || event.button !== 0) return;
+                            event.stopPropagation();
+                            onSelect({ kind: 'panel-anchor', panelId: selectedPanel.id, id: anchor.id });
+                            const pointerStart = toNormalizedPoint(event.clientX, event.clientY);
+                            onBeginPanelDrag?.();
+                            stageRef.current?.setPointerCapture?.(event.pointerId);
+                            setDrag({
+                              kind: 'move-anchor',
+                              panelId: selectedPanel.id,
+                              anchorId: anchor.id,
+                              startClientX: event.clientX,
+                              startClientY: event.clientY,
+                              grabOffsetX: rotated.x - pointerStart.x,
+                              grabOffsetY: rotated.y - pointerStart.y,
+                              origAnchorX: anchor.x,
+                              origAnchorY: anchor.y,
+                              moved: false,
+                            });
+                          }}
+                          onKeyDown={event => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              onSelect({ kind: 'panel-anchor', panelId: selectedPanel.id, id: anchor.id });
+                            }
+                          }}
+                          style={{ left: `${rotated.x * 100}%`, top: `${rotated.y * 100}%`, transform: 'translate(-50%, -50%)' }}
+                          className="pointer-events-auto absolute h-6 w-6 cursor-grab rounded-full p-0"
+                        >
+                          <span
+                            className={`w-6 h-6 rounded-full border-2 border-white shadow-md flex items-center justify-center text-white transition-transform ${meta.pinClass} ${
+                              isSelected ? 'ring-2 ring-offset-1 ring-slate-900/80 dark:ring-white scale-110' : ''
+                            }`}
+                          >
+                            <KindIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                          </span>
+                          <span
+                            className={`absolute left-1/2 -translate-x-1/2 ${labelAbove ? 'bottom-full mb-1' : 'top-full mt-1'} px-1.5 py-0.5 rounded-full text-[11px] leading-tight font-medium whitespace-nowrap max-w-[108px] flex items-center gap-1 shadow-sm pointer-events-auto ${
+                              isSelected ? 'bg-slate-900 text-white ring-1 ring-white/80' : 'bg-slate-900/80 text-white/95'
+                            }`}
+                          >
+                            <span className="font-bold shrink-0">{number}</span>
+                            <span className="truncate">{caption}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
 
                   {selectedPanel.points.map((vertex, idx) => {
                     const next = selectedPanel.points[(idx + 1) % selectedPanel.points.length];
@@ -2366,9 +2277,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 onUpdateBubble={onUpdateBubble}
                 onDuplicateBubble={onDuplicateBubble}
                 onDeleteBubble={onDeleteBubble}
-                onUpdatePanel={onUpdatePanel}
-                onSelectPanel={panelId => onSelect({ kind: 'panel', id: panelId })}
-                onConvertAnchorBubbleToVector={onConvertAnchorBubbleToVector}
               />
             )}
 

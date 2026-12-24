@@ -1,4 +1,8 @@
 ## 2026-12-24
+- v1.289.124 统一漫画分镜定位点为点状坐标锚点，移除气泡虚线预演框、「+ 场景」入口与死图例（`components/comic/ComicCanvas.tsx`、`ComicCanvasFloatingToolbars.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicStudio.tsx`、`scripts/agent-tools-library.mjs`、`services/comic/comicStoryboardAgent.mjs`）：
+  - **统一点状坐标锚点**：气泡定位点不再以可缩放的虚线椭圆「气泡预演」或独立悬浮条展示，与角色统一为「颜色 + 类型图标 + 与右侧 1:1 对应序号 + 短名/台词胶囊」点状标记；支持画格旋转换算、偏移防跳变拖拽、空格平移保护、单步撤销恢复与点击同步展开右侧卡片。
+  - **入口与图例收敛**：分镜区标题收敛为「定位点」，移除「+ 场景」新增入口与失效的 `● 叠框` 图例（整格环境统一写进「画面」描述，Agent `add_comic_anchor` 同步收敛为 `character | bubble`）；旧草稿中的 `scene` / `inset` 锚点保持展示、编辑、删除与生图兼容。
+  - **后期模式干净隔离**：「后期加气泡」模式下画布不再渲染生图已忽略的旧气泡锚点，右侧保留淡化展示与「后期模式忽略」标识，支持一键转为可编辑气泡或删除。
 - v1.289.123 全面重构漫画右侧操作台 UI 布局与视觉体系，对齐全站主题材质与设计语言（`components/themeDetails.css`、`TagAutocompleteTextarea.tsx`、`components/comic/ComicInspector*.tsx`、`ComicReferenceField.tsx`、`ComicCanvasFloatingToolbars.tsx`、`ComicStudio.tsx`、`ComicBookSpecModal.tsx`、`ComicBookshelfModal.tsx`、`ComicTemplateManagerModal.tsx`）：
   - **全站设计语言统一**：右侧操作台接入 `.comic-inspector` 贴边直板与主题材质契约（玻璃去盒、统一 `data-appearance="control"` 尺度与圆角、`--nai-accent` 激活态与滑块），清理硬编码靛蓝，并为漫画弹窗补齐 `operation-dialog`；顶栏 `SegmentedControl size="md"` 与内部 `size="sm"` 拉开主次，统一 `ChevronRight` 折叠语法。
   - **设定与分镜减噪**：漫画窄栏提示词翻译区默认折叠为单行摘要（含非画风词警示），展开后多行单层顺滑滚动，消除三层滚轮互吞；分镜页格号条降为 `h-8` 轻编号行并固定末尾 `+` 按钮，移除 112px 迷你舞台并将角色/场景/气泡锚点合并为原地展开手风琴，负面词默认折叠。

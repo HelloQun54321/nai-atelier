@@ -191,6 +191,19 @@ const polygonBounds = (points: readonly ComicPoint[]): CarveRectBounds => {
   return { minX, maxX, minY, maxY };
 };
 
+const hasSameDraftAnchorCoords = (a: ComicPageDraft, b: ComicPageDraft): boolean => {
+  if (a.panels.length !== b.panels.length) return false;
+  return a.panels.every((panel, index) => {
+    const other = b.panels[index];
+    if (!other || panel.id !== other.id) return false;
+    if (panel.anchors.length !== other.anchors.length) return false;
+    return panel.anchors.every((anchor, i) => {
+      const next = other.anchors[i];
+      return Boolean(next) && anchor.id === next.id && anchor.x === next.x && anchor.y === next.y;
+    });
+  });
+};
+
 const hasSameDraftPanelGeometry = (a: ComicPageDraft, b: ComicPageDraft): boolean => {
   if (a.creationMode !== b.creationMode) return false;
   if (a.panels.length !== b.panels.length) return false;
@@ -759,12 +772,16 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, []);
 
   // 拖拽前基线 → 松手后最终草稿原子提交为单条撤销记录，副作用与 applyDraftChange 对齐
-  const commitBaselineEdit = useCallback((baseline: ComicPageDraft | null, nextDraft: ComicPageDraft) => {
+  const commitBaselineEdit = useCallback((
+    baseline: ComicPageDraft | null,
+    nextDraft: ComicPageDraft,
+    hasSameState: (a: ComicPageDraft, b: ComicPageDraft) => boolean = hasSameDraftPanelGeometry,
+  ) => {
     if (!baseline) {
-      applyDraftChange(current => (hasSameDraftPanelGeometry(current, nextDraft) ? current : nextDraft), true);
+      applyDraftChange(current => (hasSameState(current, nextDraft) ? current : nextDraft), true);
       return;
     }
-    if (hasSameDraftPanelGeometry(baseline, nextDraft)) return;
+    if (hasSameState(baseline, nextDraft)) return;
     const current = draftRef.current;
     const synced = nextDraft === current ? current : syncComicLayerStack(nextDraft);
     dirtyBeforeServerLoadRef.current = true;
@@ -968,10 +985,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [applyDraftChange, comicPrefs, createCleanPanel, drawPanelAsOverlay, notify]);
 
   // 已有画格松手提交：按全局格间距自动避让兄弟格，并把「拖拽前基线 → 最终草稿」压成一条撤销记录
-  const handleCommitPanelEdit = useCallback((panelId: string) => {
+  const handleCommitPanelEdit = useCallback((panelId: string, changeKind: 'geometry' | 'anchor' = 'geometry') => {
     const baseline = dragBaselineDraftRef.current;
     dragBaselineDraftRef.current = null;
     const current = draftRef.current;
+    if (changeKind === 'anchor') {
+      commitBaselineEdit(baseline, current, hasSameDraftAnchorCoords);
+      return;
+    }
     let nextDraft = current;
     const activePanel = current.panels.find(p => p.id === panelId);
     if (comicPrefs.autoAvoidPanels && activePanel && !activePanel.inset && !activePanel.locked) {
@@ -1911,8 +1932,16 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const anchor = panel?.anchors.find(a => a.id === target.anchorId);
     if (!panel || !anchor) return;
     const pb = getPanelBoundingBox(panel.points, 1, 1);
-    const x = pb.minX + anchor.x * pb.width;
-    const y = pb.minY + anchor.y * pb.height;
+    const localAnchorPt = {
+      x: pb.minX + anchor.x * pb.width,
+      y: pb.minY + anchor.y * pb.height,
+    };
+    // 与画布一致：旋转画格上的锚点需绕面板中心旋转后再作为转换结果坐标
+    const displayAnchorPt = panel.rotation
+      ? rotatePointAround(localAnchorPt, { x: pb.cx, y: pb.cy }, panel.rotation, draft.width / draft.height)
+      : localAnchorPt;
+    const x = displayAnchorPt.x;
+    const y = displayAnchorPt.y;
     if (draft.dialogueMode === 'ai-bubble') {
       const createdText: ComicTextItem = {
         id: createUuid(),
@@ -3334,11 +3363,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useAgentCommand({
     name: 'add_comic_anchor',
     label: '新增漫画角色或定位点',
-    description: '直接向当前漫画页（AI 整页或当前手动分镜格）添加一个角色／场景／气泡定位点并选中，无需点击页面按钮或搜索框。',
+    description: '直接向当前漫画页（AI 整页或当前手动分镜格）添加一个角色／气泡定位点并选中，无需点击页面按钮或搜索框。',
     parameters: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['character', 'scene', 'bubble'], description: '定位点类型，默认 character' },
+        kind: { type: 'string', enum: ['character', 'bubble'], description: '定位点类型，默认 character' },
         label: { type: 'string', description: '定位点显示名称，例如角色名' },
         prompt: { type: 'string', description: '该定位点的英文提示词' },
         negativePrompt: { type: 'string', description: '可选负面提示词' },
@@ -3352,8 +3381,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     execute: (args) => {
       const currentDraft = latestComicDraftRef.current;
       const currentSelection = latestComicSelectionRef.current;
-      const kind = args.kind === 'scene' || args.kind === 'bubble' ? args.kind : 'character';
-      const defaultPrefix = kind === 'character' ? '角色' : kind === 'bubble' ? '气泡' : '场景';
+      const rawKind = typeof args.kind === 'string' ? args.kind.trim() : '';
+      if (rawKind && rawKind !== 'character' && rawKind !== 'bubble') {
+        throw new Error(`不支持的定位点类型「${rawKind}」：仅支持 character 或 bubble；环境/场景描述请直接写入分镜格 prompt`);
+      }
+      const kind = rawKind === 'bubble' ? 'bubble' : 'character';
+      const defaultPrefix = kind === 'character' ? '角色' : '气泡';
       
       const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
       if (!panel) throw new Error('当前没有可添加定位点的分镜格');
@@ -3444,6 +3477,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           panels: currentDraft.panels.map(item => item.id === panel.id ? { ...item, anchors: item.anchors.filter(a => a.id !== hit.anchor.id) } : item),
         };
         handleUpdatePanel(panel.id, cur => ({ ...cur, anchors: cur.anchors.filter(item => item.id !== hit.anchor.id) }), true);
+        if (currentSelection?.kind === 'panel-anchor' && currentSelection.panelId === panel.id && currentSelection.id === hit.anchor.id) {
+          const nextSelection: ComicSelection = { kind: 'panel', id: panel.id };
+          latestComicSelectionRef.current = nextSelection;
+          setSelection(nextSelection);
+        }
         return { ok: true, panelId: panel.id, removedId: hit.anchor.id };
       }
       const nextAnchor = patchAnchor(hit.anchor);
@@ -3644,9 +3682,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               ...cur,
               texts: cur.texts.map(item => item.id === id ? { ...item, text } : item),
             }), commit)}
-            onConvertAnchorBubbleToVector={source => {
-              if (source.kind === 'panel-anchor') handleConvertSingleAnchorBubbleToVector(source);
-            }}
           />
 
           {isMobileViewport && (

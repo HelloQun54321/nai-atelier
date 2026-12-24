@@ -31,6 +31,7 @@ import {
 import { saveComicDraft } from '../../services/comic/comicStorage';
 import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
 import type { PromptChain } from '../../types';
+import type { ComicAnchor, ComicPageDraft } from '../../services/comic/comicTypes';
 
 const mockChains: PromptChain[] = [
   {
@@ -92,6 +93,30 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     );
     render(strict ? <React.StrictMode>{tree}</React.StrictMode> : tree);
     return { notify };
+  };
+
+  const makeLegacyAnchor = (
+    overrides: Partial<ComicAnchor> & Pick<ComicAnchor, 'id' | 'kind' | 'label'>,
+  ): ComicAnchor => ({
+    prompt: '',
+    negativePrompt: '',
+    x: 0.5,
+    y: 0.4,
+    enabled: true,
+    ...overrides,
+  });
+
+  const renderWithDraftPage = async (page: ComicPageDraft, bookId = 'book-legacy-1') => {
+    const book = createComicBook('旧草稿测试', [page], { id: bookId });
+    book.revision = 1;
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [book], syncedToServer: false });
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async bookArg => ({ ok: true, book: bookArg, syncedToServer: true }));
+    const utils = renderStudio();
+    await waitFor(async () => {
+      const pageInfo = await executeAgentCommand('read_comic_page', {}, true) as { pageId: string };
+      expect(pageInfo.pageId).toBe(page.id);
+    });
+    return utils;
   };
 
   it('switches P02 to P01 and preserves edits during a rapid round trip', async () => {
@@ -285,7 +310,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     // 复用 Atelier 提示词框外操作（提示词为空时不渲染 Tag 单元区与翻译栏）
     expect(screen.getByTitle('复制本格画面描述')).toBeTruthy();
 
-    // 通过「+ 角色」统一选择面板从角色库加入角色锚点并追加「+ 场景/道具」点，且画布锚点落在第 1 格高度内
+    // 通过「+ 角色」统一选择面板从角色库加入角色锚点，可继续「+ 角色」新建第二个定位点，且画布锚点落在第 1 格高度内
     fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
     fireEvent.click(screen.getByRole('button', { name: /银发女主/ }));
     expect(screen.getByText('已用 1 / 建议 12')).toBeTruthy();
@@ -300,7 +325,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(pinTopPercent).toBeGreaterThan(5);
     expect(pinTopPercent).toBeLessThan(30);
 
-    fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '直接新建角色定位' }));
     expect(screen.getByText('已用 2 / 建议 12')).toBeTruthy();
 
     // 点击格号条切换到第 2 格，只展示「第 2 格」标题文本且不再有可编辑格名输入框；Delete 键删除，撤销恢复
@@ -532,7 +558,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect((await readPage()).bubbles).toHaveLength(1);
   });
 
-  it('renders live WYSIWYG bubble anchor with floating toolbar and keeps canvas free of floating options/drawer', () => {
+  it('renders ai-bubble anchors as point pins synced with inspector cards and converts to post text from the card', async () => {
     renderStudio();
 
     // 顶层气泡方式切 AI 出气泡，进入步骤 2「分镜」选中画格后添加气泡定位点
@@ -540,31 +566,244 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     fireEvent.click(screen.getByRole('button', { name: '添加气泡定位' }));
-    expect(screen.getByText('气泡预演')).toBeTruthy();
-    const anchorFloatingBar = screen.getByRole('toolbar', { name: '气泡快捷编辑条' });
-    // 分镜气泡定位点同样保留横/竖排与字号 A-/A+；复制仅限正式矢量气泡
-    expect(within(anchorFloatingBar).getByRole('button', { name: '切换横排竖排' })).toBeTruthy();
-    expect(within(anchorFloatingBar).getByRole('button', { name: '缩小字号' })).toBeTruthy();
-    expect(within(anchorFloatingBar).getByRole('button', { name: '放大字号' })).toBeTruthy();
-    expect(within(anchorFloatingBar).queryByRole('button', { name: '复制气泡' })).toBeNull();
 
-    // 双击画布上的气泡必须立刻弹出原地编辑文本框
-    fireEvent.doubleClick(screen.getByText('台词'));
-    const inlineBox = screen.getByRole('textbox', { name: '原地编辑文字' }) as HTMLTextAreaElement;
-    fireEvent.change(inlineBox, { target: { value: '原地改词成功' } });
-    fireEvent.keyDown(inlineBox, { key: 'Enter', ctrlKey: true });
-    expect(screen.getByText('原地改词成功')).toBeTruthy();
-
-    // 一键转为后期文字：不再生成前端矢量气泡，而是创建独立文字并自动切到步骤 3「后期」
-    fireEvent.click(within(screen.getByRole('toolbar', { name: '气泡快捷编辑条' })).getByRole('button', { name: '转为后期文字' }));
-    expect(screen.getByText('独立文字')).toBeTruthy();
-    expect(screen.queryByText('当前对白气泡')).toBeNull();
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    const bubblePins = Array.from(stage.querySelectorAll<HTMLButtonElement>('button[data-anchor-kind="bubble"]'));
+    expect(bubblePins).toHaveLength(1);
+    expect(bubblePins[0].getAttribute('data-anchor-index')).toBe('1');
+    // 点状锚点取代虚线气泡预演，选中后也不弹气泡快捷编辑条
+    expect(screen.queryByText('气泡预演')).toBeNull();
     expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
 
-    // 画布不再渲染工具选项浮动条与右上浮动图层抽屉
-    expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '更多画布工具' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'PS 图层面板' })).toBeNull();
+    // 再添加一个角色锚点，画布点状锚点与右侧折叠卡片 1-based 序号 1:1 对齐
+    fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '直接新建角色定位' }));
+    expect(
+      Array.from(stage.querySelectorAll<HTMLButtonElement>('button[data-anchor-kind]'))
+        .map(pin => [pin.getAttribute('data-anchor-kind'), pin.getAttribute('data-anchor-index')]),
+    ).toEqual([
+      ['bubble', '1'],
+      ['character', '2'],
+    ]);
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：气泡定位 1' })[0].getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 2：角色定位 1' })[0].getAttribute('aria-expanded')).toBe('true');
+
+    // 点击画布任意锚点：同步选中并展开右侧对应折叠卡片
+    const pinsAfterAdd = Array.from(stage.querySelectorAll<HTMLButtonElement>('button[data-anchor-kind]'));
+    fireEvent(pinsAfterAdd[0], new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 160, clientY: 140 }));
+    fireEvent.pointerUp(stage, { button: 0, clientX: 160, clientY: 140 });
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：气泡定位 1' })[0].getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 2：角色定位 1' })[0].getAttribute('aria-expanded')).toBe('false');
+    await waitFor(async () => {
+      const info = await executeAgentCommand('read_comic_page', {}, true) as {
+        selection: { kind: string; panelId?: string } | null;
+        panels: Array<{ id: string }>;
+      };
+      expect(info.selection).toMatchObject({ kind: 'panel-anchor', panelId: info.panels[0].id });
+    });
+
+    fireEvent(pinsAfterAdd[1], new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 180, clientY: 170 }));
+    fireEvent.pointerUp(stage, { button: 0, clientX: 180, clientY: 170 });
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 2：角色定位 1' })[0].getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：气泡定位 1' })[0].getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent(pinsAfterAdd[0], new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 160, clientY: 140 }));
+    fireEvent.pointerUp(stage, { button: 0, clientX: 160, clientY: 140 });
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：气泡定位 1' })[0].getAttribute('aria-expanded')).toBe('true');
+    expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
+
+    // 通过右侧折叠卡片编辑气泡台词并转为后期文字，自动切到步骤 3「后期」
+    const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
+    fireEvent.change(within(inspectorAside).getByPlaceholderText('留空 = AI 画空泡；填词 = AI 直出文字'), { target: { value: '右卡改词成功' } });
+    fireEvent.click(within(inspectorAside).getByRole('button', { name: '转为后期文字' }));
+    expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
+    expect(within(inspectorAside).getByText('独立文字')).toBeTruthy();
+    const afterConvert = await executeAgentCommand('read_comic_page', {}, true) as {
+      texts: Array<{ text: string }>;
+      selection: { kind: string } | null;
+    };
+    expect(afterConvert.texts.map(item => item.text)).toContain('右卡改词成功');
+    expect(afterConvert.selection).toMatchObject({ kind: 'text' });
+    expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
+
+    // 切回分镜选中第 1 格：气泡锚点已移除，剩余角色锚点与右侧列表同步重排为 1 号
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    expect(stage.querySelectorAll('button[data-anchor-kind="bubble"]')).toHaveLength(0);
+    expect(
+      Array.from(stage.querySelectorAll<HTMLButtonElement>('button[data-anchor-kind]'))
+        .map(pin => [pin.getAttribute('data-anchor-kind'), pin.getAttribute('data-anchor-index')]),
+    ).toEqual([
+      ['character', '1'],
+    ]);
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：角色定位 1' })[0]).toBeTruthy();
+  });
+
+  it('ignores space panning and non-left clicks on canvas anchors, and undoes a completed anchor drag in one step', async () => {
+    const page = createInitialComicDraft();
+    page.panels[0].anchors = [
+      makeLegacyAnchor({ id: 'drag-anchor', kind: 'character', label: '拖拽角色', x: 0.5, y: 0.4 }),
+    ];
+    await renderWithDraftPage(page);
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' }) as HTMLElement;
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 1000, width: 1000, height: 1000, toJSON: () => ({}),
+    });
+    const readAnchor = async () => {
+      const listed = await executeAgentCommand('list_comic_anchors', {}, true) as {
+        anchors: Array<{ id?: string; x: number; y: number }>;
+      };
+      return listed.anchors[0];
+    };
+    const original = await readAnchor();
+
+    // 空格平移期间左键按在锚点上只平移视口，不误拖锚点
+    fireEvent.keyDown(window, { code: 'Space' });
+    fireEvent(stage.querySelector<HTMLButtonElement>('button[data-anchor-kind="character"]')!, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 160, clientY: 150 }));
+    fireEvent(stage, new MouseEvent('pointermove', { bubbles: true, button: 0, clientX: 240, clientY: 210 }));
+    fireEvent(stage, new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 240, clientY: 210 }));
+    fireEvent.keyUp(window, { code: 'Space' });
+    expect((await readAnchor()).x).toBeCloseTo(original.x, 5);
+    expect((await readAnchor()).y).toBeCloseTo(original.y, 5);
+
+    // 非左键点击锚点不进入拖拽
+    fireEvent(stage.querySelector<HTMLButtonElement>('button[data-anchor-kind="character"]')!, new MouseEvent('pointerdown', { bubbles: true, button: 2, clientX: 160, clientY: 150 }));
+    fireEvent(stage, new MouseEvent('pointermove', { bubbles: true, button: 2, clientX: 240, clientY: 210 }));
+    fireEvent(stage, new MouseEvent('pointerup', { bubbles: true, button: 2, clientX: 240, clientY: 210 }));
+    expect((await readAnchor()).x).toBeCloseTo(original.x, 5);
+    expect((await readAnchor()).y).toBeCloseTo(original.y, 5);
+
+    // 从锚点标签偏移处拖动零跳变：横向位移生效、纵向保持不瞬移；pointercancel 回滚且不进撤销栈
+    fireEvent(stage.querySelector<HTMLButtonElement>('button[data-anchor-kind="character"]')!, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 200, clientY: 250 }));
+    fireEvent(stage, new MouseEvent('pointermove', { bubbles: true, button: 0, clientX: 300, clientY: 250 }));
+    const offsetDragged = await readAnchor();
+    expect(offsetDragged.x).not.toBeCloseTo(original.x, 4);
+    expect(offsetDragged.y).toBeCloseTo(original.y, 5);
+    fireEvent(stage, new MouseEvent('pointercancel', { bubbles: true, button: 0, clientX: 300, clientY: 250 }));
+    const canceled = await readAnchor();
+    expect(canceled.x).toBeCloseTo(original.x, 5);
+    expect(canceled.y).toBeCloseTo(original.y, 5);
+
+    // 正常左键拖动后，一次 Ctrl+Z 精准回到拖动前坐标
+    fireEvent(stage.querySelector<HTMLButtonElement>('button[data-anchor-kind="character"]')!, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 200, clientY: 200 }));
+    fireEvent(stage, new MouseEvent('pointermove', { bubbles: true, button: 0, clientX: 260, clientY: 240 }));
+    fireEvent(stage, new MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 260, clientY: 240 }));
+    const dragged = await readAnchor();
+    expect(dragged.x).not.toBeCloseTo(original.x, 4);
+    expect(dragged.y).not.toBeCloseTo(original.y, 4);
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    const undone = await readAnchor();
+    expect(undone.x).toBeCloseTo(original.x, 5);
+    expect(undone.y).toBeCloseTo(original.y, 5);
+  });
+
+  it('rejects add_comic_anchor with an unsupported kind instead of silently creating a character anchor', async () => {
+    renderStudio();
+    await expect(
+      executeAgentCommand('add_comic_anchor', { kind: 'scene', label: '走廊', prompt: 'school hallway', x: 0.5, y: 0.5 }, false),
+    ).rejects.toThrow(/不支持的定位点类型「scene」.*character 或 bubble/);
+    const listed = await executeAgentCommand('list_comic_anchors', {}, true) as { anchors: unknown[] };
+    expect(listed.anchors).toHaveLength(0);
+  });
+
+  it('keeps canvas anchor indexes aligned with the inspector 1-based list when earlier anchors are disabled', async () => {
+    const page = createInitialComicDraft();
+    page.panels[0].anchors = [
+      makeLegacyAnchor({ id: 'a-disabled', kind: 'character', label: '停用角色', enabled: false, x: 0.3, y: 0.4 }),
+      makeLegacyAnchor({ id: 'a-visible', kind: 'character', label: '启用角色', x: 0.6, y: 0.4 }),
+      makeLegacyAnchor({ id: 'a-scene', kind: 'scene', label: '走廊背景', x: 0.5, y: 0.6 }),
+    ];
+    await renderWithDraftPage(page);
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    const pins = Array.from(stage.querySelectorAll<HTMLButtonElement>('button[data-anchor-kind]'));
+    expect(pins.map(pin => [pin.getAttribute('data-anchor-kind'), pin.getAttribute('data-anchor-index')])).toEqual([
+      ['character', '2'],
+      ['scene', '3'],
+    ]);
+    expect(pins[0].getAttribute('aria-label')).toBe('画布定位点 启用角色');
+    expect(pins[1].getAttribute('aria-label')).toBe('画布定位点 走廊背景');
+    // 前置禁用锚点仍占用右侧列表 1 号位，画布可见锚点不因过滤重新从 1 编号
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：停用角色' })[0]).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 2：启用角色' })[0]).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 3：走廊背景' })[0]).toBeTruthy();
+  });
+
+  it('hides legacy bubble anchors on the canvas in clean-vector mode while keeping them convertible or deletable in the inspector', async () => {
+    const page = createInitialComicDraft();
+    page.dialogueMode = 'clean-vector';
+    page.panels[0].anchors = [
+      makeLegacyAnchor({ id: 'legacy-bubble-1', kind: 'bubble', label: '旧气泡甲', bubbleText: '旧台词甲', x: 0.25, y: 0.2 }),
+      makeLegacyAnchor({ id: 'legacy-bubble-2', kind: 'bubble', label: '旧气泡乙', bubbleText: '旧台词乙', x: 0.75, y: 0.22 }),
+    ];
+    await renderWithDraftPage(page);
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    // clean-vector 模式画布隐藏历史气泡锚点
+    expect(stage.querySelectorAll('button[data-anchor-kind="bubble"]')).toHaveLength(0);
+    // 右侧列表保留展示并标记「后期模式忽略」
+    expect(screen.getAllByText('后期模式忽略')).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：旧气泡甲' })[0]).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 2：旧气泡乙' })[0]).toBeTruthy();
+
+    // 历史气泡锚点仍可直接删除
+    fireEvent.click(screen.getByRole('button', { name: '删除定位点 2：旧气泡乙' }));
+    expect(screen.getAllByText('后期模式忽略')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '展开或收起定位点 2：旧气泡乙' })).toBeNull();
+
+    // 展开剩余卡片并转为正式可编辑气泡
+    fireEvent.click(screen.getAllByRole('button', { name: '展开或收起定位点 1：旧气泡甲' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '转为可编辑气泡' }));
+    expect(screen.queryByText('后期模式忽略')).toBeNull();
+    const pageAfter = await executeAgentCommand('read_comic_page', {}, true) as {
+      bubbles: Array<{ text: string }>;
+      selection: { kind: string } | null;
+    };
+    expect(pageAfter.bubbles.map(bubble => bubble.text)).toEqual(['旧台词甲']);
+    expect(pageAfter.selection).toMatchObject({ kind: 'bubble' });
+  });
+
+  it('removes scene anchor add button and overlay legend while keeping legacy scene anchors renderable, editable and deletable', async () => {
+    const page = createInitialComicDraft();
+    page.panels[0].anchors = [
+      makeLegacyAnchor({ id: 'legacy-scene', kind: 'scene', label: '走廊背景', prompt: 'school hallway', x: 0.45, y: 0.55 }),
+    ];
+    await renderWithDraftPage(page);
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+
+    // 右侧不再提供「添加场景定位」与旧「叠框」图例
+    expect(screen.queryByRole('button', { name: '添加场景定位' })).toBeNull();
+    expect(screen.queryByText('叠框')).toBeNull();
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    const scenePin = stage.querySelector<HTMLButtonElement>('button[data-anchor-kind="scene"]');
+    expect(scenePin).not.toBeNull();
+    expect(scenePin!.getAttribute('data-anchor-index')).toBe('1');
+    expect(scenePin!.getAttribute('aria-label')).toBe('画布定位点 走廊背景');
+
+    // 点击画布旧场景锚点可同步选中并展开右侧卡片，名称可编辑
+    fireEvent(scenePin!, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 140, clientY: 160 }));
+    fireEvent.pointerUp(stage, { button: 0, clientX: 140, clientY: 160 });
+    expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：走廊背景' })[0].getAttribute('aria-expanded')).toBe('true');
+    const nameInput = screen.getByRole('textbox', { name: '定位点名称' }) as HTMLInputElement;
+    expect(nameInput.value).toBe('走廊背景');
+    fireEvent.change(nameInput, { target: { value: '旧走廊改名' } });
+    expect(screen.getByRole('button', { name: '画布定位点 旧走廊改名' })).toBeTruthy();
+
+    // 旧草稿场景锚点仍可正常删除
+    fireEvent.click(screen.getByRole('button', { name: '删除定位点 1：旧走廊改名' }));
+    expect(stage.querySelector('button[data-anchor-kind="scene"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: '画布定位点 旧走廊改名' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: '定位点名称' })).toBeNull();
   });
 
   it('keeps canvas selection when closing the font library with Escape, including while renaming a custom font', async () => {
@@ -968,7 +1207,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     });
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
-    fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '直接新建角色定位' }));
     // 切换页面/触发持久化前等待防抖保存触发
     await waitFor(() => {
       expect(screen.getByRole('alertdialog')).toBeTruthy();
@@ -992,7 +1232,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     // 动作 B：脏状态下跨标签页广播 -> 再次弹出冲突弹窗 -> 点「加载最新」恢复
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
-    fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '直接新建角色定位' }));
     const remoteV5 = { ...remoteBook, revision: 5, pages: [{ ...remotePage, title: '远端第5版' }] };
     loadSpy.mockResolvedValueOnce({ books: [remoteV5], syncedToServer: true });
     crossTabListener!({ type: 'book-saved', bookId: 'book-sync-1', revision: 5, updatedAt: Date.now() + 500 });
@@ -1007,7 +1248,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
     // 动作 C：另存为副本 -> 新建副本作品并清除冲突态
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
-    fireEvent.click(screen.getByRole('button', { name: '添加场景定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '直接新建角色定位' }));
     crossTabListener!({ type: 'book-saved', bookId: 'book-sync-1', revision: 6, updatedAt: Date.now() + 600 });
     await waitFor(() => {
       expect(screen.getByRole('alertdialog')).toBeTruthy();

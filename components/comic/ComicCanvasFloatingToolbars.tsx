@@ -1,53 +1,19 @@
 import React from 'react';
-import { Copy, MessageCircle, Trash2 } from 'lucide-react';
+import { Copy, Trash2 } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type {
-  ComicAnchor,
   ComicBubbleItem,
-  ComicBubbleShape,
   ComicDialogueMode,
-  ComicPanel,
 } from '../../services/comic/comicTypes';
 
-export type FloatingBubbleTarget =
-  | {
-    mode: 'vector';
-    id: string;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    shape: ComicBubbleShape;
-    writingMode: ComicBubbleItem['writingMode'];
-    hasTail: boolean;
-    isCustomImage: boolean;
-    fontSize: number;
-  }
-  | {
-    mode: 'ai-anchor';
-    id: string;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    shape: ComicBubbleShape;
-    writingMode: ComicBubbleItem['writingMode'];
-    hasTail: boolean;
-    fontSize: number;
-  }
-  | {
-    mode: 'panel-anchor';
-    panelId: string;
-    id: string;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    shape: ComicBubbleShape;
-    writingMode: ComicBubbleItem['writingMode'];
-    hasTail: boolean;
-    fontSize: number;
-  };
+export type FloatingBubbleTarget = {
+  id: string;
+  x: number;
+  y: number;
+  height: number;
+  writingMode: ComicBubbleItem['writingMode'];
+  fontSize: number;
+};
 
 const CONTROL_PROPS = { 'data-appearance': 'control', 'data-tone': 'neutral' } as const;
 const BAR_BTN_CLASS = 'flex h-8 items-center justify-center whitespace-nowrap rounded-[var(--workspace-control-radius,0.5rem)] text-xs font-medium text-gray-600 transition-colors hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800';
@@ -59,22 +25,12 @@ export const ComicBubbleFloatingBar: React.FC<{
   onUpdateBubble?: (id: string, updater: (item: ComicBubbleItem) => ComicBubbleItem, commit?: boolean) => void;
   onDuplicateBubble?: (id: string) => void;
   onDeleteBubble?: (id: string) => void;
-  onUpdateAiAnchor?: (anchorId: string, updater: (anchor: ComicAnchor) => ComicAnchor, commit?: boolean) => void;
-  onDeleteAiAnchor?: (anchorId: string) => void;
-  onUpdatePanel: (panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit?: boolean) => void;
-  onSelectPanel: (panelId: string) => void;
-  onConvertAnchorBubbleToVector?: (source: { kind: 'ai-anchor'; anchorId: string } | { kind: 'panel-anchor'; panelId: string; anchorId: string }) => void;
 }> = ({
   fb,
   dialogueMode,
   onUpdateBubble,
   onDuplicateBubble,
   onDeleteBubble,
-  onUpdateAiAnchor,
-  onDeleteAiAnchor,
-  onUpdatePanel,
-  onSelectPanel,
-  onConvertAnchorBubbleToVector,
 }) => {
   const anchorTop = Math.max(0.03, fb.y - fb.height / 2);
   const showBelow = anchorTop < 0.18;
@@ -92,51 +48,21 @@ export const ComicBubbleFloatingBar: React.FC<{
         : { left: `${fb.x * 100}%` }),
     transform: `translate(${translateX}, ${translateY})`,
   };
-  const isAiBubble = dialogueMode === 'ai-bubble';
-  const isVector = fb.mode === 'vector';
   // AI 出气泡模式下历史矢量气泡仅保留文字相关编辑，隐藏复制
-  const hideVectorCopy = isAiBubble && isVector;
+  const hideVectorCopy = dialogueMode === 'ai-bubble';
 
   const toggleWritingMode = () => {
     const next = fb.writingMode === 'vertical' ? 'horizontal' : 'vertical';
-    if (fb.mode === 'vector') {
-      onUpdateBubble?.(fb.id, cur => ({ ...cur, writingMode: next }), true);
-    } else if (fb.mode === 'ai-anchor') {
-      onUpdateAiAnchor?.(fb.id, cur => ({ ...cur, bubbleWritingMode: next }), true);
-    } else {
-      onUpdatePanel(fb.panelId, panel => ({
-        ...panel,
-        anchors: panel.anchors.map(a => a.id === fb.id ? { ...a, bubbleWritingMode: next } : a),
-      }), true);
-    }
+    onUpdateBubble?.(fb.id, cur => ({ ...cur, writingMode: next }), true);
   };
 
   const adjustFontSize = (delta: number) => {
     const next = Math.max(12, Math.min(56, fb.fontSize + delta));
-    if (fb.mode === 'vector') {
-      onUpdateBubble?.(fb.id, cur => ({ ...cur, fontSize: next }), true);
-    } else if (fb.mode === 'ai-anchor') {
-      onUpdateAiAnchor?.(fb.id, cur => ({ ...cur, bubbleFontSize: next }), true);
-    } else {
-      onUpdatePanel(fb.panelId, panel => ({
-        ...panel,
-        anchors: panel.anchors.map(a => a.id === fb.id ? { ...a, bubbleFontSize: next } : a),
-      }), true);
-    }
+    onUpdateBubble?.(fb.id, cur => ({ ...cur, fontSize: next }), true);
   };
 
   const handleDelete = () => {
-    if (fb.mode === 'vector') {
-      onDeleteBubble?.(fb.id);
-    } else if (fb.mode === 'ai-anchor') {
-      onDeleteAiAnchor?.(fb.id);
-    } else {
-      onUpdatePanel(fb.panelId, panel => ({
-        ...panel,
-        anchors: panel.anchors.filter(a => a.id !== fb.id),
-      }), true);
-      onSelectPanel(fb.panelId);
-    }
+    onDeleteBubble?.(fb.id);
   };
 
   return (
@@ -179,7 +105,7 @@ export const ComicBubbleFloatingBar: React.FC<{
         A+
       </button>
 
-      {isVector && !hideVectorCopy && onDuplicateBubble && (
+      {!hideVectorCopy && onDuplicateBubble && (
         <button
           type="button"
           {...CONTROL_PROPS}
@@ -189,24 +115,6 @@ export const ComicBubbleFloatingBar: React.FC<{
           className={`${BAR_BTN_CLASS} w-8 flex-none`}
         >
           <Copy className="h-3.5 w-3.5" />
-        </button>
-      )}
-
-      {!isVector && onConvertAnchorBubbleToVector && (
-        <button
-          type="button"
-          {...CONTROL_PROPS}
-          aria-label={isAiBubble ? t('转为后期文字') : t('转为可编辑气泡')}
-          title={isAiBubble ? t('转为后期文字，可在后期页调整字号与字体') : t('转为可精细调色与压层的可编辑气泡')}
-          onClick={() => onConvertAnchorBubbleToVector(
-            fb.mode === 'ai-anchor'
-              ? { kind: 'ai-anchor', anchorId: fb.id }
-              : { kind: 'panel-anchor', panelId: fb.panelId, anchorId: fb.id },
-          )}
-          className="flex h-8 flex-none items-center gap-1.5 whitespace-nowrap rounded-[var(--workspace-control-radius,0.5rem)] bg-amber-50 px-2.5 text-xs font-medium text-amber-700 ring-1 ring-amber-200 transition-colors hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-800/60"
-        >
-          <MessageCircle className="h-3.5 w-3.5 flex-none" />
-          <span>{isAiBubble ? t('转为后期文字') : t('转为可编辑气泡')}</span>
         </button>
       )}
 

@@ -1,5 +1,5 @@
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
-import { ChevronRight, Palette, Plus, Search, UserPlus } from 'lucide-react';
+import { ChevronRight, Layers, MapPin, MessageCircle, Palette, Plus, Search, User, UserPlus, type LucideIcon } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { CharacterDictionaryEntry } from '../../services/tagDictionary';
 import { COMIC_BUBBLE_SHAPES } from '../../services/comic/comicArtwork';
@@ -22,31 +22,29 @@ export type ComicInspectorTab = 'style' | 'panel' | 'layers';
 export const POSITIVE_LIBRARY_FIELD = { negative: false } as const;
 export const NEGATIVE_LIBRARY_FIELD = { negative: true } as const;
 
-export const ANCHOR_META: Record<ComicAnchorKind, { label: string; dotClass: string; badgeClass: string }> = {
-  character: { label: '角色定位', dotClass: 'bg-blue-600', badgeClass: 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300' },
-  scene: { label: '场景定位', dotClass: 'bg-emerald-600', badgeClass: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' },
-  bubble: { label: '气泡定位', dotClass: 'bg-amber-600', badgeClass: 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300' },
-  inset: { label: '叠框特写', dotClass: 'bg-purple-600', badgeClass: 'bg-purple-50 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300' },
+export const ANCHOR_META: Record<ComicAnchorKind, {
+  label: string;
+  icon: LucideIcon;
+  pinClass: string;
+  iconClass: string;
+}> = {
+  character: { label: '角色定位', icon: User, pinClass: 'bg-blue-600', iconClass: 'text-blue-600 dark:text-blue-400' },
+  scene: { label: '场景定位', icon: MapPin, pinClass: 'bg-emerald-600', iconClass: 'text-emerald-600 dark:text-emerald-400' },
+  bubble: { label: '气泡定位', icon: MessageCircle, pinClass: 'bg-amber-600', iconClass: 'text-amber-600 dark:text-amber-400' },
+  inset: { label: '叠框特写', icon: Layers, pinClass: 'bg-purple-600', iconClass: 'text-purple-600 dark:text-purple-400' },
 };
 
-export const ANCHOR_LEGEND: ReadonlyArray<{ kind: ComicAnchorKind; label: string }> = [
-  { kind: 'character', label: '角色' },
-  { kind: 'scene', label: '场景' },
-  { kind: 'bubble', label: '气泡' },
-  { kind: 'inset', label: '叠框' },
-];
-
-/** 角色 / 场景 / 气泡 / 叠框特写定位点的颜色图例。 */
-export const AnchorLegend: React.FC = () => (
-  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-micro text-gray-500 dark:text-gray-400">
-    {ANCHOR_LEGEND.map(item => (
-      <span key={item.kind} className="inline-flex items-center gap-1">
-        <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${ANCHOR_META[item.kind].dotClass}`} />
-        <span>{t(item.label)}</span>
-      </span>
-    ))}
-  </div>
-);
+/** 画布定位点上的文字说明：气泡优先台词，其余优先自定义标签，空值回退到类型名与序号。 */
+export const getComicAnchorCanvasCaption = (
+  anchor: ComicAnchor,
+  index: number,
+  t: (text: string) => string,
+): string => {
+  if (anchor.kind === 'bubble') {
+    return anchor.bubbleText?.trim() || t('空泡');
+  }
+  return anchor.label?.trim() || `${t(ANCHOR_META[anchor.kind].label)} ${index}`;
+};
 
 export const CORE_BUBBLE_SHAPE_IDS: ReadonlyArray<ComicBubbleShape> = ['soft', 'oval', 'shout', 'thought'];
 
@@ -527,7 +525,7 @@ export const BubbleAnchorEditor: React.FC<{
     <div className="appearance-group space-y-2 rounded-lg p-2.5">
       <div className="flex items-center justify-between gap-1">
         <span className={COMIC_FIELD_LABEL_CLASS}>
-          {t('气泡预览')}
+          {t('气泡设置')}
         </span>
         <button
           type="button"

@@ -42,7 +42,6 @@ import { AnchoredToolbarPopover, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import {
   ANCHOR_META,
   AnchorCharacterPicker,
-  AnchorLegend,
   BubbleAnchorEditor,
   COMIC_ACTIVE_CONTROL_CLASS,
   COMIC_CONTROL_PROPS,
@@ -102,6 +101,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const personalLibrary = usePromptLibrary();
   const alertDialog = useAlertDialog();
   const lastAnchorWarningSeverityRef = useRef(0);
+  const anchorRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [expandedAnchorId, setExpandedAnchorId] = useState<string>('');
   const [negOpen, setNegOpen] = useState(false);
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
@@ -122,6 +122,16 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       setExpandedAnchorId('');
     }
   }, [selection, activePanelId]);
+
+  // 等目标定位点卡片真正展开渲染后再滚动，避免折叠高度导致展开内容仍被遮挡
+  useEffect(() => {
+    if (selection?.kind !== 'panel-anchor' || !activePanelId || selection.panelId !== activePanelId) return;
+    if (expandedAnchorId !== selection.id) return;
+    const row = anchorRowRefs.current[selection.id];
+    if (row && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [selection, activePanelId, expandedAnchorId]);
 
   // 切换画格时关闭菜单与清理无关联的清空备份
   useEffect(() => {
@@ -406,9 +416,9 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           />
         </ComicInspectorSection>
 
-        {/* 3. 角色与场景（不折叠） */}
+        {/* 3. 定位点（不折叠） */}
         <ComicInspectorSection
-          title={t('角色与场景')}
+          title={t('定位点')}
           meta={guard.activeCount > 0 ? (
             <span className={guard.level === 'hard-exceeded' ? 'text-red-600 dark:text-red-400' : guard.level === 'soft-warning' ? 'text-amber-600 dark:text-amber-400' : ''}>
               {t('已用 {0} / 建议 {1}', [guard.activeCount, COMIC_ANCHOR_SOFT_LIMIT])}
@@ -429,17 +439,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{t('角色')}</span>
               </button>
-              <button
-                type="button"
-                {...COMIC_CONTROL_PROPS}
-                aria-label={t('添加场景定位')}
-                disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
-                onClick={() => addAnchorToPanel(activePanel, 'scene')}
-                className={`${ANCHOR_ADD_BUTTON_CLASS} ${ANCHOR_ADD_BUTTON_IDLE_CLASS}`}
-              >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t('场景')}</span>
-              </button>
+
               {draft.dialogueMode === 'ai-bubble' && (
                 <button
                   type="button"
@@ -456,8 +456,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             </>
           )}
         >
-          {activePanel.anchors.length > 0 && <AnchorLegend />}
-
           {characterPickerOpen && (
             <AnchorCharacterPicker
               query={charQuery}
@@ -495,10 +493,20 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             <div className="space-y-1">
               {activePanel.anchors.map((anchor, idx) => {
                 const isExpanded = expandedAnchorId === anchor.id;
-                const anchorLabel = anchor.label || t(ANCHOR_META[anchor.kind].label);
+                const meta = ANCHOR_META[anchor.kind];
+                const KindIcon = meta.icon;
+                const anchorLabel = anchor.label || t(meta.label);
+                const isLegacyIgnoredBubble = draft.dialogueMode === 'clean-vector' && anchor.kind === 'bubble';
+                const trimmedBubbleText = anchor.kind === 'bubble' ? anchor.bubbleText?.trim() || '' : '';
+                const bubbleCaption = anchor.kind !== 'bubble' || isExpanded
+                  ? ''
+                  : trimmedBubbleText === ''
+                    ? t('空泡')
+                    : trimmedBubbleText !== anchor.label ? trimmedBubbleText : '';
+                const legacyIgnoredTone = isLegacyIgnoredBubble ? ' opacity-60' : '';
                 const labelToneClass = isExpanded
-                  ? 'font-medium'
-                  : `text-gray-800 dark:text-gray-100${anchor.enabled ? '' : ' opacity-60'}`;
+                  ? `font-medium${legacyIgnoredTone}`
+                  : `text-gray-800 dark:text-gray-100${anchor.enabled ? '' : ' opacity-60'}${legacyIgnoredTone}`;
                 const toggleExpanded = () => {
                   if (isExpanded) {
                     setExpandedAnchorId('');
@@ -511,6 +519,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 return (
                   <div
                     key={anchor.id}
+                    ref={node => { anchorRowRefs.current[anchor.id] = node; }}
                     data-active={isExpanded || undefined}
                     className="appearance-group group overflow-hidden rounded-lg border border-gray-200/70 dark:border-gray-700/70"
                   >
@@ -544,11 +553,21 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                         onClick={toggleExpanded}
                         className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)]"
                       >
-                        <span aria-hidden="true" className={`h-2 w-2 flex-none rounded-full ${ANCHOR_META[anchor.kind].dotClass} ${anchor.enabled ? '' : 'opacity-40'}`} />
+                        <KindIcon className={`w-3.5 h-3.5 shrink-0 ${meta.iconClass} ${anchor.enabled ? '' : 'opacity-40'}${legacyIgnoredTone}`} aria-hidden="true" />
                         <span className="flex-none text-micro tabular-nums text-gray-400">{idx + 1}</span>
                         <span className={`min-w-0 flex-1 truncate text-sm ${labelToneClass}`}>
                           {anchorLabel}
                         </span>
+                        {isLegacyIgnoredBubble && (
+                          <span className="flex-none rounded bg-slate-100 px-1 py-px text-micro font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {t('后期模式忽略')}
+                          </span>
+                        )}
+                        {bubbleCaption && (
+                          <span className="min-w-0 max-w-[45%] flex-none truncate text-micro text-gray-500 dark:text-gray-400">
+                            {bubbleCaption}
+                          </span>
+                        )}
                       </button>
                       <ComicMiniIconButton
                         label={t('删除定位点 {0}：{1}', [idx + 1, anchorLabel])}
