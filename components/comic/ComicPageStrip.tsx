@@ -576,7 +576,7 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
         </div>
 
         {/* 竖向滚动缩略图列表 */}
-        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
+        <div className="comic-scroll-area min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-2">
           {pages.map((page, index) => {
             const isActive = page.id === activePageId;
             const previewUrl = resolvePagePreviewUrl(page);

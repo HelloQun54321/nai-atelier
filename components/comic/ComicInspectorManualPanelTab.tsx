@@ -259,7 +259,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto text-xs">
+      <div className="comic-scroll-area min-h-0 flex-1 overflow-y-auto text-xs">
         {/* 1. 当前格（不折叠） */}
         <ComicInspectorSection
           titleSlot={(

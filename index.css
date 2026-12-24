@@ -2071,6 +2071,47 @@ html[data-motion='full'] .vip-username {
   background-clip: padding-box;
 }
 
+/* 漫画侧栏与操作台滚动区：固定极细滚动槽位，避免展开/收起折叠区时内容宽度回缩抖动；Chromium 优先走无箭头细滚动条。 */
+.comic-scroll-area {
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .comic-scroll-area {
+    scrollbar-width: thin;
+    scrollbar-color: var(--nai-scrollbar-thumb) var(--nai-scrollbar-track);
+  }
+}
+
+.comic-scroll-area::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.comic-scroll-area::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.comic-scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.comic-scroll-area::-webkit-scrollbar-thumb {
+  background: var(--nai-scrollbar-thumb);
+  background-clip: padding-box;
+  border: 1px solid transparent;
+  border-radius: 999px;
+}
+
+.comic-scroll-area::-webkit-scrollbar-thumb:hover {
+  background: var(--nai-scrollbar-thumb-hover);
+  background-clip: padding-box;
+}
+
 .vip-badge {
   position: relative;
   border: 2px solid transparent;

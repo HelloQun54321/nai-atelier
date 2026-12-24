@@ -139,7 +139,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto text-xs">
+      <div className="comic-scroll-area min-h-0 flex-1 overflow-y-auto text-xs">
         <ComicInspectorSection title={t('风格')}>
           <div className="space-y-2">
             <StyleChainPickerField

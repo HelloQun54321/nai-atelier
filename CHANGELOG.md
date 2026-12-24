@@ -1,4 +1,5 @@
 ## 2026-12-24
+- v1.289.126 修复漫画右侧操作台展开/收起折叠区时垂直滚动条撑出导致的水平抖动（`index.css`、`components/comic/ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorLayersTab.tsx`、`ComicPageStrip.tsx`）：为漫画三页操作台与左侧页面列表统一接入 `.comic-scroll-area`（`scrollbar-gutter: stable` + 6px 无箭头透明轨道细滚动条），展开卡片时内容宽度恒定不跳动。
 - v1.289.125 精简分镜气泡定位点卡片，移除 12 款样式选择器与后期转换器（`components/comic/ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`ComicInspector.tsx`、`ComicStudio.tsx`、`locales/messages.json`）：
   - **回归定位 + 提示词定位**：气泡定位点卡片仅保留名称、台词（留空 = AI 画空泡 / 填词 = AI 直出文字）与补充提示词，彻底移除 12 款矢量样式选择器与「转为后期文字 / 转为可编辑气泡」转换器，12 款矢量气泡样式仅归属后期页。
   - **中性气泡默认词**：新建气泡定位点不再写死 `soft` 形状，默认走中性黑描边白底对白泡（不与手写补充形状词冲突），旧草稿已有 `bubbleShape` 继续兼容读取。
