@@ -42,8 +42,8 @@ if not defined WT_SESSION if not defined NAI_WT_RELAUNCHED if not defined NAI_NO
       node "%PROJECT_DIR%\scripts\launcher-shell.mjs" --ensure-wt-fragment --project-dir "%PROJECT_DIR%" >nul 2>nul
     )
     set "NAI_WT_RELAUNCHED=1"
-    start "" "!WT_EXE!" -w new --size 78,23 new-tab -p "NAI Atelier" --title "NAI Atelier" -d "%PROJECT_DIR%" -- cmd.exe /d /c NaiPromptManager.bat %*
-    exit /b 0
+    start "" /wait "!WT_EXE!" -w new --size 78,23 new-tab -p "NAI Atelier" --title "NAI Atelier" -d "%PROJECT_DIR%" -- cmd.exe /d /c NaiPromptManager.bat %*
+    if not errorlevel 1 exit /b 0
   )
 )
 

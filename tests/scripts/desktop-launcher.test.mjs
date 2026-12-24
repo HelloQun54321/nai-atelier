@@ -41,6 +41,8 @@ describe('desktop-launcher service', () => {
   test('root launcher delegates the same version check and restart arguments', async () => {
     const bat = await readFile(new URL('../../NaiPromptManager.bat', import.meta.url), 'utf8');
     assert.match(bat, /node "%PROJECT_DIR%\\scripts\\local-server\.mjs" %\*/);
+    assert.match(bat, /start "" \/wait "!WT_EXE!" -w new --size 78,23 new-tab -p "NAI Atelier"/);
+    assert.match(bat, /if not errorlevel 1 exit \/b 0/);
     assert.doesNotMatch(bat, /api\/lan\/status/);
   });
 
