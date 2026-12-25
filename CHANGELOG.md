@@ -1,3 +1,9 @@
+## 2026-12-25
+- v1.289.132 漫画工坊默认选中首格、去除底部黄色提示字并恢复右侧操作台四边圆角（`components/comic/ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`components/themeDetails.css`）：
+  - **多格默认选首格**：初始化、切页、套用模板及删除当前格时默认选中首格，画布清空选区或切到后期嵌字时右侧分镜栏与费用估算自动回退至本页上一选中格或首格，移除「请点选画格或顶部格号条」多格空白态（仅真正 0 格时显示新建空态）。
+  - **去除底部黄色提示字**：`ComicGenerateBar` 移除生成按钮上方的琥珀色提示行，保留禁用按钮 `title` 悬浮说明与按钮内 Anlas 费用徽标，对齐实验室底栏观感。
+  - **恢复右侧面板圆角**：移除 `themeDetails.css` 桌面端强行清零 `.comic-inspector` 圆角/描边/阴影的覆写，使右侧操作台在圆角与玻璃/磨砂主题下与左侧 `页面` 栏对称呈现四边圆角（拖拽把手同步避开圆角段，移动端抽屉内仍保持无双层边框）。
+
 ## 2026-12-24
 - v1.289.131 修复漫画后期「涂抹遮字」色块与漫画区取色框在深色/玻璃主题下看不清边框、选中圈被吞的问题（`components/themeDetails.css`、`components/comic/ComicInspectorShared.tsx`、`ComicInspectorLayersTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicSettingsPopover.tsx`、`ComicBookSpecModal.tsx`）：在玻璃/填充/降透明度/高对比及强制色规则中为 `data-swatch="true"` 增加豁免，恢复纯白/纯黑色块与选中 `--nai-accent` 描边高亮圈；统一全漫画区色块与取色框的高对比描边，并在涂抹色块与吸管/橡皮工具间加细竖线分隔。
 - v1.289.130 去除漫画工坊桌面顶栏工具条的外层灰胶囊，改为适度舒展与语义短竖线分组（`components/comic/ComicToolRail.tsx`、`ComicToolbar.tsx`）：桌面端移除顶栏中区工具的灰色外框与胶囊包裹，直接平铺于顶栏平面并保持画布居中对齐，适度放宽间距与横向热区，用与右侧一致的 `ToolbarDivider` 短竖线分为「选择｜模板 加格 切格｜气泡 文字」三组；工具按钮补齐 `data-control-size="compact"` 并改用跟随主题强调色的内描边激活态，手机端底部悬浮工具坞保持不变。

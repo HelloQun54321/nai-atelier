@@ -248,6 +248,10 @@ export interface ComicStudioProps {
   generationStreamPreview?: boolean;
 }
 
+const defaultPanelSelection = (panels: ComicPageDraft['panels']): ComicSelection => (
+  panels[0] ? { kind: 'panel', id: panels[0].id } : null
+);
+
 const readActiveApiKey = (): string => {
   try {
     return (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
@@ -357,7 +361,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [drawPanelAsOverlay, setDrawPanelAsOverlay] = useState(false);
   const [comicPrefs, setComicPrefs] = useState<ComicStudioPreferences>(() => loadComicPreferences());
   const [panelHistoryRequestToken, setPanelHistoryRequestToken] = useState(0);
-  const [selection, setSelection] = useState<ComicSelection>(null);
+  const [selection, setSelection] = useState<ComicSelection>(() => defaultPanelSelection(draft.panels));
+  const [lastSelectedPanel, setLastSelectedPanel] = useState<{ pageId: string; panelId: string } | null>(null);
+  useEffect(() => {
+    const panelId = selection?.kind === 'panel'
+      ? selection.id
+      : selection?.kind === 'panel-anchor'
+        ? selection.panelId
+        : null;
+    if (!panelId || !draft.panels.some(panel => panel.id === panelId)) return;
+    setLastSelectedPanel(prev => (
+      prev?.pageId === draft.id && prev.panelId === panelId
+        ? prev
+        : { pageId: draft.id, panelId }
+    ));
+  }, [draft.id, draft.panels, selection]);
   const [inspectorTab, setInspectorTab] = useState<ComicInspectorTab>(() => (
     draft.globalBasePrompt.trim() ? 'panel' : 'style'
   ));
@@ -487,7 +505,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       if (targetPage) {
         draftRef.current = targetPage;
         setDraft(targetPage);
-        setSelection(null);
+        setSelection(defaultPanelSelection(targetPage.panels));
       }
     });
     return () => { cancelled = true; };
@@ -858,7 +876,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       ...current,
       panels: current.panels.filter(p => p.id !== panelId),
     }), true);
-    setSelection(cur => (cur?.kind === 'panel' && cur.id === panelId ? null : cur));
+    setSelection(cur => {
+      const removedCurrent = (cur?.kind === 'panel' && cur.id === panelId)
+        || (cur?.kind === 'panel-anchor' && cur.panelId === panelId);
+      return !cur || removedCurrent ? defaultPanelSelection(draftRef.current.panels) : cur;
+    });
   }, [applyDraftChange]);
 
   const handleDeleteSelection = useCallback(() => {
@@ -1439,7 +1461,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       if (!ok) return;
     }
     applyDraftChange(current => applyBuiltinTemplateToDraft(current, templateId, scope), true);
-    setSelection(null);
+    setSelection(defaultPanelSelection(draftRef.current.panels));
   }, [applyBuiltinTemplateToDraft, applyDraftChange, confirmAction, draft.panels, notify]);
 
   const collectCurrentTemplatePanels = useCallback((current: ComicPageDraft): ComicTemplatePanelInput[] => {
@@ -1489,7 +1511,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       if (!ok) return;
     }
     applyDraftChange(current => applyCustomTemplateToDraft(current, template, scope), true);
-    setSelection(null);
+    setSelection(defaultPanelSelection(draftRef.current.panels));
   }, [applyCustomTemplateToDraft, applyDraftChange, confirmAction, customTemplates, draft.panels, notify]);
 
   const handleRenameCustomTemplate = useCallback((templateId: string, label: string) => {
@@ -1954,14 +1976,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setActiveTool('select');
   }, [applyDraftChange, defaultFontId, fontCatalog.fonts, handleSelectWithTab, preferredMangaFontId]);
 
-  // 估算当前选中分镜格费用（单格页面直接视为唯一满页格）
-  const selectedPanelForCost = selection?.kind === 'panel'
-    ? draft.panels.find(p => p.id === selection.id)
-    : selection?.kind === 'panel-anchor'
-      ? draft.panels.find(p => p.id === selection.panelId)
-      : draft.panels.length === 1
-        ? draft.panels[0]
-        : undefined;
+  // 估算当前展示格费用：优先选中格/锚点所属格，其次本页上一选中格，最后回退首格，与右侧操作台保持一致。
+  const selectedPanelForCost = (
+    selection?.kind === 'panel'
+      ? draft.panels.find(p => p.id === selection.id)
+      : selection?.kind === 'panel-anchor'
+        ? draft.panels.find(p => p.id === selection.panelId)
+        : undefined
+  ) ?? (
+    lastSelectedPanel?.pageId === draft.id
+      ? draft.panels.find(p => p.id === lastSelectedPanel.panelId)
+      : undefined
+  ) ?? draft.panels[0];
   const estimatedCost = useMemo(() => {
     if (!selectedPanelForCost) return 0;
     const compiled = buildComicPanelGenerationInput(draft, selectedPanelForCost);
@@ -2219,7 +2245,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     redoStackRef.current = [];
     setUndoStack([]);
     setRedoStack([]);
-    setSelection(null);
+    setSelection(defaultPanelSelection(page.panels));
     writeActiveBookPointer(bookId, page.id);
     fitCanvasToViewport(page.width, page.height);
   }, [fitCanvasToViewport, persistBooks]);
@@ -2256,7 +2282,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         setDraft(nextPage);
         saveComicDraft(nextPage);
         writeActiveBookPointer(latest.id, nextPage.id);
-        setSelection(null);
+        setSelection(defaultPanelSelection(nextPage.panels));
       }
       notify(t('已加载最新内容'));
     } finally {
@@ -2330,7 +2356,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         setDraft(nextPage);
         saveComicDraft(nextPage);
         writeActiveBookPointer(savedCopy.id, nextPage.id);
-        setSelection(null);
+        setSelection(defaultPanelSelection(nextPage.panels));
       }
       notify(t('已另存为副本「{0}」', [savedCopy.title]));
     } finally {
@@ -3256,8 +3282,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }, true));
         if (!nextDraft) throw new Error('套用分镜模板失败，请重新读取');
         latestComicDraftRef.current = nextDraft;
-        latestComicSelectionRef.current = null;
-        setSelection(null);
+        const nextSelection = defaultPanelSelection(nextDraft.panels);
+        latestComicSelectionRef.current = nextSelection;
+        setSelection(nextSelection);
         return {
           ok: true,
           templateId: builtinMatch.id,
@@ -3278,8 +3305,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }, true));
         if (!nextDraft) throw new Error('套用分镜模板失败，请重新读取');
         latestComicDraftRef.current = nextDraft;
-        latestComicSelectionRef.current = null;
-        setSelection(null);
+        const nextSelection = defaultPanelSelection(nextDraft.panels);
+        latestComicSelectionRef.current = nextSelection;
+        setSelection(nextSelection);
         return {
           ok: true,
           templateId: customMatch.id,
@@ -3783,7 +3811,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                 title={t('拖动调整宽度；双击恢复默认')}
                 onPointerDown={handleInspectorResizeStart}
                 onDoubleClick={resetInspectorWidth}
-                className="group absolute -left-1 top-0 bottom-0 z-30 hidden w-2 cursor-col-resize outline-none md:block"
+                className="comic-inspector-resize-handle group absolute -left-1 top-0 bottom-0 z-30 hidden w-2 cursor-col-resize outline-none md:block"
               >
                 <span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${inspectorResizing ? 'bg-indigo-500' : 'bg-transparent group-hover:bg-indigo-400'}`} />
               </button>

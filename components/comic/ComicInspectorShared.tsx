@@ -234,10 +234,8 @@ export interface ComicGenerateBarProps {
   stopLabel?: string;
   /** 停止回调 */
   onStop?: () => void;
-  /** 不可生成/超出免费规格提示：按钮禁用时用于 title 与轻量文案 */
+  /** 不可生成原因：仅在禁用按钮上作为 title 悬浮说明。 */
   warningText?: string;
-  /** 页面中部已有同义提示（如“请先点选画格”）时隐藏底栏重复警告，按钮 title 仍保留原因。 */
-  hideWarning?: boolean;
   className?: string;
 }
 
@@ -255,7 +253,6 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   stopLabel,
   onStop,
   warningText,
-  hideWarning = false,
   className = '',
 }) => {
   const showCost = !generating && cost !== undefined && cost > 0;
@@ -263,11 +260,6 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   const disabledReason = disabled ? (warningText || t('当前不可生成')) : undefined;
   return (
     <div className={`flex-none border-t border-gray-200/70 bg-transparent px-3 py-2.5 dark:border-gray-800/70 ${className}`}>
-      {warningText && !hideWarning && !generating && (
-        <p className="mb-1.5 truncate text-micro font-medium text-amber-600 dark:text-amber-400" title={warningText}>
-          {warningText}
-        </p>
-      )}
       <div className="flex items-stretch gap-2">
         {generating ? (
           <button

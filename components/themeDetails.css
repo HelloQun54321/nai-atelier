@@ -852,16 +852,12 @@ html[data-theme-material='glass'][data-motion='full'] .nai-theme-light[data-them
 
 /* 漫画操作台：右侧属性栏与实验室、助手面板共用同一套面板材质与控件变量。 */
 @layer theme-state {
-/* 桌面侧栏态贴边直板：默认外观与所有细节主题共用，不叠外投影与镜面纹理，只留干净的 1px 左缘分隔。 */
+/* 桌面端右侧属性栏与左侧页条共用 .appearance-panel 的主题圆角、描边、阴影与材质表面，不再强行清零。 */
 @media (min-width: 768px) {
-  html:root .comic-inspector {
-    border-radius: 0 !important;
-    border-top-width: 0 !important;
-    border-right-width: 0 !important;
-    border-bottom-width: 0 !important;
-    border-left-width: 1px !important;
-    box-shadow: none !important;
-    background-image: none !important;
+  /* 细节主题四圆角下，拖拽把手仅覆盖直线边段，避免在上下圆角外悬空错位。 */
+  html:root[data-theme-details='true'][data-theme-material] .comic-inspector-resize-handle {
+    top: var(--nai-panel-radius, var(--radius-2xl)) !important;
+    bottom: var(--nai-panel-radius, var(--radius-2xl)) !important;
   }
 }
 /* 激活态统一映射主题强调色（柔透底 + 细描边 + 可读强调文字），默认外观与所有细节主题共用；排除纯色色块，避免覆盖其内联底色。 */
@@ -901,6 +897,20 @@ html:root[data-theme-details='true'] .comic-inspector .appearance-group {
   html:root[data-theme-details='true'] .comic-inspector .appearance-group { background-color: transparent !important; }
 }
 html:root[data-theme-details='true'].dark .comic-inspector .appearance-group { border-color: rgb(255 255 255 / .08) !important; }
+}
+
+/* 移动端抽屉内不再叠第二层圆角、描边与玻璃表面，直接贴合 MobileBottomSheet 内容区。 */
+@media (max-width: 767px) {
+  html:root .comic-inspector.appearance-panel,
+  html:root[data-theme-details='true'][data-theme-material] .comic-inspector.appearance-panel {
+    border-radius: 0 !important;
+    border-width: 0 !important;
+    box-shadow: none !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
 
 /* 此层的 important 声明在 index.css 预置层序中最早声明，优先于 Tailwind 工具层及普通主题覆盖。 */

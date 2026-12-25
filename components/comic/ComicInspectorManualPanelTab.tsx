@@ -303,7 +303,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {indexBar}
         <div className="comic-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto text-xs">
-          {draft.panels.length === 0 ? (
           <EmptyState
             title={t('当前页面还没有分镜格')}
             className="flex-1"
@@ -314,25 +313,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               </ToolbarButton>
             )}
           />
-        ) : (
-          <EmptyState
-            title={t('请点选画格或顶部格号条')}
-            className="flex-1"
-            action={(
-              <div className="flex flex-wrap justify-center gap-2">
-                {draft.panels.slice(0, 4).map((panel, index) => (
-                  <ToolbarButton
-                    key={panel.id}
-                    tone={index === 0 ? 'primary' : 'neutral'}
-                    onClick={() => onSelect({ kind: 'panel', id: panel.id })}
-                  >
-                    {t('编辑第 {0} 格', [index + 1])}
-                  </ToolbarButton>
-                ))}
-              </div>
-            )}
-          />
-        )}
         </div>
       </div>
     );

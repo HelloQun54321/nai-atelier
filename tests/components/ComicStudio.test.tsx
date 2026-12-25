@@ -270,7 +270,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
 
   it('starts at Step 1 style tab for blank pages, steps into panel generation with anchors, and supports left page strip & Delete/Undo', () => {
     renderStudio();
-    // 空白新页先停在步骤 1「画风设定」，顶栏无返回实验室按钮，且画布默认不选中任何格
+    // 新页默认停在步骤 1「画风设定」，顶栏无返回实验室按钮；多格页默认选中第 1 格且旧选格悬浮条已移除
     expect(screen.queryByRole('button', { name: '返回实验室' })).toBeNull();
     expect(screen.queryByRole('toolbar', { name: '当前格快捷操作' })).toBeNull();
     expect(screen.getByRole('tab', { name: /^设定/ }).getAttribute('aria-selected')).toBe('true');
@@ -281,22 +281,26 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
     expect(within(pageStrip).getByText('02')).toBeTruthy();
 
-    // Tab 1 空白页正面词按方案 A 默认展开，负面词默认折叠；多格页面未选格时主生成按钮禁用并提示点选
+    // Tab 1 正面词按方案 A 默认展开，负面词默认折叠；空提示词时禁用原因只保留在按钮 title，不渲染黄色提示字
     expect(screen.getByRole('button', { name: /^正面词/ }).getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('group', { name: '创作模式' })).toBeNull();
     const styleGenerateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
     expect(styleGenerateButton.disabled).toBe(true);
-    expect(screen.getByText('请先点选一格')).toBeTruthy();
+    expect(styleGenerateButton.title).toBe('请先填写全页画风或本格画面描述');
+    expect(screen.queryByText('请先点选一格')).toBeNull();
+    expect(screen.queryByText('请先填写全页画风或本格画面描述')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
+    expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
+    const layersGenerateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    expect(layersGenerateButton.disabled).toBe(true);
+    expect(layersGenerateButton.title).toBe('请先填写全页画风或本格画面描述');
+    expect(screen.queryByText('请先填写全页画风或本格画面描述')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('button', { name: '生成与模式设置' })).toBeNull();
-    expect(screen.getByText('请点选画格或顶部格号条')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '上传本地图片填入' })).toBeNull();
-
-    // 选中第 1 格后顶条当前格操作出现、当前格按钮高亮，且不再重复渲染「第 1 格」标题
-    const panelIndex1 = screen.getByRole('button', { name: '切换到第 1 格' });
-    fireEvent.click(panelIndex1);
+    // 多格页打开即默认选中第 1 格，直接展示第 1 格分镜表单，不出现未选空白态
+    expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
     expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('第 1 格')).toBeNull();
     expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
@@ -311,7 +315,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('combobox', { name: '本格补充负面词（可选）' })).toBeTruthy();
     const panelGenerateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
     expect(panelGenerateButton.disabled).toBe(true);
-    expect(screen.getByText('请先填写全页画风或本格画面描述')).toBeTruthy();
+    expect(panelGenerateButton.title).toBe('请先填写全页画风或本格画面描述');
+    expect(screen.queryByText('请先填写全页画风或本格画面描述')).toBeNull();
     // 复用 Atelier 提示词框外操作（提示词为空时不渲染 Tag 单元区与翻译栏）
     expect(screen.getByTitle('复制本格画面描述')).toBeTruthy();
 
@@ -2718,16 +2723,28 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     await waitFor(() => expect(saveSpy.mock.calls.length).toBeGreaterThanOrEqual(3));
   });
 
-  it('多格页面未选中时不静默回退第 1 格；单满页格自动指向唯一格', () => {
+  it('多格页面默认选中第 1 格并在清空画布选择后回退展示格；单满页格自动指向唯一格，0 格显示空态', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     renderStudio();
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    expect(screen.getByText('请点选画格或顶部格号条')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByRole('button', { name: '新增分镜格' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '上传本地图片填入' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '从生成历史选图填入' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '清图' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '分镜格更多操作' })).toBeNull();
+    expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
+    expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '从生成历史选图填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
+
+    // 选中第 2 格后按 Esc 清空画布选框，右侧仍回退展示上一格，不出现空白态
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
+    expect(screen.getByRole('button', { name: '切换到第 2 格' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.change(screen.getByRole('combobox', { name: '本格画面描述' }), { target: { value: '第二格画面描述' } });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(async () => {
+      const info = await executeAgentCommand('get_comic_studio_state', {}, true) as { selection: unknown };
+      expect(info.selection).toBeNull();
+    });
+    expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
+    expect(screen.getByRole('button', { name: '切换到第 2 格' }).getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByRole('combobox', { name: '本格画面描述' }) as HTMLTextAreaElement).value).toBe('第二格画面描述');
     cleanup();
 
     saveComicDraft(createInitialComicDraft('single-splash'));
@@ -2739,7 +2756,35 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '从生成历史选图填入' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
+    cleanup();
+
+    saveComicDraft(createInitialComicDraft('classic-4-121', { newPageLayout: 'blank' }));
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    expect(screen.getByText('当前页面还没有分镜格')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '新建分镜格' })).toBeTruthy();
     expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
+  });
+
+  it('切页保持当前页签并默认选中目标页首格；删除定位点所属分镜格时改选剩余首格', () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
+    fireEvent.click(within(screen.getByLabelText('作品组漫画列表')).getByRole('button', { name: '新建页' }));
+    expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
+    expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
+    fireEvent.click(screen.getByRole('button', { name: '直接新建角色定位' }));
+    expect(screen.getAllByRole('button', { name: /展开或收起定位点 1：/ })[0]).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除' }));
+    expect(screen.queryByRole('button', { name: /展开或收起定位点/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
   });
 
   it('底部生成栏只有单颗实验室主按钮，随选中格切换生成/重新生成且无批量或步骤引导', () => {
@@ -2850,7 +2895,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       pageNumber: number;
       pageCount: number;
       selection: unknown;
-      panels: { count: number };
+      panels: { count: number; items: Array<{ id: string }> };
       book: { title: string };
     };
     const page = await executeAgentCommand('read_comic_page', {}, true) as {
@@ -2862,7 +2907,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(state.v5Model).toBe('nai-diffusion-5-full');
     expect(state.pageNumber).toBe(1);
     expect(state.pageCount).toBe(1);
-    expect(state.selection).toBeNull();
+    expect(state.selection).toMatchObject({ kind: 'panel', id: state.panels.items[0].id });
     expect(page.v5Model).toBe('nai-diffusion-5-full');
     expect(page.dialogueMode).toBe('clean-vector');
     expect(page.bookTitle).toBe(state.book.title);
@@ -2874,7 +2919,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       pageNumber: 1,
       pageCount: 1,
       panelCount: state.panels.count,
-      selection: null,
+      selection: { kind: 'panel', id: state.panels.items[0].id },
     });
     expect(snapshot!.panels).toHaveLength(state.panels.count);
     expect(snapshot!.panels[0]).toMatchObject({ index: 1, hasImage: false, anchorCount: 0 });

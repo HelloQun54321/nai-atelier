@@ -22,7 +22,6 @@ import {
   type StyleCharacterHit,
 } from '../../services/comic/comicStyleGuard';
 import { formatGenerationCostLabel } from '../../services/anlasBudget';
-import { getPanelTargetResolution } from '../../services/comic/comicGeometry';
 import { evaluateAnchorGuard } from '../../services/comic/comicPromptBuilder';
 import {
   ComicGenerateBar,
@@ -203,13 +202,26 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
     [chains],
   );
 
-  // 仅当前选中分镜格或格内锚点时指向目标格；单满页格可直接指向唯一格，多格未选中时不静默回退第 1 格
+  // 当前选中分镜格或格内锚点优先；画布清空选择时回退到本页上一选中格，再回退到首格（仅 0 格时为空）。
   const selectedPanel = selection?.kind === 'panel'
     ? draft.panels.find(item => item.id === selection.id)
     : selection?.kind === 'panel-anchor'
       ? draft.panels.find(item => item.id === selection.panelId)
       : undefined;
-  const activePanel = selectedPanel || (draft.panels.length === 1 ? draft.panels[0] : undefined);
+  const selectedPanelId = selectedPanel?.id;
+  const [lastSelectedPanel, setLastSelectedPanel] = useState<{ pageId: string; panelId: string } | null>(null);
+  useEffect(() => {
+    if (!selectedPanelId) return;
+    setLastSelectedPanel(prev => (
+      prev?.pageId === draft.id && prev.panelId === selectedPanelId
+        ? prev
+        : { pageId: draft.id, panelId: selectedPanelId }
+    ));
+  }, [draft.id, selectedPanelId]);
+  const rememberedPanel = lastSelectedPanel?.pageId === draft.id
+    ? draft.panels.find(item => item.id === lastSelectedPanel.panelId)
+    : undefined;
+  const activePanel = selectedPanel ?? rememberedPanel ?? draft.panels[0];
 
   const handleSelectHistoryImage = (item: LocalGenItem) => {
     if (!activePanel) return;
@@ -228,7 +240,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
     setHistoryPickerOpen(false);
   };
 
-  const activePanelResolution = activePanel ? getPanelTargetResolution(activePanel, draft.width, draft.height) : undefined;
   const activePanelGuard = activePanel ? evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode) : undefined;
   const canGenerate = Boolean(
     activePanel && (draft.globalBasePrompt.trim() || activePanel.prompt.trim() || activePanel.anchors.length > 0),
@@ -237,22 +248,20 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   const generateDisabled = generating || !activePanel || activePanelGuard?.level === 'hard-exceeded' || !canGenerate;
   const primaryLabel = activePanel?.image?.url ? t('重新生成') : t('生成');
   const generateProgressText = generationStageText || t('生成中…');
-  const generateWarningText = !activePanel
-    ? (draft.panels.length > 1 ? t('请先点选一格') : t('请先新建分镜格'))
+  const generateDisabledReason = !activePanel
+    ? t('请先新建分镜格')
     : !canGenerate
       ? t('请先填写全页画风或本格画面描述')
       : activePanelGuard?.level === 'hard-exceeded'
         ? t('定位点超过上限，请精简后再生成')
-        : estimatedCost > 0 && activePanelResolution
-          ? t('{0}×{1} 超出免费规格', [activePanelResolution.width, activePanelResolution.height])
-          : undefined;
+        : undefined;
 
   const handlePrimaryGenerate = () => {
     if (activePanel) onGeneratePanel(activePanel.id);
   };
 
   return (
-    <aside className="comic-inspector appearance-panel flex h-full w-full flex-col overflow-hidden border-l border-gray-200 dark:border-gray-800">
+    <aside className="comic-inspector appearance-panel flex h-full w-full flex-col overflow-hidden border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
       {/* 顶部步骤栏（设定 / 分镜 / 后期） */}
       <div className="flex-none px-3 pt-2.5 pb-2">
         <SegmentedControl<ComicInspectorTab>
@@ -358,8 +367,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
         disabled={generateDisabled}
         onPrimary={handlePrimaryGenerate}
         onStop={onCancelGeneration}
-        warningText={generateWarningText}
-        hideWarning={activeTab === 'panel' && draft.panels.length > 0 && !activePanel}
+        warningText={generateDisabledReason}
       />
 
       <HistoryImagePicker
