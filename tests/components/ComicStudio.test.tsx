@@ -503,13 +503,15 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByText('页面底色')).toBeNull();
     expect(screen.queryByRole('dialog', { name: '生成与模式设置' })).toBeNull();
 
-    // 「严格按画布框线出图」开关切换：默认开精准锁框，关闭切纯文生图自由构图
-    const strictFrameSwitch = screen.getByRole('switch', { name: '严格按画布框线出图' });
-    expect(strictFrameSwitch.getAttribute('aria-checked')).toBe('true');
-    fireEvent.click(strictFrameSwitch);
-    expect(screen.getByRole('switch', { name: '严格按画布框线出图' }).getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(screen.getByRole('switch', { name: '严格按画布框线出图' }));
-    expect(screen.getByRole('switch', { name: '严格按画布框线出图' }).getAttribute('aria-checked')).toBe('true');
+    // 「分镜方式」分段切换：默认按框线出图（infill），可切到 AI 自由排版（txt2img）并切回
+    const layoutModeGroup = screen.getByRole('group', { name: '分镜方式' });
+    expect(within(layoutModeGroup).getByRole('button', { name: '按框线出图' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(layoutModeGroup).getByRole('button', { name: 'AI 自由排版' }).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(within(layoutModeGroup).getByRole('button', { name: 'AI 自由排版' }));
+    expect(within(screen.getByRole('group', { name: '分镜方式' })).getByRole('button', { name: '按框线出图' }).getAttribute('aria-pressed')).toBe('false');
+    expect(within(screen.getByRole('group', { name: '分镜方式' })).getByRole('button', { name: 'AI 自由排版' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(screen.getByRole('group', { name: '分镜方式' })).getByRole('button', { name: '按框线出图' }));
+    expect(within(screen.getByRole('group', { name: '分镜方式' })).getByRole('button', { name: '按框线出图' }).getAttribute('aria-pressed')).toBe('true');
 
     // 进入步骤 2「分镜生图」：底部只保留单颗整页主生成按钮，不再提供批量生成按钮
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));

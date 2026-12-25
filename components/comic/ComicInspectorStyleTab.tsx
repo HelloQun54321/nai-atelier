@@ -8,6 +8,7 @@ import { t } from '../../services/i18n';
 import { parsePromptTags } from '../../services/tagTranslations';
 import { COMIC_V5_MODELS } from '../../services/comic/comicPromptBuilder';
 import type {
+  ComicAiLayoutLockMode,
   ComicDialogueMode,
   ComicPageDraft,
   ComicV5ModelId,
@@ -15,7 +16,6 @@ import type {
 import { getNaiRuntimeModelCapability, useNaiRuntime } from '../../services/naiRuntime';
 import { ComicReferenceField } from './ComicReferenceField';
 import {
-  COMIC_CONTROL_PROPS,
   COMIC_FIELD_LABEL_CLASS,
   ComicInspectorSection,
   ComicPromptField,
@@ -140,7 +140,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
     ? 'heavy'
     : (ucOptions.some(item => item.id === draft.ucPresetId) ? draft.ucPresetId : ucOptions[0].id);
   const advancedMeta = `${modelSummaryLabel} · ${isMedium ? 14 : draft.steps}${t('步')} · CFG ${draft.scale.toFixed(1)}${!forceEmptySeed && draft.seed !== undefined ? ` · #${draft.seed}` : ''}${draft.variety ? ' · Variety+' : ''}`;
-  const strictFrameLock = draft.aiPage?.layoutLockMode !== 'txt2img';
 
   return (
     <>
@@ -176,29 +175,23 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           />
         </ComicInspectorSection>
 
-        <ComicInspectorSection
-          title={t('严格按画布框线出图')}
-          actions={(
-            <button
-              type="button"
-              role="switch"
-              {...COMIC_CONTROL_PROPS}
-              data-control-size="compact"
-              aria-label={t('严格按画布框线出图')}
-              aria-checked={strictFrameLock}
-              onClick={() => onUpdateDraft(cur => ({
-                ...cur,
-                aiPage: { ...cur.aiPage, layoutLockMode: strictFrameLock ? 'txt2img' : 'infill' },
-              }), true)}
-              className="flex shrink-0 items-center gap-1 rounded-md py-0.5 text-micro font-normal text-gray-500 transition-colors hover:text-[var(--nai-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--nai-accent)_40%,transparent)] dark:text-gray-400"
-            >
-              <span aria-hidden="true" className={`relative h-5 w-11 flex-none rounded-full transition-colors ${strictFrameLock ? 'bg-[var(--nai-accent)]' : 'bg-gray-300 dark:bg-gray-700'}`}>
-                <span className={`absolute inset-y-0 flex items-center text-micro font-medium ${strictFrameLock ? 'left-1 text-white' : 'right-1 text-gray-600 dark:text-gray-300'}`}>{strictFrameLock ? 'ON' : 'OFF'}</span>
-                <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${strictFrameLock ? 'translate-x-6' : 'translate-x-0'}`} />
-              </span>
-            </button>
-          )}
-        />
+        <ComicInspectorSection title={t('分镜方式')}>
+          <SegmentedControl<ComicAiLayoutLockMode>
+            mode="buttons"
+            size="sm"
+            ariaLabel={t('分镜方式')}
+            value={draft.aiPage?.layoutLockMode !== 'txt2img' ? 'infill' : 'txt2img'}
+            onChange={next => onUpdateDraft(cur => ({
+              ...cur,
+              aiPage: { ...cur.aiPage, layoutLockMode: next },
+            }), true)}
+            className="w-full [&>button]:min-w-0 [&>button]:flex-1"
+            options={[
+              { value: 'infill', label: t('按框线出图') },
+              { value: 'txt2img', label: t('AI 自由排版') },
+            ]}
+          />
+        </ComicInspectorSection>
 
         <ComicInspectorSection
           title={t('正面词')}

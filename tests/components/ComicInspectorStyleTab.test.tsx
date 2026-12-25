@@ -92,6 +92,62 @@ describe('漫画画风页签', () => {
     expect(onAdvancedOpenChange).toHaveBeenCalledWith(true);
   });
 
+  it('「分镜方式」分段按钮默认按框线出图，并可切到 AI 自由排版及切回 infill / txt2img', () => {
+    const onUpdateDraft = vi.fn();
+    render(
+      <ComicInspectorStyleTab
+        {...styleTabProps}
+        onUpdateDraft={onUpdateDraft}
+        draft={baseDraft}
+        positiveWarningTags={new Map()}
+        positiveWarningCount={0}
+        positiveOpen={false}
+        onPositiveOpenChange={vi.fn()}
+        negativeOpen={false}
+        onNegativeOpenChange={vi.fn()}
+        advancedOpen={false}
+        onAdvancedOpenChange={vi.fn()}
+      />,
+    );
+    const group = screen.getByRole('group', { name: '分镜方式' });
+    expect(within(group).getByRole('button', { name: '按框线出图' }).getAttribute('aria-pressed')).toBe('true');
+    expect(within(group).getByRole('button', { name: 'AI 自由排版' }).getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(within(group).getByRole('button', { name: 'AI 自由排版' }));
+    expect(onUpdateDraft).toHaveBeenCalledTimes(1);
+    expect(onUpdateDraft.mock.calls[0][1]).toBe(true);
+    const toTxt2img = onUpdateDraft.mock.calls[0][0] as (current: ComicPageDraft) => ComicPageDraft;
+    expect(toTxt2img(baseDraft).aiPage?.layoutLockMode).toBe('txt2img');
+
+    cleanup();
+    onUpdateDraft.mockClear();
+    const txt2imgDraft: ComicPageDraft = {
+      ...baseDraft,
+      aiPage: { ...baseDraft.aiPage, layoutLockMode: 'txt2img' },
+    };
+    render(
+      <ComicInspectorStyleTab
+        {...styleTabProps}
+        onUpdateDraft={onUpdateDraft}
+        draft={txt2imgDraft}
+        positiveWarningTags={new Map()}
+        positiveWarningCount={0}
+        positiveOpen={false}
+        onPositiveOpenChange={vi.fn()}
+        negativeOpen={false}
+        onNegativeOpenChange={vi.fn()}
+        advancedOpen={false}
+        onAdvancedOpenChange={vi.fn()}
+      />,
+    );
+    const nextGroup = screen.getByRole('group', { name: '分镜方式' });
+    expect(within(nextGroup).getByRole('button', { name: '按框线出图' }).getAttribute('aria-pressed')).toBe('false');
+    expect(within(nextGroup).getByRole('button', { name: 'AI 自由排版' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(nextGroup).getByRole('button', { name: '按框线出图' }));
+    expect(onUpdateDraft).toHaveBeenCalledTimes(1);
+    const toInfill = onUpdateDraft.mock.calls[0][0] as (current: ComicPageDraft) => ComicPageDraft;
+    expect(toInfill(txt2imgDraft).aiPage?.layoutLockMode).toBe('infill');
+  });
+
   it('顶层只保留 2 档气泡方式，不再渲染创作模式、色彩模式与页面底色', () => {
     const onUpdateDraft = vi.fn();
     const onDialogueModeChange = vi.fn();

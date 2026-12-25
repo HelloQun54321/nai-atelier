@@ -1,4 +1,5 @@
 ## 2026-12-25
+- v1.289.135 漫画「设定」页将「严格按画布框线出图」单开关改为与「气泡方式」同款的「分镜方式」双选项分段切换（`按框线出图` ｜ `AI 自由排版`），使两种整页出图意图直观成对呈现（`components/comic/ComicInspectorStyleTab.tsx`、`locales/messages.json`、`docs/PRODUCT_DECISIONS.md`）。
 - v1.289.134 漫画后期升级为「去字遮字」三档工具：纯前端 0 模型魔棒洗气泡 + 自动内接嵌字、按需本地 LaMa 智能消除笔与纯色涂抹兜底（`services/comic/comicBubbleCleaner.ts`、`services/comicInpaintModels.mjs`、`services/comicInpaintService.ts`、`scripts/lama-inpaint.mjs`、`scripts/media-gateway.mjs`、`components/comic/ComicInspectorLayersTab.tsx`、`ComicInspector.tsx`、`ComicCanvas.tsx`、`ComicStudio.tsx`）：
   - **洗气泡（0 模型毫秒级魔棒 + 拉框洗字）**：直接点击整页底图中 AI 生成的浅色气泡即可自动沿内壁洗白乱码/错字并严格保护黑边框，支持按最大内接矩形自动在泡内原位新建居中可编辑文字框（与洗白合并为单步 `Ctrl+Z` 撤销）；遇到边框有缺口的气泡支持拉框洗字并保护框内闭合黑边与触边线稿。
   - **智能消（按需本地 `lama_fp32.onnx` 背景修复）**：复用现有 `onnxruntime-node` + `sharp` 与断点续传/SHA-256 校验体系，后期页原地提供约 208 MB 的 LaMa 修复模型按需下载、暂停/继续与删除清理；划抹压在彩色画面或网点上的文字后松手自动调用 `/api/comic-inpaint/erase`（同步 `REFLECT_101` 镜像补边 + 区域最大值下采样 + 仅回写蒙版像素），不脑补新乱码、零生图额度消耗，并复用 LAN Cookie 与 HTTPS 来源守卫。
