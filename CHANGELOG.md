@@ -1,4 +1,8 @@
 ## 2026-12-25
+- v1.289.133 漫画工坊统一回归「只做整页」V5 Infill Variant C+ 锁框直出与单格逆向像素锁局部重绘（`services/comic/comicPageEngine.ts`、`comicInpaintEngine.ts`、`comicLayoutTemplateRenderer.ts`、`comicReferences.ts`、`comicExporter.ts`、`comicBookshelf.ts`、`components/comic/ComicStudio.tsx`、`ComicCanvas.tsx`、`ComicPageStrip.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`）：
+  - **画布格子统一为整页模具**：彻底移除逐格单独文生图与逐格抗裂压制词，`page.panels` 直接作为唯一数据源编译 Variant C+ 底图引导边、1/8 严格二值块掩码与出图矢量修边；点击底部「生成整页 / 重新生成整页」一次性汇总全页画面词与定位点（自动换算为整页坐标）出整页成图，超 5 格或 12 个定位点且存在干净自然格缝时静默自动拆双区并无缝拼合。
+  - **V5 精准参考与自由构图无缝衔接**：设定页新增「严格按画布框线出图」单开关（默认开 = Variant C+ 锁框，关 = 纯文生图自由排版）；当开启锁框且启用了 V5 精准参考而当前官方局部重绘暂不支持精准参考时，自动切换实测通过的 V5 图生图锁框底图以保留精准参考（未来官方开放局部重绘精准参考后自动切回 Variant C+），同时保留氛围参考接口占位。
+  - **单格逆向像素锁局部重绘与整页底图管理**：整页出图后，分镜顶栏与分镜操作菜单提供「重绘本格」（Focused 局部重绘 + 1/8 二值掩码 + 选区外 100% 逆向像素锁，并按画布 cover 视口对齐非等比例底图）；分镜顶栏新增「整页底图」菜单支持上传整页图、历史选图、恢复首次生成原图与清空整页图，画布/缩略图/导出均优先消费整页成图并向后兼容旧逐格草稿。
 - v1.289.132 漫画工坊默认选中首格、去除底部黄色提示字并恢复右侧操作台四边圆角（`components/comic/ComicStudio.tsx`、`ComicInspector.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`components/themeDetails.css`）：
   - **多格默认选首格**：初始化、切页、套用模板及删除当前格时默认选中首格，画布清空选区或切到后期嵌字时右侧分镜栏与费用估算自动回退至本页上一选中格或首格，移除「请点选画格或顶部格号条」多格空白态（仅真正 0 格时显示新建空态）。
   - **去除底部黄色提示字**：`ComicGenerateBar` 移除生成按钮上方的琥珀色提示行，保留禁用按钮 `title` 悬浮说明与按钮内 Anlas 费用徽标，对齐实验室底栏观感。

@@ -299,17 +299,18 @@ export const createComicBook = (
 export const collectComicBookImageRefs = (book: ComicBook): { historyIds: string[]; urls: string[] } => {
   const historyIds = new Set<string>();
   const urls = new Set<string>();
+  const collectImage = (image?: { historyId?: string; url?: string }) => {
+    if (image?.historyId) historyIds.add(image.historyId);
+    if (image?.url) urls.add(image.url);
+  };
   for (const page of book.pages) {
     for (const panel of page.panels || []) {
-      if (panel.image?.historyId) historyIds.add(panel.image.historyId);
-      if (panel.image?.url) urls.add(panel.image.url);
+      collectImage(panel.image);
     }
-    if (page.aiPage?.generatedPageImage?.historyId) {
-      historyIds.add(page.aiPage.generatedPageImage.historyId);
-    }
-    if (page.aiPage?.generatedPageImage?.url) {
-      urls.add(page.aiPage.generatedPageImage.url);
-    }
+    collectImage(page.aiPage?.generatedPageImage);
+    collectImage(page.aiPage?.originalGeneratedPageImage);
+    collectImage(page.aiPage?.zoneImages?.['0']);
+    collectImage(page.aiPage?.zoneImages?.['1']);
     for (const zid of page.aiPage?.generatedPageImage?.zoneHistoryIds || []) {
       if (zid) historyIds.add(zid);
     }

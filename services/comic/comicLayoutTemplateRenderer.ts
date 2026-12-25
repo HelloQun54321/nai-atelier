@@ -5,7 +5,7 @@ import {
   drawComicBubbleOnCanvas,
   type ComicBubbleRenderModel,
 } from './comicArtwork';
-import { getPanelBoundingBox, pointInPolygon, rectToPolygon } from './comicGeometry';
+import { getPanelBoundingBox, pointInPolygon, rectToPolygon, rotatePointAround } from './comicGeometry';
 import { resolveEffectiveLayerProps, syncComicLayerStack } from './comicLayers';
 
 /** 分区矩形（整页归一化 0..1 坐标）。 */
@@ -29,6 +29,7 @@ import type {
   ComicBreakoutZone,
   ComicBubbleShape,
   ComicPageDraft,
+  ComicPanel,
   ComicPoint,
   ComicStroke,
 } from './comicTypes';
@@ -159,6 +160,69 @@ export const sortGuidePanelsByPriority = (panels: ComicAiGuidePanel[]): ComicAiG
     return (a.width * a.height) - (b.width * b.height);
   });
 
+const roundGuideCoord = (value: number): number => Math.round((Number.isFinite(value) ? value : 0) * 1000) / 1000;
+
+/**
+ * 把统一数据源 `page.panels` 中的单个分镜格适配为版式渲染器的 `ComicAiGuidePanel`。
+ * 旋转角与画布 `ComicCanvas.getEffectiveManualPoly` 完全同源：围绕未旋转包围盒中心按像素纵横比旋转顶点，
+ * 确保旋转后的格框、蒙版与画布预览逐像素一致。
+ */
+export const panelToLayoutGuide = (
+  panel: ComicPanel,
+  pageWidth: number,
+  pageHeight: number,
+): ComicAiGuidePanel => {
+  const rawPoints = panel.points && panel.points.length >= 3
+    ? panel.points
+    : rectToPolygon(0, 0, 1, 1);
+  let effectivePoints: ComicPoint[] = rawPoints.map(pt => ({ x: pt.x, y: pt.y }));
+  if (panel.rotation) {
+    const bounds = getPanelBoundingBox(rawPoints, 1, 1);
+    const aspect = Math.max(1, pageWidth) / Math.max(1, pageHeight);
+    const center = { x: bounds.cx, y: bounds.cy };
+    effectivePoints = rawPoints.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
+  }
+  const bounds = getPanelBoundingBox(effectivePoints, 1, 1);
+  const bgNormalized = (panel.backgroundColor || '').trim().toLowerCase();
+  const customFillColor = bgNormalized && bgNormalized !== '#ffffff' && bgNormalized !== '#fff' && bgNormalized !== 'transparent'
+    ? panel.backgroundColor
+    : undefined;
+  return {
+    id: panel.id,
+    label: panel.name,
+    summary: panel.prompt,
+    visualNote: panel.prompt,
+    x: roundGuideCoord(bounds.minX),
+    y: roundGuideCoord(bounds.minY),
+    width: roundGuideCoord(bounds.width),
+    height: roundGuideCoord(bounds.height),
+    points: effectivePoints.map(pt => ({ x: pt.x, y: pt.y })),
+    inset: Boolean(panel.inset),
+    bleed: Boolean(panel.bleed),
+    borderless: panel.borderWidth <= 0,
+    ...(customFillColor ? { fillColor: customFillColor } : {}),
+  };
+};
+
+/**
+ * 统一版式数据源：优先消费 `page.panels`（按 zIndex 排序）；
+ * 仅当新画布没有任何分镜格且存在历史 `aiPage.guidePanels` 时回退旧引导格（保持历史草稿/单测兼容）。
+ */
+export const resolveEffectiveLayoutPanels = (page: ComicPageDraft): ComicAiGuidePanel[] => {
+  const panels = page.panels || [];
+  if (panels.length > 0) {
+    return [...panels]
+      .map((panel, index) => ({ panel, index }))
+      .sort((a, b) => {
+        const az = Number.isFinite(a.panel.zIndex) ? a.panel.zIndex : 0;
+        const bz = Number.isFinite(b.panel.zIndex) ? b.panel.zIndex : 0;
+        return az - bz || a.index - b.index;
+      })
+      .map(({ panel }) => panelToLayoutGuide(panel, page.width, page.height));
+  }
+  return page.aiPage?.guidePanels || [];
+};
+
 /**
  * 解析当前页面锁框参数（旧草稿 `'img2img'` 自动平滑迁入 `'infill'`）：
  * - `'infill'`（默认精准锁框，Variant C+）：单格全页 `0.95 / noise 0.02` 防水平腰斩，多格 `1.00 / noise 0`，关闭服务端原图回贴；
@@ -167,12 +231,13 @@ export const sortGuidePanelsByPriority = (panels: ComicAiGuidePanel[]): ComicAiG
 export const resolveLayoutLockConfig = (page: ComicPageDraft): ResolvedLayoutLockConfig => {
   const aiPage = page.aiPage;
   const mode: ComicAiLayoutLockMode = aiPage.layoutLockMode === 'txt2img' ? 'txt2img' : 'infill';
-  const enabled = mode !== 'txt2img' && aiPage.guidePanels.length > 0;
+  const effectivePanels = resolveEffectiveLayoutPanels(page);
+  const enabled = mode !== 'txt2img' && effectivePanels.length > 0;
   const autoTrimFrames = aiPage.autoTrimFrames !== false;
   const gutterStyle: ComicAiGutterStyle = aiPage.gutterStyle === 'black-flashback' ? 'black-flashback' : 'white';
 
-  const regularCount = aiPage.guidePanels.filter(g => !g.inset).length;
-  const hasInset = aiPage.guidePanels.some(g => Boolean(g.inset));
+  const regularCount = effectivePanels.filter(g => !g.inset).length;
+  const hasInset = effectivePanels.some(g => Boolean(g.inset));
   const isSingleSplash = regularCount === 1 && !hasInset && (aiPage.breakoutZones?.length ?? 0) === 0;
   return {
     mode,
@@ -212,6 +277,18 @@ export const mapPagePointToZonePixels = (
   x: ((pt.x - zoneRect.x) / Math.max(0.05, zoneRect.width)) * width,
   y: ((pt.y - zoneRect.y) / Math.max(0.05, zoneRect.height)) * height,
 });
+
+/**
+ * 判定是否走旧版硬锁纯白气泡挖空路径：
+ * - 仅旧 guidePanels 流程（尚无 page.panels）在开启 carveBubbleHoles 且 aiPage.anchors 非空时启用；
+ * - `!== false` 兼容旧草稿未显式写入 carveBubbleHoles 的默认值；
+ * - ai-bubble 模式的气泡由定位点生成，绝不锁死在底图里。
+ */
+export const shouldUseLegacyHardLockBubbles = (page: ComicPageDraft): boolean =>
+  page.aiPage.carveBubbleHoles !== false
+  && page.aiPage.anchors.length > 0
+  && page.panels.length === 0
+  && page.dialogueMode !== 'ai-bubble';
 
 export interface SafeBubbleHoleSpec {
   /** 整页归一化坐标下的安全避让椭圆（已向所属格内部内缩 ≥ 3%）。 */
@@ -711,8 +788,8 @@ export const renderComicZoneLayoutTemplate = (
   ctx.fillStyle = isFlashback ? LAYOUT_LOCK_COLORS.gutterFlashback : LAYOUT_LOCK_COLORS.gutterWhite;
   ctx.fillRect(0, 0, width, height);
 
-  // 取全部引导格（含跨边界或局部落入当前区的格），分常规格与画中画叠框
-  const allGuides = aiPage.guidePanels;
+  // 取全部有效分镜格（优先 page.panels），分常规格与画中画叠框
+  const allGuides = resolveEffectiveLayoutPanels(page);
   const regularGuides = allGuides.filter(g => !g.inset);
   const insetGuides = allGuides.filter(g => g.inset);
   const shouldWidenInternalGutters = regularGuides.length > 1 && extraInsetPerSide > 0.25;
@@ -788,7 +865,7 @@ export const renderComicZoneLayoutTemplate = (
 
   // 5. 气泡纯白无噪点避让椭圆（严格内缩 ≥ 3%，禁止贴死或跨过黑边框）
   let bubbleHoleCount = 0;
-  if (aiPage.carveBubbleHoles) {
+  if (shouldUseLegacyHardLockBubbles(page)) {
     for (const anchor of aiPage.anchors) {
       const hole = computeSafeBubbleHoleEllipse(anchor, allGuides, zone.rect, width, height);
       if (!hole) continue;
@@ -1052,7 +1129,9 @@ export const collectHardLockedZoneBubbles = (
   width: number,
   height: number,
 ): HardLockedZoneBubbleSpec[] => {
-  if (page.aiPage.carveBubbleHoles === false || page.dialogueMode === 'ai-bubble') {
+  // 2 档气泡兼容：仅旧 guidePanels 流程（尚无 page.panels）启用硬锁空泡挖空；
+  // 新统一 page.panels 流程下 clean-vector 后期加气泡 / ai-bubble 走定位点，不把气泡锁死在底图里。
+  if (!shouldUseLegacyHardLockBubbles(page)) {
     return [];
   }
   const margin = 0.08;
@@ -1313,8 +1392,9 @@ export const renderComicZoneInfillTemplate = async (
   const effectiveGutterPx = (page.gutterPx || 14) * zoneScale;
   const maskParams = resolveInfillMaskGeometryParams(effectiveGutterPx);
 
-  const regularGuides = aiPage.guidePanels.filter(g => !g.inset);
-  const insetGuides = aiPage.guidePanels.filter(g => g.inset);
+  const effectivePanels = resolveEffectiveLayoutPanels(page);
+  const regularGuides = effectivePanels.filter(g => !g.inset);
+  const insetGuides = effectivePanels.filter(g => g.inset);
   const isSingleSplash = regularGuides.length === 1 && insetGuides.length === 0 && (aiPage.breakoutZones?.length ?? 0) === 0;
   const breakouts = aiPage.breakoutZones || [];
   const bubbles = collectHardLockedZoneBubbles(page, zone.rect, width, height);

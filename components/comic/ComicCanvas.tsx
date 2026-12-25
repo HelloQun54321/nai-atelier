@@ -110,6 +110,8 @@ interface ComicCanvasProps {
   brushOpacity: number;
   generatingPanelId?: string | null;
   livePreviewImage?: string | null;
+  generatingPage?: boolean;
+  livePagePreviewImage?: string | null;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -202,6 +204,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   brushOpacity,
   generatingPanelId,
   livePreviewImage,
+  generatingPage,
+  livePagePreviewImage,
   canUndo,
   canRedo,
   onUndo,
@@ -324,6 +328,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
   const pageW = draft.width;
   const pageH = draft.height;
+  const pageImageUrl = draft.aiPage?.generatedPageImage?.url || '';
+  const displayPageImageUrl = generatingPage && livePagePreviewImage ? livePagePreviewImage : pageImageUrl;
+  const hasPageImage = Boolean(displayPageImageUrl);
   const displayW = Math.round(pageW * zoom);
   const displayH = Math.round(pageH * zoom);
   // 屏幕等宽缩放系数：让 SVG 选区控制点（8px 方块）与旋转柄（14px 圆形）在任意缩放下保持固定物理像素
@@ -368,6 +375,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         (activeTool === 'frame-image' || event.altKey)
         && draft.creationMode === 'manual'
         && selection?.kind === 'panel'
+        && !hasPageImage
         && onWheelScalePanelImage
       ) {
         const panel = draft.panels.find(p => p.id === selection.id);
@@ -385,7 +393,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [zoom, onZoomChange, activeTool, draft.creationMode, draft.panels, selection, onWheelScalePanelImage]);
+  }, [zoom, onZoomChange, activeTool, draft.creationMode, draft.panels, selection, onWheelScalePanelImage, hasPageImage]);
 
   const toNormalizedPoint = (clientX: number, clientY: number): ComicPoint => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -401,6 +409,51 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     const safeNx = Math.max(0, Math.min(1, nx));
     const safeNy = Math.max(0, Math.min(1, ny));
     const pt = { x: safeNx, y: safeNy };
+    if (hasPageImage) {
+      try {
+        const cache = sampledImageCacheRef.current;
+        let pending = cache.get(displayPageImageUrl);
+        if (!pending) {
+          const { promise, resolve, reject } = Promise.withResolvers<HTMLImageElement>();
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.onload = () => resolve(img);
+          img.onerror = () => {
+            cache.delete(displayPageImageUrl);
+            reject(new Error('image load failed'));
+          };
+          img.src = displayPageImageUrl;
+          pending = promise;
+          cache.set(displayPageImageUrl, pending);
+        }
+        const img = await pending;
+        const naturalW = img.naturalWidth || 0;
+        const naturalH = img.naturalHeight || 0;
+        if (naturalW <= 0 || naturalH <= 0) return syncedDraft.backgroundColor || '#ffffff';
+        const coverScale = Math.max(pageW / naturalW, pageH / naturalH);
+        const drawW = naturalW * coverScale;
+        const drawH = naturalH * coverScale;
+        const drawX = (pageW - drawW) / 2;
+        const drawY = (pageH - drawH) / 2;
+        const u = (safeNx * pageW - drawX) / drawW;
+        const v = (safeNy * pageH - drawY) / drawH;
+        if (u < 0 || u > 1 || v < 0 || v > 1) return syncedDraft.backgroundColor || '#ffffff';
+        const sx = Math.min(naturalW - 1, Math.max(0, Math.floor(u * naturalW)));
+        const sy = Math.min(naturalH - 1, Math.max(0, Math.floor(v * naturalH)));
+        const canvas = document.createElement('canvas');
+        canvas.width = 1;
+        canvas.height = 1;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return '#ffffff';
+        ctx.imageSmoothingEnabled = false;
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.drawImage(img, -sx, -sy, naturalW, naturalH);
+        const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
+        return `#${[r, g, b].map(value => value.toString(16).padStart(2, '0')).join('')}`;
+      } catch {
+        return '#ffffff';
+      }
+    }
     let hitPanel: ComicPanel | undefined;
     for (let i = sortedPanels.length - 1; i >= 0; i -= 1) {
       const panel = sortedPanels[i];
@@ -701,7 +754,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           if (!panelsLayerProps.locked && !panel.locked) {
             event.currentTarget.setPointerCapture?.(event.pointerId);
             // 专门的「格内移图 (M)」或选择工具下按住 Alt 直接平移图内构图
-            if ((activeTool === 'frame-image' || event.altKey) && panel.image?.url) {
+            if ((activeTool === 'frame-image' || event.altKey) && !hasPageImage && panel.image?.url) {
               setDrag({
                 kind: 'pan-image',
                 panelId: panel.id,
@@ -1176,7 +1229,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             ? 'cursor-copy'
             : 'cursor-default';
 
-  const hasRenderedImages = draft.panels.some(p => Boolean(p.image?.url))
+  const hasRenderedImages = Boolean(pageImageUrl)
+    || Boolean(generatingPage)
+    || Boolean(livePagePreviewImage)
+    || draft.panels.some(p => Boolean(p.image?.url))
     || (syncedDraft.imageLayers?.length ?? 0) > 0
     || Boolean(livePreviewImage);
 
@@ -1350,15 +1406,27 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 };
 
                 if (layerNode.kind === 'panels') {
-                  
                   return (
                     <g key={layerNode.id} style={layerStyle}>
+                      {hasPageImage && (
+                        <image
+                          href={displayPageImageUrl}
+                          x={0}
+                          y={0}
+                          width={pageW}
+                          height={pageH}
+                          preserveAspectRatio="xMidYMid slice"
+                          pointerEvents="none"
+                        />
+                      )}
                       {sortedPanels.map(panel => {
                         const bounds = getPanelBoundingBox(panel.points, pageW, pageH);
                         const isSelected = selection?.kind === 'panel' && selection.id === panel.id;
                         const isSliceTarget = sliceTargetIds.has(panel.id);
                         const isGeneratingThis = generatingPanelId === panel.id;
-                        const previewUrl = isGeneratingThis && livePreviewImage ? livePreviewImage : panel.image?.url;
+                        const livePanelPreviewUrl = isGeneratingThis && livePreviewImage ? livePreviewImage : undefined;
+                        const previewUrl = hasPageImage ? livePanelPreviewUrl : (livePanelPreviewUrl || panel.image?.url);
+                        const isLivePreview = Boolean(livePanelPreviewUrl);
                         const imgW = panel.image?.width || bounds.width;
                         const imgH = panel.image?.height || bounds.height;
                         const coverScale = Math.max(bounds.width / Math.max(1, imgW), bounds.height / Math.max(1, imgH)) * (panel.image?.scale || 1);
@@ -1374,9 +1442,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           >
                             <polygon
                               points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
-                              fill={panel.backgroundColor || '#f8fafc'}
+                              fill={hasPageImage ? 'transparent' : (panel.backgroundColor || '#f8fafc')}
                             />
-                            {isMonochrome && !previewUrl && (
+                            {isMonochrome && !hasPageImage && !previewUrl && (
                               <polygon
                                 points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
                                 fill="url(#comic-halftone-dots)"
@@ -1389,25 +1457,34 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               <g clipPath={`url(#comic-clip-${panel.id})`}>
                                 <image
                                   href={previewUrl}
-                                  x={isGeneratingThis && livePreviewImage ? bounds.minX : drawX}
-                                  y={isGeneratingThis && livePreviewImage ? bounds.minY : drawY}
-                                  width={isGeneratingThis && livePreviewImage ? bounds.width : drawW}
-                                  height={isGeneratingThis && livePreviewImage ? bounds.height : drawH}
+                                  x={isLivePreview ? bounds.minX : drawX}
+                                  y={isLivePreview ? bounds.minY : drawY}
+                                  width={isLivePreview ? bounds.width : drawW}
+                                  height={isLivePreview ? bounds.height : drawH}
                                   preserveAspectRatio="xMidYMid slice"
                                 />
                               </g>
                             )}
                             {(() => {
                               const isBorderlessUnfilled = panel.borderWidth === 0 && !isSelected && !isSliceTarget && (!panel.image?.url || panel.inset);
+                              const pageImageHelperStroke = panel.borderWidth <= 0 ? 'rgba(99,102,241,0.10)' : 'rgba(99,102,241,0.22)';
                               return (
                                 <>
                                   <polygon
                                     points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
                                     fill={isSliceTarget ? 'rgba(239,68,68,0.08)' : 'none'}
-                                    stroke={isSliceTarget ? '#ef4444' : panel.inset ? '#d97706' : isBorderlessUnfilled ? '#94a3b8' : (panel.borderColor || '#111827')}
-                                    strokeWidth={isSliceTarget ? 2 : isBorderlessUnfilled ? 1.5 : panel.borderWidth}
-                                    vectorEffect={isSliceTarget ? 'non-scaling-stroke' : undefined}
-                                    strokeDasharray={isSliceTarget ? '10 6' : isBorderlessUnfilled ? '8 6' : undefined}
+                                    stroke={isSliceTarget
+                                      ? '#ef4444'
+                                      : hasPageImage
+                                        ? (isSelected ? 'none' : pageImageHelperStroke)
+                                        : panel.inset ? '#d97706' : isBorderlessUnfilled ? '#94a3b8' : (panel.borderColor || '#111827')}
+                                    strokeWidth={isSliceTarget ? 2 : hasPageImage ? 1.5 : isBorderlessUnfilled ? 1.5 : panel.borderWidth}
+                                    vectorEffect={isSliceTarget || hasPageImage ? 'non-scaling-stroke' : undefined}
+                                    strokeDasharray={isSliceTarget
+                                      ? '10 6'
+                                      : hasPageImage
+                                        ? (isSelected ? undefined : '6 4')
+                                        : isBorderlessUnfilled ? '8 6' : undefined}
                                     strokeLinejoin="miter"
                                   />
                                   {isSelected && !isSliceTarget && (
@@ -1415,7 +1492,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                       points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
                                       fill="none"
                                       stroke={panel.inset ? '#d97706' : 'var(--color-indigo-500, #6366f1)'}
-                                      strokeWidth={1.5}
+                                      strokeWidth={hasPageImage ? 2 : 1.5}
                                       vectorEffect="non-scaling-stroke"
                                       strokeLinejoin="miter"
                                     />
@@ -1431,6 +1508,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           </g>
                         );
                       })}
+                      {generatingPage && !livePagePreviewImage && (
+                        <rect x={0} y={0} width={pageW} height={pageH} fill="rgba(79,70,229,0.10)" pointerEvents="none" />
+                      )}
                     </g>
                   );
                 }
@@ -2036,7 +2116,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 {sortedPanels.map((panel, panelOrderIdx) => {
                   const isSelected = selection?.kind === 'panel' && selection.id === panel.id;
                   const isGeneratingThis = generatingPanelId === panel.id;
-                  const hasImage = Boolean((isGeneratingThis && livePreviewImage) || panel.image?.url);
+                  const hasImage = hasPageImage || Boolean((isGeneratingThis && livePreviewImage) || panel.image?.url);
                   const effPoly = getEffectiveManualPoly(panel);
                   const bounds = getPanelBoundingBox(effPoly, 1, 1);
                   const badgePx = placeComicPanelBadgePx(effPoly, displayW, displayH, 20, 20);

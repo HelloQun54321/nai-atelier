@@ -22,7 +22,7 @@ import {
   type StyleCharacterHit,
 } from '../../services/comic/comicStyleGuard';
 import { formatGenerationCostLabel } from '../../services/anlasBudget';
-import { evaluateAnchorGuard } from '../../services/comic/comicPromptBuilder';
+import { planComicPageZones } from '../../services/comic/comicPageEngine';
 import {
   ComicGenerateBar,
   type ComicInspectorTab,
@@ -41,6 +41,7 @@ interface ComicInspectorProps {
   activeTool: ComicTool;
   brushColor: string;
   brushSize: number;
+  generatingMode: 'page' | 'panel' | null;
   generatingPanelId: string | null;
   generationStageText: string;
   estimatedCost: number;
@@ -60,9 +61,13 @@ interface ComicInspectorProps {
   onTogglePanelBorderless?: (panelId: string) => void;
   onBeginPanelSliderEdit?: () => void;
   onCommitPanelSliderEdit?: (panelId: string) => void;
-  onUploadImageToPanel?: (panelId: string, file: File) => void;
-  panelHistoryRequestToken?: number;
-  onGeneratePanel: (panelId: string) => void;
+  onGeneratePage: () => void;
+  onRedrawPanel: (panelId: string) => void;
+  onUploadPageImage: (file: File) => void;
+  onSelectPageHistoryImage: (item: LocalGenItem) => void;
+  onRestoreOriginalPageImage: () => void;
+  onClearPageImage: () => void;
+  pageHistoryRequestToken?: number;
   onCancelGeneration: () => void;
   onUpdateBubble: (id: string, updater: (item: ComicBubbleItem) => ComicBubbleItem, commit?: boolean) => void;
   onDuplicateBubble?: (id: string) => void;
@@ -95,6 +100,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   activeTool,
   brushColor,
   brushSize,
+  generatingMode,
   generatingPanelId,
   generationStageText,
   estimatedCost,
@@ -114,9 +120,13 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onTogglePanelBorderless,
   onBeginPanelSliderEdit,
   onCommitPanelSliderEdit,
-  onUploadImageToPanel,
-  panelHistoryRequestToken,
-  onGeneratePanel,
+  onGeneratePage,
+  onRedrawPanel,
+  onUploadPageImage,
+  onSelectPageHistoryImage,
+  onRestoreOriginalPageImage,
+  onClearPageImage,
+  pageHistoryRequestToken,
   onCancelGeneration,
   onUpdateBubble,
   onDuplicateBubble,
@@ -158,10 +168,10 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   );
 
   useEffect(() => {
-    if (panelHistoryRequestToken && panelHistoryRequestToken > 0) {
+    if (pageHistoryRequestToken && pageHistoryRequestToken > 0) {
       setHistoryPickerOpen(true);
     }
-  }, [panelHistoryRequestToken]);
+  }, [pageHistoryRequestToken]);
 
   // 画风页折叠状态常驻于此，仅存组件内存，切换页签不丢失
   const [stylePositiveOpenOverride, setStylePositiveOpenOverride] = useState<boolean | null>(null);
@@ -224,41 +234,31 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   const activePanel = selectedPanel ?? rememberedPanel ?? draft.panels[0];
 
   const handleSelectHistoryImage = (item: LocalGenItem) => {
-    if (!activePanel) return;
-    onUpdatePanel(activePanel.id, current => ({
-      ...current,
-      image: {
-        url: item.imageUrl,
-        historyId: item.id,
-        width: item.params?.width,
-        height: item.params?.height,
-        offsetX: 0,
-        offsetY: 0,
-        scale: 1,
-      },
-    }), true);
+    onSelectPageHistoryImage(item);
     setHistoryPickerOpen(false);
   };
 
-  const activePanelGuard = activePanel ? evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode) : undefined;
-  const canGenerate = Boolean(
-    activePanel && (draft.globalBasePrompt.trim() || activePanel.prompt.trim() || activePanel.anchors.length > 0),
+  const hasPageImage = Boolean(draft.aiPage?.generatedPageImage?.url);
+  const hasOriginalPageImage = Boolean(
+    draft.aiPage?.originalGeneratedPageImage?.url
+    && draft.aiPage.originalGeneratedPageImage.url !== draft.aiPage.generatedPageImage?.url,
   );
-  const generating = Boolean(generatingPanelId);
-  const generateDisabled = generating || !activePanel || activePanelGuard?.level === 'hard-exceeded' || !canGenerate;
-  const primaryLabel = activePanel?.image?.url ? t('重新生成') : t('生成');
+  const canGenerate = Boolean(
+    draft.globalBasePrompt.trim()
+    || draft.panels.some(panel => (
+      panel.prompt.trim()
+      || panel.anchors.some(anchor => anchor.enabled && (anchor.prompt.trim() || anchor.bubbleText?.trim()))
+    )),
+  );
+  const pagePlan = useMemo(() => planComicPageZones(draft), [draft]);
+  const pageZoneHardExceeded = pagePlan.overallLevel === 'hard-exceeded';
+  const generating = Boolean(generatingMode);
+  const generateDisabled = generating || !canGenerate || pageZoneHardExceeded;
+  const primaryLabel = hasPageImage ? t('重新生成整页') : t('生成整页');
   const generateProgressText = generationStageText || t('生成中…');
-  const generateDisabledReason = !activePanel
-    ? t('请先新建分镜格')
-    : !canGenerate
-      ? t('请先填写全页画风或本格画面描述')
-      : activePanelGuard?.level === 'hard-exceeded'
-        ? t('定位点超过上限，请精简后再生成')
-        : undefined;
-
-  const handlePrimaryGenerate = () => {
-    if (activePanel) onGeneratePanel(activePanel.id);
-  };
+  const generateDisabledReason = pageZoneHardExceeded
+    ? t('分镜或定位点过多（超过 24 槽上限），请先减少定位点')
+    : (canGenerate ? undefined : t('请先填写全页画风或分镜描述'));
 
   return (
     <aside className="comic-inspector appearance-panel flex h-full w-full flex-col overflow-hidden border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
@@ -309,13 +309,20 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             allCharacterChains={allCharacterChains}
             promptTidyOption={promptTidyOption}
             copyPrompt={copyPrompt}
+            hasPageImage={hasPageImage}
+            hasOriginalPageImage={hasOriginalPageImage}
+            generating={generating}
+            generatingPanelId={generatingPanelId}
             onSelect={onSelect}
             onQuickAddPanel={onQuickAddPanel}
             onUpdatePanel={onUpdatePanel}
             onDeletePanel={onDeletePanel}
             onBringPanelOrder={onBringPanelOrder}
-            onUploadImageToPanel={onUploadImageToPanel}
-            onOpenHistoryPicker={() => setHistoryPickerOpen(true)}
+            onRedrawPanel={onRedrawPanel}
+            onUploadPageImage={onUploadPageImage}
+            onOpenPageHistoryPicker={() => setHistoryPickerOpen(true)}
+            onRestoreOriginalPageImage={onRestoreOriginalPageImage}
+            onClearPageImage={onClearPageImage}
             onTogglePanelOverlay={onTogglePanelOverlay}
             onTogglePanelBorderless={onTogglePanelBorderless}
             onBeginPanelSliderEdit={onBeginPanelSliderEdit}
@@ -365,7 +372,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
         generating={generating}
         progressText={generateProgressText}
         disabled={generateDisabled}
-        onPrimary={handlePrimaryGenerate}
+        onPrimary={onGeneratePage}
         onStop={onCancelGeneration}
         warningText={generateDisabledReason}
       />

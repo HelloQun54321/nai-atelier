@@ -12,6 +12,7 @@ import {
   Layers,
   MoreVertical,
   Plus,
+  RefreshCw,
   RotateCcw,
   Trash2,
   Upload,
@@ -59,13 +60,20 @@ interface ComicInspectorManualPanelTabProps {
   allCharacterChains: PromptChain[];
   promptTidyOption?: PromptTidyOptions;
   copyPrompt: (value: string, label: string) => void;
+  hasPageImage: boolean;
+  hasOriginalPageImage: boolean;
+  generating: boolean;
+  generatingPanelId: string | null;
   onSelect: (selection: ComicSelection) => void;
   onQuickAddPanel: () => void;
   onUpdatePanel: (panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit?: boolean) => void;
   onDeletePanel: (panelId: string) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
-  onUploadImageToPanel?: (panelId: string, file: File) => void;
-  onOpenHistoryPicker: () => void;
+  onRedrawPanel: (panelId: string) => void;
+  onUploadPageImage: (file: File) => void;
+  onOpenPageHistoryPicker: () => void;
+  onRestoreOriginalPageImage: () => void;
+  onClearPageImage: () => void;
   onTogglePanelOverlay?: (panelId: string) => void;
   onTogglePanelBorderless?: (panelId: string) => void;
   onBeginPanelSliderEdit?: () => void;
@@ -83,13 +91,20 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   allCharacterChains,
   promptTidyOption,
   copyPrompt,
+  hasPageImage,
+  hasOriginalPageImage,
+  generating,
+  generatingPanelId,
   onSelect,
   onQuickAddPanel,
   onUpdatePanel,
   onDeletePanel,
   onBringPanelOrder,
-  onUploadImageToPanel,
-  onOpenHistoryPicker,
+  onRedrawPanel,
+  onUploadPageImage,
+  onOpenPageHistoryPicker,
+  onRestoreOriginalPageImage,
+  onClearPageImage,
   onTogglePanelOverlay,
   onTogglePanelBorderless,
   onBeginPanelSliderEdit,
@@ -102,12 +117,14 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const [expandedAnchorId, setExpandedAnchorId] = useState<string>('');
   const [negOpen, setNegOpen] = useState(false);
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
+  const [pageImageMenuOpen, setPageImageMenuOpen] = useState(false);
   const [promptMenuOpen, setPromptMenuOpen] = useState(false);
   const [libraryChooserOpen, setLibraryChooserOpen] = useState(false);
   const [librarySaveOpen, setLibrarySaveOpen] = useState(false);
   const [clearedPromptBackup, setClearedPromptBackup] = useState<{ panelId: string; text: string } | null>(null);
 
-  const panelFileInputRef = useRef<HTMLInputElement>(null);
+  const pageFileInputRef = useRef<HTMLInputElement>(null);
+  const pageImageMenuBtnRef = useRef<HTMLButtonElement>(null);
   const panelMenuBtnRef = useRef<HTMLButtonElement>(null);
   const promptMenuBtnRef = useRef<HTMLButtonElement>(null);
   const activePanelId = activePanel?.id;
@@ -213,74 +230,70 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     }
   }, [alertDialog, anchorWarningLevel]);
 
-  const indexBar = draft.panels.length === 0 ? null : (
-    <div className="flex h-9 flex-none items-center gap-1.5 border-b border-gray-200/60 px-3 dark:border-gray-800/60">
-      <span className="flex-none text-meta font-semibold text-gray-400">{t('格')}</span>
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {draft.panels.map((panel, index) => {
-          const isActive = activePanel?.id === panel.id;
-          const hasImg = Boolean(panel.image?.url);
-          return (
-            <button
-              key={panel.id}
-              type="button"
-              aria-label={t('切换到第 {0} 格', [index + 1])}
-              aria-pressed={isActive}
-              onClick={() => onSelect({ kind: 'panel', id: panel.id })}
-              {...COMIC_CONTROL_PROPS}
-              data-control-size="compact"
-              data-active={isActive ? 'true' : undefined}
-              className={`comic-panel-index relative inline-flex h-6 min-w-6 flex-none items-center justify-center rounded-md border px-1.5 text-xs font-semibold tabular-nums transition-colors ${
-                isActive
-                  ? COMIC_ACTIVE_CONTROL_CLASS
-                  : 'border-transparent text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
-              }`}
-            >
-              <span>{index + 1}</span>
-              {hasImg && (
-                <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              )}
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex flex-none items-center gap-0.5">
-        <ComicMiniIconButton size="sm" label={t('新增分镜格')} onClick={onQuickAddPanel}>
-          <Plus />
-        </ComicMiniIconButton>
-        {activePanel && (
-          <>
-            <span aria-hidden="true" className="mx-1 h-3.5 w-px flex-none bg-gray-200 dark:bg-gray-800" />
-            {onUploadImageToPanel && (
-              <>
-                <input
-                  ref={panelFileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  aria-hidden="true"
-                  className="hidden"
-                  onChange={e => {
-                    const file = e.target.files?.[0];
-                    e.target.value = '';
-                    if (file) onUploadImageToPanel(activePanel.id, file);
-                  }}
-                />
-                <ComicMiniIconButton
-                  size="sm"
-                  label={t('上传本地图片填入')}
-                  onClick={() => panelFileInputRef.current?.click()}
-                >
-                  <Upload />
-                </ComicMiniIconButton>
-              </>
-            )}
-            <ComicMiniIconButton
-              size="sm"
-              label={t('从生成历史选图填入')}
-              onClick={onOpenHistoryPicker}
-            >
-              <ImageIcon />
-            </ComicMiniIconButton>
+  const indexBar = (
+    <>
+      <div className="flex h-9 flex-none items-center gap-1.5 border-b border-gray-200/60 px-3 dark:border-gray-800/60">
+        <span className="flex-none text-meta font-semibold text-gray-400">{t('格')}</span>
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {draft.panels.map((panel, index) => {
+            const isActive = activePanel?.id === panel.id;
+            const hasLegacyPanelImage = !hasPageImage && Boolean(panel.image?.url);
+            return (
+              <button
+                key={panel.id}
+                type="button"
+                aria-label={t('切换到第 {0} 格', [index + 1])}
+                aria-pressed={isActive}
+                onClick={() => onSelect({ kind: 'panel', id: panel.id })}
+                {...COMIC_CONTROL_PROPS}
+                data-control-size="compact"
+                data-active={isActive ? 'true' : undefined}
+                className={`comic-panel-index relative inline-flex h-6 min-w-6 flex-none items-center justify-center rounded-md border px-1.5 text-xs font-semibold tabular-nums transition-colors ${
+                  isActive
+                    ? COMIC_ACTIVE_CONTROL_CLASS
+                    : 'border-transparent text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200'
+                }`}
+              >
+                <span>{index + 1}</span>
+                {hasLegacyPanelImage && (
+                  <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex flex-none items-center gap-0.5">
+          <ComicMiniIconButton size="sm" label={t('新增分镜格')} onClick={onQuickAddPanel}>
+            <Plus />
+          </ComicMiniIconButton>
+          {activePanel && (
+            <>
+              <span aria-hidden="true" className="mx-1 h-3.5 w-px flex-none bg-gray-200 dark:bg-gray-800" />
+              <ComicMiniIconButton
+                size="sm"
+                label={hasPageImage ? t('重绘本格') : t('先生成整页后可局部重绘本格')}
+                disabled={!hasPageImage || generating}
+                onClick={() => onRedrawPanel(activePanel.id)}
+              >
+                <RefreshCw aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
+              </ComicMiniIconButton>
+            </>
+          )}
+          <ComicMiniIconButton
+            ref={pageImageMenuBtnRef}
+            size="sm"
+            label={t('整页底图')}
+            aria-haspopup="menu"
+            aria-expanded={pageImageMenuOpen}
+            active={pageImageMenuOpen}
+            onClick={() => {
+              setPanelMenuOpen(false);
+              setPageImageMenuOpen(open => !open);
+            }}
+          >
+            <ImageIcon />
+          </ComicMiniIconButton>
+          {activePanel && (
             <ComicMiniIconButton
               ref={panelMenuBtnRef}
               size="sm"
@@ -288,14 +301,87 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               aria-haspopup="menu"
               aria-expanded={panelMenuOpen}
               active={panelMenuOpen}
-              onClick={() => setPanelMenuOpen(open => !open)}
+              onClick={() => {
+                setPageImageMenuOpen(false);
+                setPanelMenuOpen(open => !open);
+              }}
             >
               <MoreVertical />
             </ComicMiniIconButton>
-          </>
-        )}
+          )}
+        </div>
+        <input
+          ref={pageFileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          aria-hidden="true"
+          className="hidden"
+          onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) onUploadPageImage(file);
+          }}
+        />
       </div>
-    </div>
+      {pageImageMenuOpen && (
+        <AnchoredToolbarPopover
+          anchorRef={pageImageMenuBtnRef}
+          title={t('整页底图')}
+          width={200}
+          compact
+          onClose={() => setPageImageMenuOpen(false)}
+        >
+          <button
+            type="button"
+            className={TOOLBAR_MENU_CLASS}
+            onClick={() => {
+              setPageImageMenuOpen(false);
+              pageFileInputRef.current?.click();
+            }}
+          >
+            <Upload aria-hidden="true" />
+            <span>{t('上传整页底图')}</span>
+          </button>
+          <button
+            type="button"
+            className={TOOLBAR_MENU_CLASS}
+            onClick={() => {
+              setPageImageMenuOpen(false);
+              onOpenPageHistoryPicker();
+            }}
+          >
+            <ImageIcon aria-hidden="true" />
+            <span>{t('从历史选整页图')}</span>
+          </button>
+          {hasOriginalPageImage && (
+            <button
+              type="button"
+              className={TOOLBAR_MENU_CLASS}
+              onClick={() => {
+                setPageImageMenuOpen(false);
+                onRestoreOriginalPageImage();
+              }}
+            >
+              <RotateCcw aria-hidden="true" />
+              <span>{t('恢复首次生成原图')}</span>
+            </button>
+          )}
+          {hasPageImage && (
+            <button
+              type="button"
+              className={`${TOOLBAR_MENU_CLASS} text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30`}
+              onClick={() => {
+                setPageImageMenuOpen(false);
+                onClearPageImage();
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+              <span>{t('清空整页底图')}</span>
+            </button>
+          )}
+        </AnchoredToolbarPopover>
+      )}
+    </>
   );
 
   if (!activePanel) {
@@ -331,7 +417,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {indexBar}
         <div className="comic-scroll-area min-h-0 flex-1 overflow-y-auto text-xs">
-          {activePanel.image?.url && (
+          {!hasPageImage && Boolean(activePanel.image?.url) && (
             <div className="flex items-center gap-2 border-b border-gray-200/60 px-3.5 py-2 dark:border-gray-800/60">
               <span className={`flex-none ${COMIC_FIELD_LABEL_CLASS}`}>{t('缩放')}</span>
               <input
@@ -339,7 +425,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 aria-label={t('格内缩放')}
                 min={50}
                 max={400}
-                value={Math.round((activePanel.image.scale || 1) * 100)}
+                value={Math.round((activePanel.image?.scale || 1) * 100)}
                 onPointerDown={() => onBeginPanelSliderEdit?.()}
                 onFocus={() => onBeginPanelSliderEdit?.()}
                 onChange={e => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, scale: Number(e.target.value) / 100 } }) : p, false)}
@@ -348,7 +434,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 className="min-w-0 flex-1 accent-[var(--nai-accent)]"
               />
               <span className="w-9 flex-none text-right font-mono text-micro tabular-nums text-gray-500">
-                {Math.round((activePanel.image.scale || 1) * 100)}%
+                {Math.round((activePanel.image?.scale || 1) * 100)}%
               </span>
               <button
                 type="button"
@@ -693,6 +779,19 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           compact
           onClose={() => setPanelMenuOpen(false)}
         >
+          {hasPageImage && (
+            <button
+              type="button"
+              className={TOOLBAR_MENU_CLASS}
+              onClick={() => {
+                onRedrawPanel(activePanel.id);
+                setPanelMenuOpen(false);
+              }}
+            >
+              <RefreshCw aria-hidden="true" />
+              <span>{t('重绘本格')}</span>
+            </button>
+          )}
           {onTogglePanelOverlay && (
             <button
               type="button"

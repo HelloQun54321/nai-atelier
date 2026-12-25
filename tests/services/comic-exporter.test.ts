@@ -243,6 +243,89 @@ describe('comicExporter 贴纸不透明度、离屏画布池化与自定义素�
     expect(getStackDepth()).toBe(0);
   });
 
+  it('有整页成图时导出整页底图，不再逐格覆盖白色格底或重描框线', async () => {
+    const created = installCanvasMock();
+    class FakeImage {
+      crossOrigin = '';
+      naturalWidth = 832;
+      naturalHeight = 1216;
+      complete = true;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_url: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    globalThis.Image = FakeImage as unknown as typeof Image;
+
+    const page = createInitialComicDraft();
+    page.width = 832;
+    page.height = 1216;
+    page.panels = page.panels.map(panel => ({ ...panel, backgroundColor: '#ff00ff' }));
+    page.aiPage.generatedPageImage = {
+      url: 'https://example.invalid/full-page.png',
+      width: 832,
+      height: 1216,
+    };
+    page.bubbles = [];
+    page.texts = [];
+    page.drawingLayers = [];
+    page.stickers = [];
+    page.imageLayers = [];
+    page.layerStack = [];
+
+    const blob = await renderComicPageToBlob(page);
+    expect(blob.size).toBeGreaterThan(0);
+    const main = created[0].mock;
+    // 仅纸张底色一次 fill；整页成图走 drawImage，绝不再逐格填充格底色或描边
+    expect(main.alphasAtFill).toHaveLength(1);
+    expect(main.alphasAtStroke).toHaveLength(0);
+    expect(main.drawImageCalls).toHaveLength(1);
+    expect(main.drawImageCalls[0]).toMatchObject({ x: 0, y: 0, w: 832, h: 1216 });
+  });
+
+  it('无整页成图时旧 panel.image 仍按逐格路径正常导出', async () => {
+    const created = installCanvasMock();
+    class FakeImage {
+      crossOrigin = '';
+      naturalWidth = 200;
+      naturalHeight = 120;
+      complete = true;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_url: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    globalThis.Image = FakeImage as unknown as typeof Image;
+
+    const page = createInitialComicDraft();
+    page.title = 'legacy-panel-export';
+    page.width = 400;
+    page.height = 400;
+    page.panels = page.panels.slice(0, 2).map((panel, index) => (
+      index === 0
+        ? { ...panel, backgroundColor: '#ffeeee', image: { url: 'https://example.invalid/panel.png', offsetX: 0, offsetY: 0, scale: 1 } }
+        : { ...panel, backgroundColor: '#eeeeff' }
+    ));
+    page.bubbles = [];
+    page.texts = [];
+    page.drawingLayers = [];
+    page.stickers = [];
+    page.imageLayers = [];
+    page.layerStack = [];
+
+    const blob = await renderComicPageToBlob(page);
+    expect(blob.size).toBeGreaterThan(0);
+    const main = created[0].mock;
+    // 纸张白底 + 两个分镜格底色各一次 fill，并逐格描边
+    expect(main.alphasAtFill).toHaveLength(3);
+    expect(main.alphasAtStroke).toHaveLength(2);
+    expect(main.drawImageCalls).toHaveLength(1);
+    expect(main.drawImageCalls[0].w).toBeGreaterThan(0);
+    expect(main.drawImageCalls[0].h).toBeGreaterThan(0);
+  });
+
   it('renderComicPageToBlob 中贴纸最终不透明度严格等于 sticker.opacity * eff.opacity（含编组继承）', async () => {
     const created = installCanvasMock();
     const page = createInitialComicDraft();
@@ -487,10 +570,24 @@ describe('comicExporter 贴纸不透明度、离屏画布池化与自定义素�
 describe('comicLayoutTemplateRenderer 自定义气泡与未知形状兼容', () => {
   it('未知 shape 字符串安全回退，透明底自定义气泡仍纳入硬锁列表并支持 alpha 轮廓绘制', () => {
     const page = createInitialComicDraft();
+    // 硬锁只是旧 guidePanels 草稿（无统一 page.panels）的兼容路径
+    page.panels = [];
     page.title = 'infill-compat';
     page.dialogueMode = 'clean-vector';
     page.aiPage.carveBubbleHoles = true;
-    page.aiPage.anchors = [];
+    // 旧草稿硬锁要求 aiPage.anchors 非空；禁用占位锚点不进入硬锁列表
+    page.aiPage.anchors = [
+      {
+        id: 'legacy-bubble-placeholder',
+        kind: 'bubble',
+        label: '占位',
+        prompt: '',
+        negativePrompt: '',
+        x: 0.1,
+        y: 0.1,
+        enabled: false,
+      },
+    ];
     page.bubbles = [
       {
         id: 'custom-b1',

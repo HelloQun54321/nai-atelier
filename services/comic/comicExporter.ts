@@ -311,6 +311,7 @@ export const renderComicPageToBlob = async (
   options?: ComicExportOptions,
 ): Promise<Blob> => {
   const page = syncComicLayerStack(rawPage);
+  const pageImageUrl = page.aiPage?.generatedPageImage?.url || '';
   const scale = options?.scale === 2 ? 2 : 1;
   const format: ComicExportFormat = options?.format === 'webp' ? 'webp' : 'png';
   const canvas = document.createElement('canvas');
@@ -381,17 +382,30 @@ export const renderComicPageToBlob = async (
       }
       return pending;
     };
+    const pageImagePromise: Promise<HTMLImageElement | null> = pageImageUrl
+      ? loadImageCached(pageImageUrl).catch(() => {
+        // 整页成图加载失败时回退逐格导出
+        return null;
+      })
+      : Promise.resolve(null);
+    // 先加载整页成图；仅当没有整页成图或加载失败回退逐格渲染时才预加载逐格图片，避免多余网络/解码开销。
+    const pageImage = await pageImagePromise;
+    const hasUsablePageImage = Boolean(
+      pageImage && pageImage.naturalWidth > 0 && pageImage.naturalHeight > 0,
+    );
     await Promise.all([
-      ...page.panels
-        .filter(panel => panel.image?.url)
-        .map(async panel => {
-          try {
-            const img = await loadImageCached(panel.image!.url);
-            imageMap.set(panel.id, img);
-          } catch {
-            // 某张外链图片失败时不阻塞整页导出
-          }
-        }),
+      ...(hasUsablePageImage
+        ? []
+        : page.panels
+          .filter(panel => panel.image?.url)
+          .map(async panel => {
+            try {
+              const img = await loadImageCached(panel.image!.url);
+              imageMap.set(panel.id, img);
+            } catch {
+              // 某张外链图片失败时不阻塞整页导出
+            }
+          })),
       ...(page.imageLayers || [])
         .filter(item => Boolean(item.url))
         .map(async item => {
@@ -431,7 +445,19 @@ export const renderComicPageToBlob = async (
       ctx.globalCompositeOperation = blendModeToCanvasOp(eff.blendMode);
 
       if (node.kind === 'panels') {
-        {
+        if (hasUsablePageImage && pageImage) {
+          // 整页成图已烧入格线与矢量修边，按 cover 铺满整页，不再叠加逐格底色与黑框
+          const coverScale = Math.max(page.width / pageImage.naturalWidth, page.height / pageImage.naturalHeight);
+          const drawW = pageImage.naturalWidth * coverScale;
+          const drawH = pageImage.naturalHeight * coverScale;
+          ctx.drawImage(
+            pageImage,
+            (page.width - drawW) / 2,
+            (page.height - drawH) / 2,
+            drawW,
+            drawH,
+          );
+        } else {
           const sortedPanels = [...page.panels].sort((a, b) => a.zIndex - b.zIndex);
           for (const panel of sortedPanels) {
             if (panel.points.length < 3) continue;

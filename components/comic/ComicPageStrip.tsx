@@ -35,9 +35,10 @@ interface ComicPageStripProps {
   onOpenBookshelf: () => void;
 }
 
-/** 提取某页可直接在大图查看器里展示的已生成原图（首个已出图分镜）。 */
+/** 提取某页可直接在大图查看器里展示的已生成原图（优先整页成图，回退旧版首个已出图分镜）。 */
 function resolvePagePreviewUrl(page: ComicPageDraft): string | undefined {
-  return page.panels.find(panel => panel.image?.url)?.image?.url;
+  return page.aiPage?.generatedPageImage?.url
+    || page.panels.find(panel => panel.image?.url)?.image?.url;
 }
 
 const PANEL_INSET_COLOR = '#d97706';
@@ -76,6 +77,8 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
     () => new Map((syncedPage.imageLayers || []).map(item => [item.id, item])),
     [syncedPage.imageLayers],
   );
+  const pageImageUrl = page.aiPage?.generatedPageImage?.url || '';
+  const hasPageImage = Boolean(pageImageUrl);
 
   return (
     <svg
@@ -113,6 +116,16 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
         if (layerNode.kind === 'panels') {
           return (
             <g key={layerNode.id} style={layerStyle}>
+              {hasPageImage && (
+                <image
+                  href={pageImageUrl}
+                  x={0}
+                  y={0}
+                  width={pageW}
+                  height={pageH}
+                  preserveAspectRatio="xMidYMid slice"
+                />
+              )}
               {sortedPanels.map(panel => {
                 if (panel.points.length < 3) return null;
                 const bounds = getPanelBoundingBox(panel.points, pageW, pageH);
@@ -132,8 +145,8 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                     key={panel.id}
                     transform={panel.rotation ? `rotate(${panel.rotation} ${bounds.cx} ${bounds.cy})` : undefined}
                   >
-                    <polygon points={pts} fill={panel.backgroundColor || '#f8fafc'} />
-                    {isMonoThumb && !hasImage && (
+                    <polygon points={pts} fill={hasPageImage ? 'transparent' : (panel.backgroundColor || '#f8fafc')} />
+                    {isMonoThumb && !hasPageImage && !hasImage && (
                       <polygon
                         points={pts}
                         fill={`url(#${halftoneId})`}
@@ -141,7 +154,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                         data-halftone-thumb="panel"
                       />
                     )}
-                    {hasImage && panel.image && (
+                    {!hasPageImage && hasImage && panel.image && (
                       <g clipPath={`url(#${clipId})`}>
                         <image
                           href={panel.image.url}
@@ -153,7 +166,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                         />
                       </g>
                     )}
-                    {(isInsetOutline || panel.borderWidth > 0) && (
+                    {!hasPageImage && (isInsetOutline || panel.borderWidth > 0) && (
                       <polygon
                         points={pts}
                         fill="none"

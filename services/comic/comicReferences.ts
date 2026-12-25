@@ -28,9 +28,9 @@ export const resolveComicReferenceCapabilities = (
 /** 将页面已选参考编译为请求参数；V5 氛围参考未开放且局部重绘不支持精准参考时自动跳过。 */
 export const resolveComicGenerationReferences = (
   page: Pick<ComicPageDraft, 'v5Model' | 'characterReferences' | 'vibes'>,
-  options: { inpainting?: boolean } = {},
+  options: { inpainting?: boolean; runtime?: NaiRuntimeConfig | null } = {},
 ): Pick<NAIParams, 'characterReferences' | 'vibes'> => {
-  const capabilities = resolveComicReferenceCapabilities(page.v5Model);
+  const capabilities = resolveComicReferenceCapabilities(page.v5Model, options.runtime);
   const references: Pick<NAIParams, 'characterReferences' | 'vibes'> = {};
   const preciseAllowed = options.inpainting ? capabilities.preciseInpainting : capabilities.precise;
   if (preciseAllowed && page.characterReferences?.enabled && page.characterReferences.slots.length > 0) {

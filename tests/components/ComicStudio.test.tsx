@@ -285,17 +285,17 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: /^正面词/ }).getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('button', { name: /^负面词/ }).getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('group', { name: '创作模式' })).toBeNull();
-    const styleGenerateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    const styleGenerateButton = screen.getByRole('button', { name: '生成整页' }) as HTMLButtonElement;
     expect(styleGenerateButton.disabled).toBe(true);
-    expect(styleGenerateButton.title).toBe('请先填写全页画风或本格画面描述');
+    expect(styleGenerateButton.title).toBe('请先填写全页画风或分镜描述');
     expect(screen.queryByText('请先点选一格')).toBeNull();
-    expect(screen.queryByText('请先填写全页画风或本格画面描述')).toBeNull();
+    expect(screen.queryByText('请先填写全页画风或分镜描述')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
     expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
-    const layersGenerateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    const layersGenerateButton = screen.getByRole('button', { name: '生成整页' }) as HTMLButtonElement;
     expect(layersGenerateButton.disabled).toBe(true);
-    expect(layersGenerateButton.title).toBe('请先填写全页画风或本格画面描述');
-    expect(screen.queryByText('请先填写全页画风或本格画面描述')).toBeNull();
+    expect(layersGenerateButton.title).toBe('请先填写全页画风或分镜描述');
+    expect(screen.queryByText('请先填写全页画风或分镜描述')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     expect(screen.getByRole('tab', { name: /^分镜/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('button', { name: '生成与模式设置' })).toBeNull();
@@ -303,9 +303,14 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
     expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('第 1 格')).toBeNull();
-    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '从生成历史选图填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
+    const redrawPanelButton = screen.getByRole('button', { name: '先生成整页后可局部重绘本格' }) as HTMLButtonElement;
+    expect(redrawPanelButton.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '整页底图' }));
+    expect(screen.getByRole('button', { name: '上传整页底图' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '从历史选整页图' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '整页底图' }));
     // 分镜页负面词默认折叠，点击标题行原地展开
     const panelNegativeToggle = screen.getByRole('button', { name: /^负面词/ });
     expect(panelNegativeToggle.getAttribute('aria-expanded')).toBe('false');
@@ -313,10 +318,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(panelNegativeToggle);
     expect(panelNegativeToggle.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('combobox', { name: '本格补充负面词（可选）' })).toBeTruthy();
-    const panelGenerateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    const panelGenerateButton = screen.getByRole('button', { name: '生成整页' }) as HTMLButtonElement;
     expect(panelGenerateButton.disabled).toBe(true);
-    expect(panelGenerateButton.title).toBe('请先填写全页画风或本格画面描述');
-    expect(screen.queryByText('请先填写全页画风或本格画面描述')).toBeNull();
+    expect(panelGenerateButton.title).toBe('请先填写全页画风或分镜描述');
+    expect(screen.queryByText('请先填写全页画风或分镜描述')).toBeNull();
     // 复用 Atelier 提示词框外操作（提示词为空时不渲染 Tag 单元区与翻译栏）
     expect(screen.getByTitle('复制本格画面描述')).toBeTruthy();
 
@@ -497,9 +502,17 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByText('页面底色')).toBeNull();
     expect(screen.queryByRole('dialog', { name: '生成与模式设置' })).toBeNull();
 
-    // 进入步骤 2「分镜生图」：底部只保留单颗主生成按钮，不再提供批量生成按钮
+    // 「严格按画布框线出图」开关切换：默认开精准锁框，关闭切纯文生图自由构图
+    const strictFrameSwitch = screen.getByRole('switch', { name: '严格按画布框线出图' });
+    expect(strictFrameSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(strictFrameSwitch);
+    expect(screen.getByRole('switch', { name: '严格按画布框线出图' }).getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(screen.getByRole('switch', { name: '严格按画布框线出图' }));
+    expect(screen.getByRole('switch', { name: '严格按画布框线出图' }).getAttribute('aria-checked')).toBe('true');
+
+    // 进入步骤 2「分镜生图」：底部只保留单颗整页主生成按钮，不再提供批量生成按钮
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    expect(screen.getByRole('button', { name: '生成' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '生成整页' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /生成剩余|全部重新生成/ })).toBeNull();
 
     // 顶栏「分镜模板」快捷弹层支持存为模板，模板管理中删除自定义模板
@@ -2729,9 +2742,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
     expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '从生成历史选图填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: '先生成整页后可局部重绘本格' }) as HTMLButtonElement).disabled).toBe(true);
 
     // 选中第 2 格后按 Esc 清空画布选框，右侧仍回退展示上一格，不出现空白态
     fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
@@ -2753,8 +2766,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const singleIndex = screen.getByRole('button', { name: '切换到第 1 格' });
     expect(singleIndex.getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('第 1 格')).toBeNull();
-    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '从生成历史选图填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
     cleanup();
 
@@ -2774,7 +2786,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
     expect(screen.queryByText('请点选画格或顶部格号条')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
@@ -2784,7 +2796,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('button', { name: '删除' }));
     expect(screen.queryByRole('button', { name: /展开或收起定位点/ })).toBeNull();
     expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: '上传本地图片填入' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
+    expect((screen.getByRole('button', { name: '先生成整页后可局部重绘本格' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('底部生成栏只有单颗实验室主按钮，随选中格切换生成/重新生成且无批量或步骤引导', () => {
@@ -2796,24 +2809,31 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByText(/状态摘要|步骤引导/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
-    let generateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    let generateButton = screen.getByRole('button', { name: '生成整页' }) as HTMLButtonElement;
     expect(generateButton.disabled).toBe(true);
-    expect(generateButton.title).toBe('请先填写全页画风或本格画面描述');
+    expect(generateButton.title).toBe('请先填写全页画风或分镜描述');
+    expect((screen.getByRole('button', { name: '先生成整页后可局部重绘本格' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole('combobox', { name: '本格画面描述' }), { target: { value: '1girl, rain' } });
-    generateButton = screen.getByRole('button', { name: '生成' }) as HTMLButtonElement;
+    generateButton = screen.getByRole('button', { name: '生成整页' }) as HTMLButtonElement;
     expect(generateButton.disabled).toBe(false);
     cleanup();
 
     const withImage = createInitialComicDraft();
-    withImage.panels[0] = {
-      ...withImage.panels[0],
-      image: { url: 'https://example.test/panel.png', offsetX: 0, offsetY: 0, scale: 1 },
+    withImage.aiPage.generatedPageImage = {
+      url: 'https://example.test/full-page.png',
+      width: 832,
+      height: 1216,
     };
     saveComicDraft(withImage);
     renderStudio();
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
-    expect(screen.getByRole('button', { name: '重新生成' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重新生成整页' })).toBeTruthy();
+    const redrawButton = screen.getByRole('button', { name: '重绘本格' }) as HTMLButtonElement;
+    expect(redrawButton.disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
+    expect(screen.getAllByRole('button', { name: '重绘本格' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: '重绘本格' }).every(button => !(button as HTMLButtonElement).disabled)).toBe(true);
   });
 
   it('选中画格不再在画布上弹出旧选格悬浮条', () => {

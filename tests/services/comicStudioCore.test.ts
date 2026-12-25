@@ -692,6 +692,8 @@ describe('V5 img2img hard-lock layout template renderer upgrades', () => {
 
   it('renders black-flashback, inset double-borders, bubble holes, and breakout zones in exact layer order', () => {
     const draft = createInitialComicDraft('action-slash');
+    // 清空统一画布分镜，仅验证旧 guidePanels 草稿的回退渲染兼容
+    draft.panels = [];
     draft.aiPage.gutterStyle = 'black-flashback';
     draft.aiPage.carveBubbleHoles = true;
     draft.aiPage.guidePanels = [
@@ -965,6 +967,7 @@ describe('V5 img2img hard-lock layout template renderer upgrades', () => {
     };
 
     const borderlessDraft = createInitialComicDraft('classic-4-121');
+    borderlessDraft.panels = [];
     borderlessDraft.aiPage.guidePanels = [
       makeGuidePanelFixture('g-borderless-1', '第 1 格', { x: 0.04, y: 0.04, width: 0.44, height: 0.92 }, { borderless: true }),
       makeGuidePanelFixture('g-borderless-2', '第 2 格', { x: 0.52, y: 0.04, width: 0.44, height: 0.92 }, { borderless: true }),
@@ -975,6 +978,7 @@ describe('V5 img2img hard-lock layout template renderer upgrades', () => {
     expect(mock1.ops.filter(o => o.op === 'stroke')).toHaveLength(0);
 
     const openDraft = createInitialComicDraft('classic-4-121');
+    openDraft.panels = [];
     openDraft.aiPage.guidePanels = openHeroGuides;
     const mock2 = makeMockCanvas();
     const res2 = renderComicZoneLayoutTemplate(openDraft, makeFullRenderZone(openDraft), { canvas: mock2.canvas, seed: 11 });
