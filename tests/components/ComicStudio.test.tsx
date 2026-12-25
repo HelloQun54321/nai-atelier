@@ -9,6 +9,7 @@ import { executeAgentClientOperation, executeAgentCommand, getAgentCommands } fr
 import { getComicAgentSnapshot, subscribeComicAgentSnapshot } from '../../services/comicAgentContext';
 import * as comicAssets from '../../services/comic/comicAssets';
 import * as comicFonts from '../../services/comic/comicFonts';
+import * as comicInpaintService from '../../services/comicInpaintService';
 import * as comicExporter from '../../services/comic/comicExporter';
 import * as fileDownload from '../../services/fileDownload';
 import * as generationSeries from '../../services/generationSeries';
@@ -406,7 +407,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('region', { name: 'PS 图层面板' })).toBeNull();
     expect(screen.queryByText('图层与叠加图片')).toBeNull();
-    expect(screen.getByRole('button', { name: '涂抹遮字' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '去字遮字' })).toBeTruthy();
   });
 
   it('supports Phase 4 two-level comic bookshelf (create book, add page, reorder, open reader)', async () => {
@@ -569,9 +570,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('slider', { name: '气泡旋转角度' })).toBeTruthy();
     expect(screen.getByRole('slider', { name: '气泡边框粗细' })).toBeTruthy();
     expect(screen.getByLabelText('气泡底色')).toBeTruthy();
-    // Tab 3 使用极简「涂抹遮字」区块，不再有旧四宫格添加入口与贴纸网格
+    // Tab 3 使用极简「去字遮字」区块，不再有旧四宫格添加入口与贴纸网格
     const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
-    expect(within(inspectorAside).getByRole('button', { name: '涂抹遮字' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '去字遮字' })).toBeTruthy();
     for (const label of ['添加气泡', '添加文字', '添加贴纸', '添加图片']) {
       expect(within(inspectorAside).queryByRole('button', { name: label })).toBeNull();
     }
@@ -983,8 +984,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(inspectorAside).getByRole('button', { name: '转为气泡定位' })).toBeTruthy();
     expect(within(inspectorAside).getByRole('button', { name: '全部转为气泡定位' })).toBeTruthy();
 
-    // 涂抹遮字、文字工具与字体库保持可用
-    const maskBtn = within(inspectorAside).getByRole('button', { name: '涂抹遮字' }) as HTMLButtonElement;
+    // 去字遮字、文字工具与字体库保持可用
+    const maskBtn = within(inspectorAside).getByRole('button', { name: '去字遮字' }) as HTMLButtonElement;
     expect(maskBtn.disabled).toBe(false);
     fireEvent.click(maskBtn);
     expect(maskBtn.getAttribute('aria-pressed')).toBe('true');
@@ -1712,7 +1713,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(layersTab.getAttribute('aria-selected')).toBe('true');
 
     const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
-    expect(within(inspectorAside).getByRole('button', { name: '涂抹遮字' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '去字遮字' })).toBeTruthy();
     for (const label of ['添加气泡', '添加文字', '添加贴纸', '添加图片']) {
       expect(within(inspectorAside).queryByRole('button', { name: label })).toBeNull();
     }
@@ -2848,11 +2849,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     }
   });
 
-  it('后期页提供极简涂抹遮字：纯白/纯黑、粗细滑块、橡皮、清空与快捷键', () => {
+  it('后期页提供去字遮字纯色涂兜底：纯白/纯黑、粗细滑块、橡皮、清空与快捷键', () => {
     renderStudio();
     fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
     expect(screen.queryByRole('slider', { name: '笔刷粗细' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '涂抹遮字' }));
+    fireEvent.click(screen.getByRole('button', { name: '去字遮字' }));
     const sizeSlider = screen.getByRole('slider', { name: '笔刷粗细' }) as HTMLInputElement;
     expect(sizeSlider.value).toBe('20');
     expect(screen.getByRole('button', { name: '纯白' }).getAttribute('aria-pressed')).toBe('true');
@@ -2876,6 +2877,74 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     // Esc 自动退出涂抹遮字
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('slider', { name: '笔刷粗细' })).toBeNull();
+  });
+
+  it('去字遮字展开三档工具：洗气泡自动嵌字开关、智能消 LaMa 状态与下载、纯色涂兜底', async () => {
+    const baseStatus: comicInpaintService.ComicInpaintModelStatus = {
+      available: true,
+      model: 'Carve/LaMa-ONNX',
+      label: 'LaMa 智能消除',
+      downloaded: false,
+      stage: 'missing',
+      receivedBytes: 0,
+      totalBytes: 208044816,
+      busy: false,
+      error: null,
+    };
+    let currentStatus: comicInpaintService.ComicInpaintModelStatus = { ...baseStatus };
+    const statusSpy = vi.spyOn(comicInpaintService, 'getComicInpaintStatus').mockImplementation(async () => currentStatus);
+    const startSpy = vi.spyOn(comicInpaintService, 'startComicInpaintDownload').mockImplementation(async () => {
+      currentStatus = { ...baseStatus, stage: 'downloading', receivedBytes: 104022408, busy: true };
+      return currentStatus;
+    });
+    const pauseSpy = vi.spyOn(comicInpaintService, 'pauseComicInpaintDownload').mockImplementation(async () => {
+      currentStatus = { ...baseStatus, stage: 'paused', receivedBytes: 104022408 };
+      return currentStatus;
+    });
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
+    const inspectorAside = screen.getByRole('tablist', { name: '漫画创作步骤' }).closest('aside') as HTMLElement;
+    fireEvent.click(within(inspectorAside).getByRole('button', { name: '去字遮字' }));
+
+    const modeGroup = within(inspectorAside).getByRole('group', { name: '去字方式' });
+    expect(within(modeGroup).getByRole('button', { name: '洗气泡' })).toBeTruthy();
+    expect(within(modeGroup).getByRole('button', { name: '智能消' })).toBeTruthy();
+    expect(within(modeGroup).getByRole('button', { name: '纯色涂' })).toBeTruthy();
+
+    // 默认无整页底图 → 纯色涂兜底，保留白/黑/橡皮/清空与粗细滑块
+    expect(within(inspectorAside).getByRole('slider', { name: '笔刷粗细' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '纯白' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '纯黑' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '橡皮' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '清空遮字笔迹' })).toBeTruthy();
+
+    // 洗气泡：含「洗白后自动加文字」开关与无底图提示
+    fireEvent.click(within(modeGroup).getByRole('button', { name: '洗气泡' }));
+    const autoAddSwitch = within(inspectorAside).getByRole('switch', { name: '洗白后自动加文字' });
+    expect(autoAddSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(autoAddSwitch);
+    expect(autoAddSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(within(inspectorAside).getByText('需先生成或载入整页底图')).toBeTruthy();
+
+    // 智能消：展示 LaMa 模型状态，支持下载/暂停/继续
+    fireEvent.click(within(modeGroup).getByRole('button', { name: '智能消' }));
+    await waitFor(() => expect(within(inspectorAside).getByText('LaMa 修复模型')).toBeTruthy());
+    expect(statusSpy).toHaveBeenCalled();
+    fireEvent.click(within(inspectorAside).getByRole('button', { name: '下载' }));
+    await waitFor(() => expect(startSpy).toHaveBeenCalled());
+    await waitFor(() => expect(within(inspectorAside).getByRole('button', { name: '暂停' })).toBeTruthy());
+    expect(within(inspectorAside).getByRole('progressbar')).toBeTruthy();
+    fireEvent.click(within(inspectorAside).getByRole('button', { name: '暂停' }));
+    await waitFor(() => expect(pauseSpy).toHaveBeenCalled());
+    await waitFor(() => expect(within(inspectorAside).getByRole('button', { name: '继续' })).toBeTruthy());
+
+    // 纯色涂：切回后保留白/黑/橡皮/清空与粗细滑块
+    fireEvent.click(within(modeGroup).getByRole('button', { name: '纯色涂' }));
+    expect(within(inspectorAside).getByRole('slider', { name: '笔刷粗细' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '纯白' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '纯黑' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '橡皮' })).toBeTruthy();
+    expect(within(inspectorAside).getByRole('button', { name: '清空遮字笔迹' })).toBeTruthy();
   });
 
   it('选中气泡可通过极简自定义气泡图压缩写入 customImageUrl 并支持换图/恢复矢量', async () => {

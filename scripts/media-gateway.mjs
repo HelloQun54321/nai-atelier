@@ -29,6 +29,7 @@ import { handleTagTranslationRequest } from './free-tag-translator.mjs';
 import { StChatu8Bridge, installSillyTavernBridgeExtension } from './st-chatu8-bridge.mjs';
 import { StBaiBaiBridge } from './st-baibai-bridge.mjs';
 import { ImageTaggerService } from './image-tagger.mjs';
+import { LamaInpaintService } from './lama-inpaint.mjs';
 import { MEDIA_REMOTE_HOSTS, CODEX_MEDIA_HOSTS, LAN_ACCESS_COOKIE } from '../worker/sharedWhitelist.mjs';
 import { fetchCodexData } from '../worker/codexRemote.mjs';
 import { LOCAL_RELEASE_ATOM_PATH, RELEASE_ATOM } from '../services/appReleases.mjs';
@@ -797,6 +798,7 @@ const AGENT_GATEWAY_ALLOWED_PREFIXES = [
   '/api/integrations/st-chatu8/',
   '/api/integrations/st-baibai/',
   '/api/image-tagger',
+  '/api/comic-inpaint',
   '/api/artist-samples/',
   '/api/tag-dictionary',
   '/api/local-maintenance/',
@@ -4475,6 +4477,84 @@ export async function handleImageTaggerRequest(req, res, url, lanSecret, imageTa
   } catch (error) { return sendJson(res, Number(error.status) || (statusRequest ? 503 : url.pathname === '/api/image-tagger' ? 500 : 400), { error: error.message || '反推模型操作失败' }); }
 }
 
+export async function handleComicInpaintRequest(req, res, url, lanSecret, lamaInpaint, configFile = LAN_CONFIG_FILE) {
+  const statusRequest = url.pathname === '/api/comic-inpaint/status';
+  if (req.method !== (statusRequest ? 'GET' : 'POST')) return sendJson(res, 405, { error: 'Method not allowed' });
+  if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
+  if (!statusRequest) {
+    let policy;
+    try { policy = await readTaggerRemoteAccess(configFile); }
+    catch { policy = { enabled: false, origins: [] }; } // 配置损坏或不可读时保持来源校验关闭。
+    if (!isTaggerOriginAllowed(req, policy)) return sendJson(res, 403, { error: '仅允许当前页面使用 LaMa 智能消除；HTTPS 入口需先配置允许的来源' });
+  }
+  try {
+    if (statusRequest) return sendJson(res, 200, await lamaInpaint.status());
+    if (url.pathname === '/api/comic-inpaint/download') {
+      void lamaInpaint.startDownload().catch(() => {});
+      return sendJson(res, 200, await lamaInpaint.status());
+    }
+    if (url.pathname === '/api/comic-inpaint/pause') {
+      await lamaInpaint.pauseDownload();
+      return sendJson(res, 200, await lamaInpaint.status());
+    }
+    if (url.pathname === '/api/comic-inpaint/delete') {
+      await lamaInpaint.deleteModel();
+      return sendJson(res, 200, await lamaInpaint.status());
+    }
+    if (url.pathname === '/api/comic-inpaint/erase') {
+      const fields = await readMultipartFields(req, 20 * 1024 * 1024);
+      if (!fields.image?.length || !fields.mask?.length) return sendJson(res, 400, { error: '请同时提供原图与蒙版' });
+      const png = await lamaInpaint.inpaint(fields.image, fields.mask);
+      res.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Content-Length': png.length,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      return res.end(png);
+    }
+    return sendJson(res, 404, { error: '未知智能消除接口' });
+  } catch (error) {
+    const status = Number(error.status) || (statusRequest ? 503 : url.pathname === '/api/comic-inpaint/erase' ? 500 : 400);
+    if (status === 413) return sendJson(res, 413, { error: '图片体积超过 20 MB 上限，无法执行智能消除' });
+    if (status >= 500) {
+      // 内部异常只落服务端日志，绝不把本机绝对路径或堆栈回显给客户端。
+      console.error('[comic-inpaint] 内部错误:', error);
+      return sendJson(res, status, { error: '智能消除处理失败，请稍后重试' });
+    }
+    return sendJson(res, status, { error: error.message || '智能消除操作失败' });
+  }
+}
+
+const readMultipartFields = async (req, limit) => {
+  const contentType = String(req.headers['content-type'] || '');
+  const boundary = /^multipart\/form-data\s*;/i.test(contentType) && /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(contentType);
+  if (!boundary) throw Object.assign(new Error('请使用 multipart/form-data 提交图片与蒙版'), { status: 415 });
+  const raw = await readRequestBody(req, limit);
+  const separator = Buffer.from(`--${boundary[1] || boundary[2]}`);
+  const fields = {};
+  let cursor = raw.indexOf(separator);
+  if (cursor < 0) throw Object.assign(new Error('表单内容无效'), { status: 400 });
+  cursor += separator.length;
+  while (cursor < raw.length) {
+    if (raw[cursor] === 0x2d && raw[cursor + 1] === 0x2d) break;
+    if (raw[cursor] === 0x0d && raw[cursor + 1] === 0x0a) cursor += 2;
+    else if (raw[cursor] === 0x0a) cursor += 1;
+    const headerEnd = raw.indexOf('\r\n\r\n', cursor);
+    if (headerEnd < 0) throw Object.assign(new Error('表单内容无效'), { status: 400 });
+    const headersText = raw.subarray(cursor, headerEnd).toString('utf8');
+    const next = raw.indexOf(separator, headerEnd + 4);
+    if (next < 0) throw Object.assign(new Error('表单内容无效'), { status: 400 });
+    let contentEnd = next;
+    if (raw[contentEnd - 2] === 0x0d && raw[contentEnd - 1] === 0x0a) contentEnd -= 2;
+    else if (raw[contentEnd - 1] === 0x0a) contentEnd -= 1;
+    const name = /content-disposition:[^\r\n]*\bname="([^"]+)"/i.exec(headersText)?.[1];
+    if (name && !(name in fields)) fields[name] = raw.subarray(headerEnd + 4, contentEnd);
+    cursor = next + separator.length;
+  }
+  return fields;
+};
+
 export async function createMediaGateway({ port = 3000, workerPort = 3001, workerReady = null, lanSecret = '', outboundProxyUrl = '', pixivFetch, pixivTokenDir, pixivWebLogin, requestStorageSwitch, pickDirectory = pickStorageDirectory, pickArtistFile = pickArtistSampleFile } = {}) {
 // 静态前端资源直接由网关从 dist/ 提供：页面与资源加载不依赖 workerd，也不占用其请求槽。
 const STATIC_CONTENT_TYPES = {
@@ -4620,6 +4700,7 @@ const serveDistFile = async (req, res, url) => {
     loadPreference: () => requestWorkerJson('/api/internal/image-tagger/preferences', internalWorkerRequest, workerPort, { headers: { 'x-nai-tagger-control': 'true' } }),
     savePreference: body => requestWorkerJson('/api/internal/image-tagger/preferences', internalWorkerRequest, workerPort, { method: 'PUT', body, headers: { 'x-nai-tagger-control': 'true' } }),
   });
+  const lamaInpaint = new LamaInpaintService(remoteFetch);
   const cloudQueueStore = await loadCloudQueuePreferences();
   cloudQueue.waitTimeoutMs = cloudQueueStore.generationTimeoutSeconds * 1000;
   const currentGenerationTimeoutMs = () => cloudQueueStore.generationTimeoutSeconds * 1000;
@@ -5614,6 +5695,7 @@ const serveDistFile = async (req, res, url) => {
       }
     }
     if (['/api/image-tagger', '/api/image-tagger/status', '/api/image-tagger/model', '/api/image-tagger/download', '/api/image-tagger/pause', '/api/image-tagger/delete'].includes(url.pathname)) return handleImageTaggerRequest(req, res, url, lanSecret, imageTagger);
+    if (['/api/comic-inpaint/status', '/api/comic-inpaint/download', '/api/comic-inpaint/pause', '/api/comic-inpaint/delete', '/api/comic-inpaint/erase'].includes(url.pathname)) return handleComicInpaintRequest(req, res, url, lanSecret, lamaInpaint);
     if (url.pathname === '/api/local-maintenance/status') {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });

@@ -118,6 +118,21 @@ import {
   prepareComicPanelInpaintEdit,
 } from '../../services/comic/comicInpaintEngine';
 import {
+  cleanComicBubbleAtPoint,
+  cleanComicBubbleInRect,
+  renderLamaEraseInputs,
+  type ComicBubbleCleanCanvasResult,
+} from '../../services/comic/comicBubbleCleaner';
+import {
+  deleteComicInpaintModel,
+  eraseComicRegionWithLama,
+  getComicInpaintStatus,
+  pauseComicInpaintDownload,
+  startComicInpaintDownload,
+  type ComicInpaintModelStatus,
+} from '../../services/comicInpaintService';
+import { api } from '../../services/api';
+import {
   renderComicZoneInfillTemplate,
   renderComicZoneLayoutTemplate,
 } from '../../services/comic/comicLayoutTemplateRenderer';
@@ -260,6 +275,71 @@ const readStoredInspectorWidth = (): number | null => {
 
 const revokeBlobObjectUrl = (url: string) => {
   if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+};
+
+const FALLBACK_PAGE_IMAGE_MAX_SIDE = 1600;
+const FALLBACK_PAGE_IMAGE_MAX_BYTES = 1_500_000;
+
+const readBlobAsDataUrl = (blob: Blob): Promise<string> => {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result || ''));
+  reader.onerror = () => reject(new Error(t('读取图片文件失败')));
+  reader.readAsDataURL(blob);
+  return promise;
+};
+
+/** 游客/离线回退 dataUrl 前压缩整页底图：等比缩到最大边 1600 并转 JPEG，避免撑爆 D1 字符上限与 localStorage 配额。 */
+const compressFallbackPageImageToDataUrl = async (blob: Blob): Promise<string> => {
+  if (
+    typeof document === 'undefined'
+    || typeof Image === 'undefined'
+    || typeof URL === 'undefined'
+    || typeof URL.createObjectURL !== 'function'
+  ) {
+    return readBlobAsDataUrl(blob);
+  }
+  let sourceUrl = '';
+  try {
+    sourceUrl = URL.createObjectURL(blob);
+    const img = new Image();
+    const decoded = Promise.withResolvers<void>();
+    img.onload = () => decoded.resolve();
+    img.onerror = () => decoded.reject(new Error('图片解码失败'));
+    img.src = sourceUrl;
+    await decoded.promise;
+    const naturalW = img.naturalWidth || 0;
+    const naturalH = img.naturalHeight || 0;
+    if (!naturalW || !naturalH) return await readBlobAsDataUrl(blob);
+
+    const scale = Math.min(1, FALLBACK_PAGE_IMAGE_MAX_SIDE / Math.max(naturalW, naturalH));
+    const width = Math.max(1, Math.round(naturalW * scale));
+    const height = Math.max(1, Math.round(naturalH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return await readBlobAsDataUrl(blob);
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    // JPEG 无透明通道，先铺白底避免透明区域转黑
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    if (!dataUrl.startsWith('data:image/jpeg')) return await readBlobAsDataUrl(blob);
+    if (Math.ceil((dataUrl.length * 3) / 4) > FALLBACK_PAGE_IMAGE_MAX_BYTES) {
+      const compressed = canvas.toDataURL('image/jpeg', 0.72);
+      if (compressed.startsWith('data:image/jpeg')) dataUrl = compressed;
+    }
+    return dataUrl;
+  } catch {
+    return readBlobAsDataUrl(blob);
+  } finally {
+    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+  }
 };
 
 /** 收集整页草稿引用的所有整页/分区/留底图 URL，用于精确回收不再使用的兜底 blob URL。 */
@@ -492,6 +572,82 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [brushColor, setBrushColor] = useState('#ffffff');
   const [brushSize, setBrushSize] = useState(20);
   const brushOpacity = 1;
+  const [autoAddTextAfterClean, setAutoAddTextAfterClean] = useState(true);
+  const [cleaningInProgress, setCleaningInProgress] = useState(false);
+  const cleaningInFlightRef = useRef(false);
+  const [lamaStatus, setLamaStatus] = useState<ComicInpaintModelStatus | null>(null);
+  const lamaPolling = lamaStatus?.stage === 'downloading' || lamaStatus?.stage === 'verifying';
+
+  // 进入清洗/智能消入口时主动查询 LaMa 模型状态；下载/校验中每 1s 轮询直到结束、暂停或报错
+  useEffect(() => {
+    if (inspectorTab !== 'layers' && activeTool !== 'lama-erase') return;
+    let cancelled = false;
+    void getComicInpaintStatus().then(status => {
+      if (!cancelled) setLamaStatus(status);
+    }).catch(() => { /* 状态查询失败保留现有状态 */ });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTool, inspectorTab]);
+
+  useEffect(() => {
+    if (!lamaPolling) return;
+    let cancelled = false;
+    let consecutiveFailures = 0;
+    const timer = window.setInterval(() => {
+      const recordFailure = () => {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 3) window.clearInterval(timer);
+      };
+      void getComicInpaintStatus().then(status => {
+        if (cancelled) return;
+        if (!status.available) {
+          recordFailure();
+          if (consecutiveFailures >= 3) setLamaStatus(status);
+          return;
+        }
+        consecutiveFailures = 0;
+        setLamaStatus(status);
+      }).catch(() => {
+        if (!cancelled) recordFailure();
+      });
+    }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [lamaPolling]);
+
+  const handleStartLamaDownload = useCallback(async () => {
+    try {
+      setLamaStatus(await startComicInpaintDownload());
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('启动 LaMa 模型下载失败'), 'error');
+    }
+  }, [notify]);
+
+  const handlePauseLamaDownload = useCallback(async () => {
+    try {
+      setLamaStatus(await pauseComicInpaintDownload());
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('暂停 LaMa 模型下载失败'), 'error');
+    }
+  }, [notify]);
+
+  const handleDeleteLamaModel = useCallback(async () => {
+    const ok = await confirmAction({
+      title: t('删除 LaMa 智能消除模型？'),
+      message: t('将释放约 208 MB 本地存储空间，下次使用智能消需重新下载。'),
+      confirmLabel: t('确认删除'),
+    });
+    if (!ok) return;
+    try {
+      setLamaStatus(await deleteComicInpaintModel());
+      notify(t('已删除 LaMa 智能消除模型'), 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('删除 LaMa 智能消除模型失败'), 'error');
+    }
+  }, [confirmAction, notify]);
   const [defaultBubbleShape] = useState<ComicBubbleShape>('soft');
   const [defaultBubbleWritingMode, setDefaultBubbleWritingMode] = useState<'horizontal' | 'vertical'>(() => loadComicPreferences().defaultBubbleWritingMode);
   const [defaultFontId, setDefaultFontId] = useState<string | null>(() => loadDefaultComicFontId());
@@ -862,6 +1018,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   // 仅在旧图被替换且不再被任何字段引用时回收兜底 blob URL，避免撤销/留底图被误回收
   const revokeRemovedFallbackUrls = useCallback((prevPage: ComicPageDraft | undefined, nextPage: ComicPageDraft | undefined) => {
     const keep = collectComicPageImageUrls(nextPage);
+    // prevPage 即将入撤销栈；撤销/重做栈内仍可回退到的历史快照同样不能提前回收
+    for (const snapshot of [prevPage, ...undoStackRef.current, ...redoStackRef.current]) {
+      for (const url of collectComicPageImageUrls(snapshot)) keep.add(url);
+    }
     for (const url of collectComicPageImageUrls(prevPage)) {
       if (keep.has(url) || !fallbackBlobUrlsRef.current.has(url)) continue;
       fallbackBlobUrlsRef.current.delete(url);
@@ -2655,18 +2815,81 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [commitPageUpdate, confirmAction, forceEmptySeed, generatingMode, generationStreamPreview, notify, novelaiSubscription, revokeRemovedFallbackUrls, runComicGenerationOnce]);
 
+  // 整页底图统一落盘：优先上传 R2 获取短 URL，离线/访客环境才退回压缩后的 JPEG data URL
+  const persistComicPageBlob = useCallback(async (blob: Blob, filename?: string): Promise<string> => {
+    try {
+      const uploaded = await api.uploadFile(
+        new File([blob], filename || 'comic-page.png', { type: blob.type || 'image/png' }),
+        'comic-pages',
+      ) as { url?: string } | null;
+      if (uploaded?.url) return uploaded.url;
+    } catch {
+      // 上传失败回退 data URL，保证离线仍可落盘
+    }
+    return compressFallbackPageImageToDataUrl(blob);
+  }, []);
+
+  // 气泡洗白 / 智能消统一写回：单笔提交保证一次 Ctrl+Z 撤销，并留底首次整页原图
+  const commitCleanedPageResult = useCallback(async (
+    originPageId: string,
+    resultBlob: Blob,
+    width: number,
+    height: number,
+    textPlacement?: NonNullable<ComicBubbleCleanCanvasResult['textPlacement']>,
+  ) => {
+    const url = await persistComicPageBlob(resultBlob);
+    const createdText: ComicTextItem | null = textPlacement && autoAddTextAfterClean
+      ? {
+        id: createUuid(),
+        x: textPlacement.cx,
+        y: textPlacement.cy,
+        text: '台词',
+        writingMode: textPlacement.writingMode,
+        fontFamily: defaultFontId
+          || fontCatalog.fonts.find(f => f.id === 'smiley-sans' && f.installed)?.id
+          || preferredMangaFontId,
+        fontSize: textPlacement.fontSize,
+        color: '#111827',
+        strokeColor: '#ffffff',
+        rotation: 0,
+        bold: false,
+      }
+      : null;
+    commitPageUpdate(originPageId, cur => {
+      const next: ComicPageDraft = {
+        ...cur,
+        aiPage: {
+          ...cur.aiPage,
+          generatedPageImage: { url, width, height },
+          originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage || cur.aiPage.generatedPageImage,
+          zoneImages: undefined,
+        },
+        texts: createdText ? [...cur.texts, createdText] : cur.texts,
+      };
+      revokeRemovedFallbackUrls(cur, next);
+      return next;
+    }, true);
+    if (createdText && draftRef.current.id === originPageId) {
+      handleSelectWithTab({ kind: 'text', id: createdText.id });
+    }
+  }, [
+    autoAddTextAfterClean,
+    commitPageUpdate,
+    defaultFontId,
+    fontCatalog.fonts,
+    handleSelectWithTab,
+    persistComicPageBlob,
+    preferredMangaFontId,
+    revokeRemovedFallbackUrls,
+  ]);
+
   // 整页底图管理：上传、选历史图、恢复首次原图、清除整页成图
   const handleUploadPageImage = useCallback(async (file: File) => {
     const originPage = draftRef.current;
     const originPageId = originPage.id;
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error(t('读取图片文件失败')));
-        reader.readAsDataURL(file);
-      });
-      if (!dataUrl) return;
+      const url = await persistComicPageBlob(file, file.name || 'comic-page.png');
+      if (!url) return;
       let width = originPage.width;
       let height = originPage.height;
       try {
@@ -2674,7 +2897,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           const img = new Image();
           img.onload = () => resolve({ w: img.naturalWidth || width, h: img.naturalHeight || height });
           img.onerror = () => reject(new Error('load failed'));
-          img.src = dataUrl;
+          img.src = url;
         });
         width = dims.w;
         height = dims.h;
@@ -2686,7 +2909,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           ...cur,
           aiPage: {
             ...cur.aiPage,
-            generatedPageImage: { url: dataUrl, width, height },
+            generatedPageImage: { url, width, height },
             originalGeneratedPageImage: undefined,
             zoneImages: undefined,
           },
@@ -2698,7 +2921,132 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     } catch (error) {
       notify(error instanceof Error ? error.message : t('读取图片文件失败'), 'error');
     }
-  }, [commitPageUpdate, notify, revokeRemovedFallbackUrls]);
+  }, [commitPageUpdate, notify, persistComicPageBlob, revokeRemovedFallbackUrls]);
+
+  const handleCleanBubbleAtPoint = useCallback(async (point: { x: number; y: number }) => {
+    if (cleaningInFlightRef.current) return;
+    const page = draftRef.current;
+    const originPageId = page.id;
+    const imageUrl = page.aiPage.generatedPageImage?.url;
+    if (!imageUrl) {
+      notify(t('请先生成或上传整页底图后再洗白气泡'), 'error');
+      return;
+    }
+    cleaningInFlightRef.current = true;
+    setCleaningInProgress(true);
+    try {
+      const result = await cleanComicBubbleAtPoint(imageUrl, point, page.width, page.height);
+      if (!result.ok || !result.blob || !result.width || !result.height) {
+        if (result.reason === 'bubble-open') {
+          notify(t('气泡未闭合，请改用拉框洗字或「智能消」'), 'error');
+        } else if (result.reason === 'no-bubble') {
+          notify(t('未找到可洗白的气泡，请改用「智能消」'), 'error');
+        } else if (result.reason === 'load-failed') {
+          notify(t('加载整页底图失败，请稍后重试'), 'error');
+        } else {
+          notify(t('未找到可洗白的区域，请改用拉框洗字或「智能消」'), 'error');
+        }
+        return;
+      }
+      await commitCleanedPageResult(
+        originPageId,
+        result.blob,
+        result.width,
+        result.height,
+        autoAddTextAfterClean ? result.textPlacement : undefined,
+      );
+      notify(t('已洗白气泡'), 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('洗白气泡失败'), 'error');
+    } finally {
+      cleaningInFlightRef.current = false;
+      setCleaningInProgress(false);
+    }
+  }, [autoAddTextAfterClean, commitCleanedPageResult, notify]);
+
+  const handleCleanBubbleInRect = useCallback(async (rect: { x: number; y: number; width: number; height: number }) => {
+    if (cleaningInFlightRef.current) return;
+    const page = draftRef.current;
+    const originPageId = page.id;
+    const imageUrl = page.aiPage.generatedPageImage?.url;
+    if (!imageUrl) {
+      notify(t('请先生成或上传整页底图后再洗白气泡'), 'error');
+      return;
+    }
+    cleaningInFlightRef.current = true;
+    setCleaningInProgress(true);
+    try {
+      const result = await cleanComicBubbleInRect(imageUrl, rect, page.width, page.height);
+      if (!result.ok || !result.blob || !result.width || !result.height) {
+        if (result.reason === 'load-failed') {
+          notify(t('加载整页底图失败，请稍后重试'), 'error');
+        } else {
+          notify(t('框内未找到可洗白的文字'), 'error');
+        }
+        return;
+      }
+      await commitCleanedPageResult(
+        originPageId,
+        result.blob,
+        result.width,
+        result.height,
+        autoAddTextAfterClean ? result.textPlacement : undefined,
+      );
+      notify(t('已洗白框内文字'), 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('洗白框内文字失败'), 'error');
+    } finally {
+      cleaningInFlightRef.current = false;
+      setCleaningInProgress(false);
+    }
+  }, [autoAddTextAfterClean, commitCleanedPageResult, notify]);
+
+  const handleCommitLamaEraseStroke = useCallback(async (points: ComicPoint[], size: number) => {
+    if (cleaningInFlightRef.current) return;
+    const page = draftRef.current;
+    const originPageId = page.id;
+    const imageUrl = page.aiPage.generatedPageImage?.url;
+    if (!imageUrl) {
+      notify(t('请先生成或上传整页底图后再使用智能消'), 'error');
+      return;
+    }
+    if (!lamaStatus?.downloaded) {
+      cleaningInFlightRef.current = true;
+      try {
+        const latestStatus = await getComicInpaintStatus();
+        setLamaStatus(latestStatus);
+        if (!latestStatus.downloaded) {
+          notify(t('请先下载 LaMa 智能消除模型'), 'error');
+          return;
+        }
+      } catch {
+        notify(t('请先下载 LaMa 智能消除模型'), 'error');
+        return;
+      } finally {
+        cleaningInFlightRef.current = false;
+      }
+    }
+    cleaningInFlightRef.current = true;
+    setCleaningInProgress(true);
+    try {
+      const { imageBlob, maskBlob, width, height } = await renderLamaEraseInputs(
+        imageUrl,
+        points,
+        size,
+        page.width,
+        page.height,
+      );
+      const resultBlob = await eraseComicRegionWithLama(imageBlob, maskBlob);
+      await commitCleanedPageResult(originPageId, resultBlob, width, height);
+      notify(t('智能消除完成（Ctrl+Z 可撤销）'), 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : t('智能消除失败'), 'error');
+    } finally {
+      cleaningInFlightRef.current = false;
+      setCleaningInProgress(false);
+      void getComicInpaintStatus().then(setLamaStatus).catch(() => { /* 状态刷新失败不阻塞收尾 */ });
+    }
+  }, [commitCleanedPageResult, lamaStatus, notify]);
 
   const handleSelectPageHistoryImage = useCallback((item: LocalGenItem) => {
     const originPageId = draftRef.current.id;
@@ -2827,6 +3175,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   ) => {
     const leaving = draftRef.current;
     if (bookId === activeBookIdRef.current && page.id === leaving.id) return;
+    if (cleaningInFlightRef.current) {
+      notify(t('正在智能修补中，请稍候再切页'), 'error');
+      return;
+    }
     if (generationInFlightRef.current || generatingMode) {
       notify(t('正在生成中，请先等待完成或取消后再切换页面'), 'error');
       return;
@@ -3000,6 +3352,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const targetPage = targetBook?.pages.find(p => p.id === pageId);
     if (!targetBook || !targetPage) return;
     if (targetBook.id === activeBookIdRef.current && targetPage.id === draftRef.current.id) return;
+    if (cleaningInFlightRef.current) {
+      notify(t('正在智能修补中，请稍候再切页'), 'error');
+      return;
+    }
     if (generationInFlightRef.current || generatingMode) {
       notify(t('正在生成中，请先等待完成或取消后再切换页面'), 'error');
       return;
@@ -3741,6 +4097,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const page = book.pages[index];
       if (!page || (pageId !== undefined && pageId !== page.id)) throw new Error('当前作品中找不到匹配的漫画页，请核对页码或页面 ID');
       if (draftRef.current.id !== page.id) {
+        if (cleaningInFlightRef.current) {
+          throw new Error('正在智能修补中，请稍候再切页');
+        }
         if (generationInFlightRef.current || generatingMode) {
           throw new Error('正在生成中，请先等待完成或取消后再切换页面');
         }
@@ -4253,6 +4612,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             }}
             onSelect={handleSelectWithTab}
             onColorSampled={setBrushColor}
+            cleaningInProgress={cleaningInProgress}
+            onCleanBubbleAtPoint={point => void handleCleanBubbleAtPoint(point)}
+            onCleanBubbleInRect={rect => void handleCleanBubbleInRect(rect)}
+            onCommitLamaEraseStroke={(points, size) => void handleCommitLamaEraseStroke(points, size)}
             onZoomChange={handleManualZoomChange}
             onZoomFit={handleZoomFit}
             onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
@@ -4418,6 +4781,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                       strokes: [],
                     };
                   }, true)}
+                  autoAddTextAfterClean={autoAddTextAfterClean}
+                  onAutoAddTextAfterCleanChange={setAutoAddTextAfterClean}
+                  cleaningInProgress={cleaningInProgress}
+                  lamaStatus={lamaStatus}
+                  onStartLamaDownload={() => void handleStartLamaDownload()}
+                  onPauseLamaDownload={() => void handlePauseLamaDownload()}
+                  onDeleteLamaModel={() => void handleDeleteLamaModel()}
                   fontCatalog={fontCatalog}
                   defaultFontId={defaultFontId}
                   downloadingFontId={downloadingFontId}

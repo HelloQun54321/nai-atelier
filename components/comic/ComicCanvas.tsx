@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image as ImageIcon, RotateCw } from 'lucide-react';
+import { Image as ImageIcon, Loader2, RotateCw } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import {
   clampAnchorCoord,
@@ -150,6 +150,10 @@ interface ComicCanvasProps {
   onMoveBubbleTail: (id: string, tailX: number, tailY: number, commit?: boolean) => void;
   onMoveText: (id: string, x: number, y: number, commit?: boolean) => void;
   onEditFreeText: (id: string, text: string, commit?: boolean) => void;
+  cleaningInProgress?: boolean;
+  onCleanBubbleAtPoint?: (point: { x: number; y: number }) => void;
+  onCleanBubbleInRect?: (rect: { x: number; y: number; width: number; height: number }) => void;
+  onCommitLamaEraseStroke?: (points: ComicPoint[], brushSize: number) => void;
 }
 
 type ResizeHandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
@@ -182,7 +186,9 @@ type DragAction =
   | { kind: 'gesture-bubble'; id: string; origX: number; origY: number; origRotation: number; startCenter: ComicPoint; startAngle: number }
   | { kind: 'move-bubble-tail'; id: string }
   | { kind: 'move-text'; id: string; dx: number; dy: number }
-  | { kind: 'stroke'; drawingLayerId: string; stroke: ComicStroke };
+  | { kind: 'stroke'; drawingLayerId: string; stroke: ComicStroke }
+  | { kind: 'bubble-clean-rect'; start: ComicPoint; current: ComicPoint }
+  | { kind: 'lama-erase'; points: ComicPoint[] };
 
 type InlineEditState =
   | { kind: 'bubble'; id: string; value: string; openedAt?: number }
@@ -244,6 +250,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onMoveBubbleTail,
   onMoveText,
   onEditFreeText,
+  cleaningInProgress,
+  onCleanBubbleAtPoint,
+  onCleanBubbleInRect,
+  onCommitLamaEraseStroke,
 }) => {
   useLanguage();
   // 黑白网点漫编辑态（仅兼容旧数据）：仅空分镜叠加网点纸纹理，不进入导出像素
@@ -675,6 +685,20 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       return;
     }
 
+    if (activeTool === 'bubble-clean') {
+      if (cleaningInProgress) return;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      setDrag({ kind: 'bubble-clean-rect', start: pt, current: pt });
+      return;
+    }
+
+    if (activeTool === 'lama-erase') {
+      if (cleaningInProgress) return;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+      setDrag({ kind: 'lama-erase', points: [pt] });
+      return;
+    }
+
     if (activeTool === 'brush' || activeTool === 'eraser') {
       const targetDrawingId = resolveActiveDrawingLayerId(syncedDraft, selection);
       if (!targetDrawingId) return;
@@ -803,6 +827,19 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
     if (drag.kind === 'stroke') {
       setDrag({ ...drag, stroke: { ...drag.stroke, points: [...drag.stroke.points, pt] } });
+      return;
+    }
+
+    if (drag.kind === 'bubble-clean-rect') {
+      setDrag({ ...drag, current: pt });
+      return;
+    }
+
+    if (drag.kind === 'lama-erase') {
+      const last = drag.points[drag.points.length - 1];
+      if (last && Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.0015) {
+        setDrag({ ...drag, points: [...drag.points, pt] });
+      }
       return;
     }
 
@@ -1106,6 +1143,25 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     activeDragRef.current = null;
     if (drag.kind === 'stroke' && drag.stroke.points.length > 0) {
       onCommitStroke(drag.stroke, drag.drawingLayerId);
+    } else if (drag.kind === 'bubble-clean-rect') {
+      const distPx = Math.hypot(
+        (drag.current.x - drag.start.x) * pageW,
+        (drag.current.y - drag.start.y) * pageH,
+      );
+      if (distPx < 10 * invZ) {
+        onCleanBubbleAtPoint?.(drag.start);
+      } else {
+        onCleanBubbleInRect?.({
+          x: Math.min(drag.start.x, drag.current.x),
+          y: Math.min(drag.start.y, drag.current.y),
+          width: Math.abs(drag.current.x - drag.start.x),
+          height: Math.abs(drag.current.y - drag.start.y),
+        });
+      }
+    } else if (drag.kind === 'lama-erase') {
+      if (drag.points.length > 0) {
+        onCommitLamaEraseStroke?.(drag.points, brushSize);
+      }
     } else if (drag.kind === 'draw-panel') {
       const minX = Math.min(drag.startPoint.x, drag.currentPoint.x);
       const minY = Math.min(drag.startPoint.y, drag.currentPoint.y);
@@ -1221,7 +1277,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab')
     : activeTool === 'frame-image'
       ? 'cursor-move'
-      : activeTool === 'slice' || activeTool === 'draw-panel' || activeTool === 'brush' || activeTool === 'eraser'
+      : activeTool === 'slice' || activeTool === 'draw-panel' || activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'bubble-clean' || activeTool === 'lama-erase'
         ? 'cursor-crosshair'
         : activeTool === 'eyedropper'
           ? 'cursor-cell'
@@ -1312,6 +1368,17 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         backgroundSize: '20px 20px',
       }}
     >
+      {cleaningInProgress && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none absolute top-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/70 bg-white/80 px-3 py-1.5 text-xs font-medium text-gray-700 shadow-lg shadow-black/10 backdrop-blur-sm dark:border-white/10 dark:bg-gray-900/75 dark:text-gray-100"
+        >
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500 dark:text-indigo-400" aria-hidden="true" />
+          <span>{t('智能修补中…')}</span>
+        </div>
+      )}
+
       {/* 安全滚动容器：w-max h-max min-w-full min-h-full 确保放大后顶部和左侧永远可完整滚动到边缘 */}
       <div
         ref={scrollRef}
@@ -2106,6 +2173,52 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       )
                     )}
                   </g>
+                );
+              })()}
+
+              {/* 魔棒气泡洗白 / LaMa 智能消除：实时画布预览（仅编辑态叠加，不进入导出） */}
+              {drag?.kind === 'bubble-clean-rect' && (() => {
+                if (drag?.kind !== 'bubble-clean-rect') return null;
+                const distPx = Math.hypot(
+                  (drag.current.x - drag.start.x) * pageW,
+                  (drag.current.y - drag.start.y) * pageH,
+                );
+                if (distPx < 10 * invZ) return null;
+                return (
+                  <rect
+                    x={Math.min(drag.start.x, drag.current.x) * pageW}
+                    y={Math.min(drag.start.y, drag.current.y) * pageH}
+                    width={Math.abs(drag.current.x - drag.start.x) * pageW}
+                    height={Math.abs(drag.current.y - drag.start.y) * pageH}
+                    fill="rgba(99,102,241,0.12)"
+                    stroke="var(--nai-accent,#6366f1)"
+                    strokeWidth={Math.max(1.5, 2 / Math.max(0.3, zoom))}
+                    strokeDasharray={`${6 / Math.max(0.3, zoom)} ${4 / Math.max(0.3, zoom)}`}
+                  />
+                );
+              })()}
+              {drag?.kind === 'lama-erase' && (() => {
+                if (drag?.kind !== 'lama-erase' || drag.points.length === 0) return null;
+                const first = drag.points[0];
+                if (drag.points.length === 1) {
+                  return (
+                    <circle
+                      cx={first.x * pageW}
+                      cy={first.y * pageH}
+                      r={brushSize / 2}
+                      fill="rgba(244,63,94,0.52)"
+                    />
+                  );
+                }
+                return (
+                  <polyline
+                    points={drag.points.map(pt => `${pt.x * pageW},${pt.y * pageH}`).join(' ')}
+                    stroke="rgba(244,63,94,0.52)"
+                    strokeWidth={brushSize}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    fill="none"
+                  />
                 );
               })()}
             </svg>

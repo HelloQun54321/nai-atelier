@@ -95,7 +95,9 @@ export type ComicTool =
   | 'frame-image'
   | 'brush'
   | 'eraser'
-  | 'eyedropper';
+  | 'eyedropper'
+  | 'bubble-clean'
+  | 'lama-erase';
 
 export interface ComicPoint {
   /** 相对页面宽度的归一化坐标（0..1）。 */

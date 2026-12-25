@@ -3,6 +3,7 @@ import { WandSparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
+import type { ComicInpaintModelStatus } from '../../services/comicInpaintService';
 import type {
   ComicBubbleItem,
   ComicDialogueMode,
@@ -90,6 +91,13 @@ interface ComicInspectorProps {
   onBrushSizeChange: (size: number) => void;
   onSelectTool: (tool: ComicTool) => void;
   onClearBrushStrokes: () => void;
+  autoAddTextAfterClean?: boolean;
+  onAutoAddTextAfterCleanChange?: (enabled: boolean) => void;
+  cleaningInProgress?: boolean;
+  lamaStatus?: ComicInpaintModelStatus | null;
+  onStartLamaDownload?: () => void;
+  onPauseLamaDownload?: () => void;
+  onDeleteLamaModel?: () => void;
 }
 
 export const ComicInspector: React.FC<ComicInspectorProps> = ({
@@ -149,6 +157,13 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onBrushSizeChange,
   onSelectTool,
   onClearBrushStrokes,
+  autoAddTextAfterClean,
+  onAutoAddTextAfterCleanChange,
+  cleaningInProgress,
+  lamaStatus,
+  onStartLamaDownload,
+  onPauseLamaDownload,
+  onDeleteLamaModel,
 }) => {
   useLanguage();
   const [historyPickerOpen, setHistoryPickerOpen] = useState(false);
@@ -342,6 +357,14 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onBrushSizeChange={onBrushSizeChange}
             onSelectTool={onSelectTool}
             onClearBrushStrokes={onClearBrushStrokes}
+            hasPageImage={hasPageImage}
+            autoAddTextAfterClean={autoAddTextAfterClean}
+            onAutoAddTextAfterCleanChange={onAutoAddTextAfterCleanChange}
+            cleaningInProgress={cleaningInProgress}
+            lamaStatus={lamaStatus}
+            onStartLamaDownload={onStartLamaDownload}
+            onPauseLamaDownload={onPauseLamaDownload}
+            onDeleteLamaModel={onDeleteLamaModel}
             fontCatalog={fontCatalog}
             defaultFontId={defaultFontId}
             downloadingFontId={downloadingFontId}

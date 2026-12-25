@@ -31,6 +31,7 @@ import { COMIC_BUBBLE_SHAPES, COMIC_FONT_PRESETS } from '../../services/comic/co
 import { syncComicLayerStack } from '../../services/comic/comicLayers';
 import { getPendingAiBubbleConversions, resolveBubbleConvertedAnchor } from '../../services/comic/comicBubbleMode';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
+import type { ComicInpaintModelStatus } from '../../services/comicInpaintService';
 import type {
   ComicBubbleItem,
   ComicDialogueMode,
@@ -63,6 +64,14 @@ interface ComicInspectorLayersTabProps {
   onBrushSizeChange: (size: number) => void;
   onSelectTool: (tool: ComicTool) => void;
   onClearBrushStrokes: () => void;
+  autoAddTextAfterClean?: boolean;
+  onAutoAddTextAfterCleanChange?: (enabled: boolean) => void;
+  cleaningInProgress?: boolean;
+  lamaStatus?: ComicInpaintModelStatus | null;
+  onStartLamaDownload?: () => void;
+  onPauseLamaDownload?: () => void;
+  onDeleteLamaModel?: () => void;
+  hasPageImage?: boolean;
   fontCatalog: ComicFontCatalogState;
   defaultFontId?: string | null;
   downloadingFontId: string | null;
@@ -114,6 +123,12 @@ const TEXT_COLOR_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
   { value: 'white', label: '白字黑边' },
   { value: 'red', label: '红字白边' },
 ];
+type ComicEraseMode = 'bubble-clean' | 'lama-erase' | 'brush';
+const ERASE_MODE_OPTIONS: ReadonlyArray<{ value: ComicEraseMode; label: string }> = [
+  { value: 'bubble-clean', label: '洗气泡' },
+  { value: 'lama-erase', label: '智能消' },
+  { value: 'brush', label: '纯色涂' },
+];
 
 /** 漫画工作台步骤 3：极简涂抹遮字、气泡嵌字、独立文字与页面嵌字列表。 */
 export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = ({
@@ -127,6 +142,14 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
   onBrushSizeChange,
   onSelectTool,
   onClearBrushStrokes,
+  autoAddTextAfterClean,
+  onAutoAddTextAfterCleanChange,
+  cleaningInProgress = false,
+  lamaStatus = null,
+  onStartLamaDownload,
+  onPauseLamaDownload,
+  onDeleteLamaModel,
+  hasPageImage = false,
   fontCatalog,
   defaultFontId = null,
   downloadingFontId,
@@ -173,8 +196,35 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
   }, [syncedLayerStack]);
   const pendingAiBubbleCount = useMemo(() => getPendingAiBubbleConversions(draft).length, [draft]);
 
-  const brushActive = activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'eyedropper';
+  const eraseActive = activeTool === 'bubble-clean' || activeTool === 'lama-erase' || activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'eyedropper';
+  const eraseMode: ComicEraseMode = activeTool === 'bubble-clean'
+    ? 'bubble-clean'
+    : activeTool === 'lama-erase'
+      ? 'lama-erase'
+      : 'brush';
   const normalizedBrushColor = brushColor.toLowerCase();
+  const autoAddTextEnabled = autoAddTextAfterClean !== false;
+  const lamaPercent = lamaStatus
+    ? Math.max(0, Math.min(100, Math.round((lamaStatus.receivedBytes / Math.max(1, lamaStatus.totalBytes || 1)) * 100)))
+    : 0;
+  const lamaTotalMb = lamaStatus
+    ? Math.max(1, Math.round((lamaStatus.totalBytes || 208044816) / 1_000_000))
+    : 208;
+  const lamaStatusText = !lamaStatus
+    ? ''
+    : lamaStatus.stage === 'downloading'
+      ? t('下载中 {0}%', [lamaPercent])
+      : lamaStatus.stage === 'verifying'
+        ? t('校验中…')
+        : lamaStatus.stage === 'paused'
+          ? t('已暂停 {0}%', [lamaPercent])
+          : lamaStatus.stage === 'error'
+            ? (lamaStatus.error || t('下载失败'))
+            : `${lamaTotalMb} MB`;
+  const lamaShowProgress = Boolean(
+    lamaStatus && (lamaStatus.stage === 'downloading' || lamaStatus.stage === 'paused' || lamaStatus.stage === 'verifying'),
+  );
+  const lamaPauseAction = lamaStatus?.stage === 'downloading';
 
   const applyCustomBubbleImage = async (bubbleId: string, file: File) => {
     try {
@@ -226,32 +276,128 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
         }}
       />
 
-      {/* 1. 顶部极简「涂抹遮字」 */}
+      {/* 1. 顶部极简「去字遮字」 */}
       <ComicInspectorSection
-        title={t('涂抹遮字')}
+        title={t('去字遮字')}
         actions={(
           <button
             type="button"
-            aria-label={t('涂抹遮字')}
-            aria-pressed={brushActive}
+            aria-label={t('去字遮字')}
+            aria-pressed={eraseActive}
             {...COMIC_CONTROL_PROPS}
             data-control-size="compact"
-            data-active={brushActive || undefined}
-            onClick={() => onSelectTool(brushActive ? 'select' : 'brush')}
+            data-active={eraseActive || undefined}
+            onClick={() => onSelectTool(eraseActive ? 'select' : (hasPageImage ? 'bubble-clean' : 'brush'))}
             className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-meta font-semibold transition-colors ${
-              brushActive
+              eraseActive
                 ? COMIC_CHIP_ACTIVE_CLASS
                 : 'border-gray-200 bg-white text-gray-600 hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800'
             }`}
           >
             <Brush className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{brushActive ? t('退出') : t('开启')}</span>
+            <span>{eraseActive ? t('退出') : t('开启')}</span>
           </button>
         )}
       >
-        {brushActive && (
+        {eraseActive && (
           <div className="space-y-2">
-            {/* 第 1 行：白/黑统一色块 + 当前色圆点 + 吸管 + 橡皮 / 清空 */}
+            <SegmentedControl
+              mode="buttons"
+              size="sm"
+              ariaLabel={t('去字方式')}
+              value={eraseMode}
+              onChange={onSelectTool}
+              options={ERASE_MODE_OPTIONS}
+              className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:min-h-7!"
+            />
+
+            {eraseMode === 'bubble-clean' && (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoAddTextAfterClean !== false}
+                  {...COMIC_CONTROL_PROPS}
+                  data-control-size="compact"
+                  onClick={() => onAutoAddTextAfterCleanChange?.(!autoAddTextEnabled)}
+                  className="flex h-7 w-full items-center justify-between gap-2 rounded-lg text-left text-meta font-medium text-gray-700 transition-colors dark:text-gray-200"
+                >
+                  <span>{t('洗白后自动加文字')}</span>
+                  <span aria-hidden="true" className={`relative h-5 w-9 flex-none rounded-full transition-colors ${autoAddTextEnabled ? 'bg-[var(--nai-accent)]' : 'bg-gray-300 dark:bg-gray-700'}`}>
+                    <span className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${autoAddTextEnabled ? 'translate-x-4' : ''}`} />
+                  </span>
+                </button>
+                {!hasPageImage && (
+                  <p className="text-micro text-gray-400 dark:text-gray-500">{t('需先生成或载入整页底图')}</p>
+                )}
+              </div>
+            )}
+
+            {eraseMode === 'lama-erase' && (!lamaStatus || !lamaStatus.available ? (
+              <p className="text-micro text-gray-400 dark:text-gray-500">{t('需电脑端或局域网服务启用本地 LaMa 修复')}</p>
+            ) : lamaStatus.downloaded ? (
+              <div className="space-y-1.5">
+                <div className="flex h-7 items-center gap-2">
+                  <span className={`flex-none ${COMIC_FIELD_LABEL_CLASS}`}>{t('粗细')}</span>
+                  <input
+                    type="range"
+                    aria-label={t('智能消笔刷粗细')}
+                    min={8}
+                    max={96}
+                    step={2}
+                    value={Math.max(8, brushSize)}
+                    onChange={e => onBrushSizeChange(Number(e.target.value))}
+                    className={COMIC_RANGE_CLASS}
+                  />
+                  <span className="w-9 flex-none text-right font-mono tabular-nums text-micro text-gray-400">{brushSize}px</span>
+                  <ComicMiniIconButton
+                    label={t('删除本地 LaMa 模型（释放 208 MB）')}
+                    disabled={lamaStatus.busy || cleaningInProgress}
+                    onClick={() => onDeleteLamaModel?.()}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </ComicMiniIconButton>
+                </div>
+                {!hasPageImage && (
+                  <p className="text-micro text-gray-400 dark:text-gray-500">{t('需先生成或载入整页底图')}</p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex h-7 items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-meta font-medium text-gray-700 dark:text-gray-200">{t('LaMa 修复模型')}</span>
+                  <span className="min-w-0 max-w-[52%] truncate text-right text-micro tabular-nums text-gray-400 dark:text-gray-500">{lamaStatusText}</span>
+                  <button
+                    type="button"
+                    {...COMIC_CONTROL_PROPS}
+                    data-control-size="compact"
+                    disabled={
+                      lamaStatus.stage === 'verifying'
+                      || (!lamaPauseAction && (lamaStatus.busy || cleaningInProgress))
+                    }
+                    onClick={lamaPauseAction ? () => onPauseLamaDownload?.() : () => onStartLamaDownload?.()}
+                    className={`${COMIC_GHOST_BTN_CLASS} disabled:cursor-not-allowed disabled:opacity-40`}
+                  >
+                    {lamaStatus.stage === 'downloading' ? t('暂停') : lamaStatus.stage === 'paused' ? t('继续') : t('下载')}
+                  </button>
+                </div>
+                {lamaShowProgress && (
+                  <div
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={lamaPercent}
+                    className="h-0.5 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-800"
+                  >
+                    <div className="h-full rounded-full bg-[var(--nai-accent)] transition-[width] duration-300" style={{ width: `${lamaPercent}%` }} />
+                  </div>
+                )}
+              </div>
+            ))}
+
+            {eraseMode === 'brush' && (
+              <>
+                {/* 第 1 行：白/黑统一色块 + 当前色圆点 + 吸管 + 橡皮 / 清空 */}
             <div className="flex h-7 items-center gap-1">
               {MASK_SWATCHES.map(color => {
                 const active = normalizedBrushColor === color;
@@ -338,6 +484,8 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
               />
               <span className="w-9 flex-none text-right font-mono tabular-nums text-micro text-gray-400">{brushSize}px</span>
             </label>
+              </>
+            )}
           </div>
         )}
       </ComicInspectorSection>

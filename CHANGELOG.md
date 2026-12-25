@@ -1,4 +1,8 @@
 ## 2026-12-25
+- v1.289.134 漫画后期升级为「去字遮字」三档工具：纯前端 0 模型魔棒洗气泡 + 自动内接嵌字、按需本地 LaMa 智能消除笔与纯色涂抹兜底（`services/comic/comicBubbleCleaner.ts`、`services/comicInpaintModels.mjs`、`services/comicInpaintService.ts`、`scripts/lama-inpaint.mjs`、`scripts/media-gateway.mjs`、`components/comic/ComicInspectorLayersTab.tsx`、`ComicInspector.tsx`、`ComicCanvas.tsx`、`ComicStudio.tsx`）：
+  - **洗气泡（0 模型毫秒级魔棒 + 拉框洗字）**：直接点击整页底图中 AI 生成的浅色气泡即可自动沿内壁洗白乱码/错字并严格保护黑边框，支持按最大内接矩形自动在泡内原位新建居中可编辑文字框（与洗白合并为单步 `Ctrl+Z` 撤销）；遇到边框有缺口的气泡支持拉框洗字并保护框内闭合黑边与触边线稿。
+  - **智能消（按需本地 `lama_fp32.onnx` 背景修复）**：复用现有 `onnxruntime-node` + `sharp` 与断点续传/SHA-256 校验体系，后期页原地提供约 208 MB 的 LaMa 修复模型按需下载、暂停/继续与删除清理；划抹压在彩色画面或网点上的文字后松手自动调用 `/api/comic-inpaint/erase`（同步 `REFLECT_101` 镜像补边 + 区域最大值下采样 + 仅回写蒙版像素），不脑补新乱码、零生图额度消耗，并复用 LAN Cookie 与 HTTPS 来源守卫。
+  - **R2 短 URL 持久化与撤销保护**：魔棒洗白、LaMa 消除及本地上传整页底图优先走 `/api/upload` 落盘 R2 获取短 URL（游客/离线自动等比压缩回退），彻底避免大体积 PNG base64 触发书架保存 413，同时保留首次生成原图留底与撤销栈 `blob:` 引用保护。
 - v1.289.133 漫画工坊统一回归「只做整页」V5 Infill Variant C+ 锁框直出与单格逆向像素锁局部重绘（`services/comic/comicPageEngine.ts`、`comicInpaintEngine.ts`、`comicLayoutTemplateRenderer.ts`、`comicReferences.ts`、`comicExporter.ts`、`comicBookshelf.ts`、`components/comic/ComicStudio.tsx`、`ComicCanvas.tsx`、`ComicPageStrip.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`）：
   - **画布格子统一为整页模具**：彻底移除逐格单独文生图与逐格抗裂压制词，`page.panels` 直接作为唯一数据源编译 Variant C+ 底图引导边、1/8 严格二值块掩码与出图矢量修边；点击底部「生成整页 / 重新生成整页」一次性汇总全页画面词与定位点（自动换算为整页坐标）出整页成图，超 5 格或 12 个定位点且存在干净自然格缝时静默自动拆双区并无缝拼合。
   - **V5 精准参考与自由构图无缝衔接**：设定页新增「严格按画布框线出图」单开关（默认开 = Variant C+ 锁框，关 = 纯文生图自由排版）；当开启锁框且启用了 V5 精准参考而当前官方局部重绘暂不支持精准参考时，自动切换实测通过的 V5 图生图锁框底图以保留精准参考（未来官方开放局部重绘精准参考后自动切回 Variant C+），同时保留氛围参考接口占位。
