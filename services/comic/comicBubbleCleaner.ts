@@ -940,8 +940,10 @@ export const renderLamaEraseInputs = async (
     });
   }
   if (mapped.length === 1) {
+    // 单点轻点：按映射后笔宽半径（最小 2px）画实心白点，避免后端判定掩码无白像素而原图返回
+    const radius = Math.max(2, lineWidth / 2);
     ctx.beginPath();
-    ctx.arc(mapped[0].x, mapped[0].y, lineWidth / 2, 0, Math.PI * 2);
+    ctx.arc(mapped[0].x, mapped[0].y, radius, 0, Math.PI * 2);
     ctx.fill();
   } else if (mapped.length > 1) {
     ctx.beginPath();

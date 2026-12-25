@@ -7,6 +7,7 @@ import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
 import { parsePromptTags } from '../../services/tagTranslations';
 import { COMIC_V5_MODELS } from '../../services/comic/comicPromptBuilder';
+import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
 import type {
   ComicAiLayoutLockMode,
   ComicDialogueMode,
@@ -21,6 +22,7 @@ import {
   ComicPromptField,
   NEGATIVE_LIBRARY_FIELD,
   POSITIVE_LIBRARY_FIELD,
+  isComicPreciseReferenceInfillFallback,
   shortModelLabel,
 } from './ComicInspectorShared';
 
@@ -112,6 +114,10 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
       : 'V5 Full';
   const runtime = useNaiRuntime();
   const modelCapability = getNaiRuntimeModelCapability(runtime, draft.v5Model);
+  const preciseReferenceInfillFallback = isComicPreciseReferenceInfillFallback(
+    draft,
+    resolveComicReferenceCapabilities(draft.v5Model, runtime),
+  );
   const officialQualityOptions = (modelCapability?.qualityPresets ?? []).filter(item => item.id !== 'none');
   const qualityOptions = officialQualityOptions.length > 0
     ? [{ id: 'none', name: 'none' }, ...officialQualityOptions]
@@ -157,6 +163,11 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
             />
 
             <ComicReferenceField draft={draft} notify={notify} onUpdateDraft={onUpdateDraft} />
+            {preciseReferenceInfillFallback && (
+              <p className="text-micro leading-snug text-gray-400 dark:text-gray-500">
+                {t('精准参考启用中：整页自动图生图锁格，单格重绘将跳过参考')}
+              </p>
+            )}
           </div>
         </ComicInspectorSection>
 
@@ -211,7 +222,15 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
             onChange={val => {
               // 正在编辑时固定展开，避免首字输入或删掉告警词后按方案 A 自动收起打断输入
               onPositiveOpenChange(true);
-              onUpdateDraft(cur => ({ ...cur, globalBasePrompt: val }), false);
+              onUpdateDraft(cur => {
+                const next = { ...cur, globalBasePrompt: val };
+                if (!cur.styleChainId) return next;
+                const boundChain = chains.find(item => item.id === cur.styleChainId);
+                const originalPrompt = boundChain?.basePrompt ?? '';
+                // 清空画风词、手动改词或绑定串已不存在时解绑，避免画风已变仍挂着旧封面
+                if (val.trim() !== '' && boundChain && val === originalPrompt) return next;
+                return { ...next, styleChainId: undefined };
+              }, false);
             }}
             placeholder={t('输入画师串与全页统一画风')}
           />

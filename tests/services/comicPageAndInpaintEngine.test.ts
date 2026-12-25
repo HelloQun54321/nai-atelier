@@ -10,6 +10,16 @@ import { buildComicPanelInpaintRequest } from '../../services/comic/comicInpaint
 import { collectComicBookImageRefs, createComicBook } from '../../services/comic/comicBookshelf';
 import { createInitialComicDraft, pointInPolygon, rectToPolygon } from '../../services/comic/comicGeometry';
 import {
+  resolveInfillMaskGeometryParams,
+  resolveInfillTrimGeometryParams,
+} from '../../services/comic/comicLayoutTemplateRenderer';
+import {
+  COMIC_BUBBLE_NO_PERSON_NEGATIVE_TAGS,
+  COMIC_EMPTY_BUBBLE_CAPTION,
+  COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
+  COMIC_TEXT_BUBBLE_CAPTION,
+} from '../../services/comic/comicPromptShared';
+import {
   DEFAULT_NAI_RUNTIME,
   type NaiModelRuntimeCapability,
   type NaiRuntimeConfig,
@@ -286,6 +296,87 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
     expect(bubble).toBeTruthy();
     expect(bubble?.prompt.endsWith('Text: HELLO')).toBe(true);
     expect(bubble?.prompt.match(/Text:/gi)).toHaveLength(1);
+  });
+
+  it('ai-bubble 的气泡定位槽（空泡与带词泡）均强制去人物/头像，且带词泡不误加去字负面', () => {
+    const panel = makePanel('p-bubble', { x: 0.04, y: 0.04, width: 0.92, height: 0.92 }, {
+      prompt: 'rooftop at dusk',
+      anchors: [
+        makeAnchor({ id: 'char-1', kind: 'character', label: '女主', prompt: '1girl, silver hair', x: 0.3, y: 0.6 }),
+        makeAnchor({
+          id: 'b-empty',
+          kind: 'bubble',
+          label: '空泡',
+          negativePrompt: 'lowres, manga',
+          x: 0.7,
+          y: 0.25,
+          bubbleShape: 'oval',
+          bubbleText: '',
+        }),
+        makeAnchor({
+          id: 'b-text',
+          kind: 'bubble',
+          label: '对白',
+          x: 0.7,
+          y: 0.4,
+          bubbleShape: 'shout',
+          bubbleText: '你好，世界！Hello こんにちは',
+        }),
+      ],
+    });
+    const draft = makeDraftWithPanels([panel]);
+    draft.dialogueMode = 'ai-bubble';
+    draft.globalBasePrompt = 'artist:test';
+    const plan = planComicPageZones(draft);
+    const compiled = buildComicPageZoneRequest(draft, plan.zones[0], plan.zones.length, {
+      runtime: makeV5Runtime(),
+    });
+    const slots = compiled.params.characters || [];
+    const emptySlot = slots.find(slot => slot.id === 'b-empty');
+    const textSlot = slots.find(slot => slot.id === 'b-text');
+    expect(emptySlot).toBeTruthy();
+    expect(textSlot).toBeTruthy();
+
+    // 空泡与带词泡负面词都必须包含全部去人物 / 去头像抑制词
+    const noPersonTags = COMIC_BUBBLE_NO_PERSON_NEGATIVE_TAGS.split(', ');
+    for (const slot of [emptySlot, textSlot]) {
+      const negTags = (slot?.negativePrompt || '').split(', ');
+      for (const tag of noPersonTags) {
+        expect(negTags).toContain(tag);
+      }
+    }
+
+    // 空泡：正面明确空泡且无人物；负面保留去字词，并沿用冲突词 sanitize
+    expect(emptySlot?.prompt).toContain(COMIC_EMPTY_BUBBLE_CAPTION);
+    expect(emptySlot?.prompt).toContain('no person inside');
+    const emptyNegTags = (emptySlot?.negativePrompt || '').split(', ');
+    for (const tag of COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS.split(', ')) {
+      expect(emptyNegTags).toContain(tag);
+    }
+    expect(emptySlot?.negativePrompt).toContain('lowres');
+    expect(emptySlot?.negativePrompt).not.toMatch(/\bmanga\b/i);
+
+    // 带词泡：正面只有文字，Text: 严格置尾且兼容中英日文；负面绝不混入去字词
+    expect(textSlot?.prompt).toContain(COMIC_TEXT_BUBBLE_CAPTION);
+    expect(textSlot?.prompt.endsWith('Text: 你好，世界！Hello こんにちは')).toBe(true);
+    expect(textSlot?.prompt.match(/Text:/g)).toHaveLength(1);
+    const textNegTags = (textSlot?.negativePrompt || '').split(', ');
+    for (const forbidden of ['text', 'letters', 'words', 'writing', 'dialogue', 'signature', 'watermark']) {
+      expect(textNegTags).not.toContain(forbidden);
+    }
+    expect(textSlot?.negativePrompt).not.toMatch(/\btext\b/i);
+  });
+
+  it('Variant C+ trim 外清覆盖 guideOutPx 护城河带，且每格只保留一根矢量单框', () => {
+    for (const gutterPx of [10, 12, 14, 18, 24, 32]) {
+      const mask = resolveInfillMaskGeometryParams(gutterPx);
+      const trim = resolveInfillTrimGeometryParams(mask);
+      // 单框外半宽之外还要完整覆盖 guideOutPx 护城河带 + 1px 安全边，杜绝双框白缝
+      expect(trim.outerClearPx - trim.frameWidthPx / 2).toBeGreaterThanOrEqual(mask.guideOutPx + 1);
+      expect(trim.outerClearPx).toBeGreaterThan(mask.guideOutPx);
+      // 唯一矢量单框：线宽与 mask 参数一致
+      expect(trim.frameWidthPx).toBe(mask.borderWidth);
+    }
   });
 
   it('buildComicPageZoneRequest 对 Medium 模型固定 14 步与 cfgRescale: 0', () => {

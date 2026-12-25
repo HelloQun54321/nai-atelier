@@ -26,6 +26,8 @@ import {
   COMIC_ANCHOR_SOFT_LIMIT,
   evaluateAnchorGuard,
 } from '../../services/comic/comicPromptBuilder';
+import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
+import { useNaiRuntime } from '../../services/naiRuntime';
 import type {
   ComicAnchor,
   ComicAnchorKind,
@@ -34,7 +36,6 @@ import type {
   ComicSelection,
 } from '../../services/comic/comicTypes';
 import { createUuid } from '../../services/id';
-import { useAlertDialog } from '../ConfirmDialog';
 import { EmptyState, ToolbarButton } from '../DesignSystem';
 import { PromptLibraryChooser, PromptLibrarySaveDialog, usePromptLibrary } from '../PromptLibraryAccess';
 import type { PromptTidyOptions } from '../PromptTidyActions';
@@ -51,6 +52,7 @@ import {
   ComicPromptField,
   NEGATIVE_LIBRARY_FIELD,
   POSITIVE_LIBRARY_FIELD,
+  isComicPreciseReferenceInfillFallback,
 } from './ComicInspectorShared';
 
 interface ComicInspectorManualPanelTabProps {
@@ -111,8 +113,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onCommitPanelSliderEdit,
 }) => {
   const personalLibrary = usePromptLibrary();
-  const alertDialog = useAlertDialog();
-  const lastAnchorWarningSeverityRef = useRef(0);
+  const runtime = useNaiRuntime();
   const anchorRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [expandedAnchorId, setExpandedAnchorId] = useState<string>('');
   const [negOpen, setNegOpen] = useState(false);
@@ -128,6 +129,10 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const panelMenuBtnRef = useRef<HTMLButtonElement>(null);
   const promptMenuBtnRef = useRef<HTMLButtonElement>(null);
   const activePanelId = activePanel?.id;
+  const preciseReferenceInfillFallback = isComicPreciseReferenceInfillFallback(
+    draft,
+    resolveComicReferenceCapabilities(draft.v5Model, runtime),
+  );
 
   useEffect(() => {
     if (selection?.kind === 'panel-anchor' && activePanelId && selection.panelId === activePanelId) {
@@ -185,7 +190,9 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     if (!q) return allCharacterChains.slice(0, 60);
     return allCharacterChains.filter(item =>
       item.name.toLowerCase().includes(q)
-      || item.basePrompt?.toLowerCase().includes(q),
+      || item.basePrompt?.toLowerCase().includes(q)
+      || item.description?.toLowerCase().includes(q)
+      || item.tags?.some(tag => tag.toLowerCase().includes(q)),
     ).slice(0, 60);
   }, [allCharacterChains, charQuery]);
 
@@ -215,20 +222,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     setExpandedAnchorId(next.id);
     onSelect({ kind: 'panel-anchor', panelId: panel.id, id: next.id });
   };
-
-  const anchorWarningLevel = activePanel ? evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode).level : 'ok';
-  useEffect(() => {
-    const severity = anchorWarningLevel === 'hard-exceeded' ? 2 : anchorWarningLevel === 'soft-warning' ? 1 : 0;
-    if (severity > lastAnchorWarningSeverityRef.current) {
-      alertDialog(
-        severity === 2 ? t('超过 24 个定位点上限，请精简后再生成') : t('超过 12 个定位点，人物细节可能下降'),
-        { title: t('定位点数量提醒'), tone: severity === 2 ? 'danger' : 'primary' },
-      );
-      lastAnchorWarningSeverityRef.current = severity;
-    } else if (severity === 0) {
-      lastAnchorWarningSeverityRef.current = 0;
-    }
-  }, [alertDialog, anchorWarningLevel]);
 
   const indexBar = (
     <>
@@ -272,6 +265,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               <ComicMiniIconButton
                 size="sm"
                 label={hasPageImage ? t('重绘本格') : t('先生成整页后可局部重绘本格')}
+                title={hasPageImage && preciseReferenceInfillFallback ? t('重绘本格（单格重绘暂不带精准参考）') : undefined}
                 disabled={!hasPageImage || generating}
                 onClick={() => onRedrawPanel(activePanel.id)}
               >
@@ -404,6 +398,13 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     );
   }
   const guard = evaluateAnchorGuard(activePanel.anchors, draft.dialogueMode);
+  const overSoftAnchorLimit = guard.activeCount > COMIC_ANCHOR_SOFT_LIMIT;
+  const anchorLimitHint = guard.level === 'hard-exceeded'
+    ? t('超过 24 个定位点上限，请精简后再生成')
+    : overSoftAnchorLimit
+      ? t('超过 12 个定位点，人物细节可能下降')
+      : undefined;
+  const reachedAnchorHardLimit = activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT;
   const canUndoClear = Boolean(clearedPromptBackup && clearedPromptBackup.panelId === activePanel.id);
   const negativeMeta = activePanel.negativePrompt.trim() ? (
     <span className="inline-flex items-center gap-1">
@@ -524,7 +525,10 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
         <ComicInspectorSection
           title={t('定位点')}
           meta={guard.activeCount > 0 ? (
-            <span className={guard.level === 'hard-exceeded' ? 'text-red-600 dark:text-red-400' : guard.level === 'soft-warning' ? 'text-amber-600 dark:text-amber-400' : ''}>
+            <span
+              className={guard.level === 'hard-exceeded' ? 'text-red-600 dark:text-red-400' : overSoftAnchorLimit ? 'text-amber-600 dark:text-amber-400' : ''}
+              title={anchorLimitHint}
+            >
               {t('已用 {0} / 建议 {1}', [guard.activeCount, COMIC_ANCHOR_SOFT_LIMIT])}
             </span>
           ) : undefined}
@@ -537,7 +541,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 data-active={characterPickerOpen || undefined}
                 aria-label={t('添加角色定位')}
                 aria-expanded={characterPickerOpen}
-                disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
+                disabled={reachedAnchorHardLimit}
+                title={reachedAnchorHardLimit ? t('单格已达 24 个定位点上限') : undefined}
                 onClick={() => setCharacterPickerOpen(open => !open)}
                 className={`${ANCHOR_ADD_BUTTON_CLASS} ${characterPickerOpen ? COMIC_ACTIVE_CONTROL_CLASS : ANCHOR_ADD_BUTTON_IDLE_CLASS}`}
               >
@@ -551,7 +556,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   {...COMIC_CONTROL_PROPS}
                   data-control-size="compact"
                   aria-label={t('添加气泡定位')}
-                  disabled={activePanel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT}
+                  disabled={reachedAnchorHardLimit}
+                  title={reachedAnchorHardLimit ? t('单格已达 24 个定位点上限') : undefined}
                   onClick={() => addAnchorToPanel(activePanel, 'bubble')}
                   className={`${ANCHOR_ADD_BUTTON_CLASS} ${ANCHOR_ADD_BUTTON_IDLE_CLASS}`}
                 >

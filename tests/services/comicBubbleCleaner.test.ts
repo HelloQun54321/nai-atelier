@@ -1,9 +1,25 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   cleanBubblePixelsAtSeed,
   cleanTextPixelsInRect,
   computeLargestInnerRectangle,
+  renderLamaEraseInputs,
 } from '../../services/comic/comicBubbleCleaner';
+import { loadImageAsDataUrl } from '../../services/comic/comicInpaintEngine';
+import type * as ComicInpaintEngineModule from '../../services/comic/comicInpaintEngine';
+
+vi.mock('../../services/comic/comicInpaintEngine', async importOriginal => {
+  const actual = await importOriginal<typeof ComicInpaintEngineModule>();
+  return {
+    ...actual,
+    loadImageAsDataUrl: vi.fn(async () => ({
+      dataUrl: 'data:image/png;base64,AQID',
+      width: 200,
+      height: 200,
+    })),
+  };
+});
 
 type Rgb = readonly [number, number, number];
 const WHITE: Rgb = [255, 255, 255];
@@ -212,6 +228,224 @@ describe('cleanBubblePixelsAtSeed', () => {
       ok: false,
       reason: 'no-bubble',
     });
+  });
+});
+
+type FakeLineCap = 'butt' | 'round' | 'square';
+type FakeLineJoin = 'miter' | 'round' | 'bevel';
+
+interface FakeRasterContext {
+  fillStyle: string;
+  strokeStyle: string;
+  lineWidth: number;
+  lineCap: FakeLineCap;
+  lineJoin: FakeLineJoin;
+  pixels: Uint8Array;
+  arcCalls: Array<{ x: number; y: number; r: number }>;
+  strokeCalls: Array<{
+    points: Array<{ x: number; y: number }>;
+    lineWidth: number;
+    lineCap: FakeLineCap;
+    lineJoin: FakeLineJoin;
+    strokeStyle: string;
+  }>;
+  fillRect: (x: number, y: number, w: number, h: number) => void;
+  beginPath: () => void;
+  moveTo: (x: number, y: number) => void;
+  lineTo: (x: number, y: number) => void;
+  arc: (x: number, y: number, r: number, startAngle: number, endAngle: number) => void;
+  fill: () => void;
+  stroke: () => void;
+  getPixel: (x: number, y: number) => boolean;
+}
+
+const isWhitePaint = (color: string): boolean => color.toLowerCase() === '#ffffff';
+
+/** 最小 2D 光栅替身：只追踪白色掩码绘制，验证 renderLamaEraseInputs 的真实落点。 */
+const createFakeRasterContext = (canvas: HTMLCanvasElement): FakeRasterContext => {
+  const width = canvas.width;
+  const height = canvas.height;
+  const pixels = new Uint8Array(width * height);
+  let pathPoints: Array<{ x: number; y: number }> = [];
+  let pendingArc: { x: number; y: number; r: number } | null = null;
+
+  const paint = (x: number, y: number): void => {
+    if (x >= 0 && x < width && y >= 0 && y < height) pixels[y * width + x] = 1;
+  };
+
+  const paintDisk = (cx: number, cy: number, radius: number): void => {
+    for (let y = Math.max(0, Math.floor(cy - radius - 1)); y <= Math.min(height - 1, Math.ceil(cy + radius + 1)); y++) {
+      for (let x = Math.max(0, Math.floor(cx - radius - 1)); x <= Math.min(width - 1, Math.ceil(cx + radius + 1)); x++) {
+        const dx = x + 0.5 - cx;
+        const dy = y + 0.5 - cy;
+        if (dx * dx + dy * dy <= radius * radius) paint(x, y);
+      }
+    }
+  };
+
+  const paintSegment = (ax: number, ay: number, bx: number, by: number, radius: number): void => {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    for (let y = Math.max(0, Math.floor(Math.min(ay, by) - radius - 1)); y <= Math.min(height - 1, Math.ceil(Math.max(ay, by) + radius + 1)); y++) {
+      for (let x = Math.max(0, Math.floor(Math.min(ax, bx) - radius - 1)); x <= Math.min(width - 1, Math.ceil(Math.max(ax, bx) + radius + 1)); x++) {
+        const px = x + 0.5;
+        const py = y + 0.5;
+        const t = lenSq > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq)) : 0;
+        const cx = ax + t * dx;
+        const cy = ay + t * dy;
+        if ((px - cx) * (px - cx) + (py - cy) * (py - cy) <= radius * radius) paint(x, y);
+      }
+    }
+  };
+
+  const ctx: FakeRasterContext = {
+    fillStyle: '#000000',
+    strokeStyle: '#000000',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    pixels,
+    arcCalls: [],
+    strokeCalls: [],
+    fillRect(x, y, w, h) {
+      if (!isWhitePaint(this.fillStyle)) return;
+      const x1 = Math.min(width, Math.ceil(x + w));
+      const y1 = Math.min(height, Math.ceil(y + h));
+      for (let py = Math.max(0, Math.floor(y)); py < y1; py++) {
+        for (let px = Math.max(0, Math.floor(x)); px < x1; px++) paint(px, py);
+      }
+    },
+    beginPath() {
+      pathPoints = [];
+      pendingArc = null;
+    },
+    moveTo(x, y) {
+      pathPoints.push({ x, y });
+    },
+    lineTo(x, y) {
+      pathPoints.push({ x, y });
+    },
+    arc(x, y, r) {
+      pendingArc = { x, y, r };
+      this.arcCalls.push({ x, y, r });
+    },
+    fill() {
+      if (!pendingArc || !isWhitePaint(this.fillStyle)) return;
+      paintDisk(pendingArc.x, pendingArc.y, pendingArc.r);
+    },
+    stroke() {
+      this.strokeCalls.push({
+        points: pathPoints.map(point => ({ ...point })),
+        lineWidth: this.lineWidth,
+        lineCap: this.lineCap,
+        lineJoin: this.lineJoin,
+        strokeStyle: this.strokeStyle,
+      });
+      if (!isWhitePaint(this.strokeStyle) || pathPoints.length < 2) return;
+      const radius = this.lineWidth / 2;
+      for (let i = 1; i < pathPoints.length; i++) {
+        paintSegment(pathPoints[i - 1].x, pathPoints[i - 1].y, pathPoints[i].x, pathPoints[i].y, radius);
+      }
+    },
+    getPixel(x, y) {
+      return x >= 0 && x < width && y >= 0 && y < height && pixels[y * width + x] === 1;
+    },
+  };
+  return ctx;
+};
+
+const createdMaskContexts: FakeRasterContext[] = [];
+
+beforeEach(() => {
+  createdMaskContexts.length = 0;
+  vi.mocked(loadImageAsDataUrl).mockResolvedValue({
+    dataUrl: 'data:image/png;base64,AQID',
+    width: 200,
+    height: 200,
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+    function (this: HTMLCanvasElement, contextId: string): CanvasRenderingContext2D | null {
+      if (contextId !== '2d') return null;
+      const ctx = createFakeRasterContext(this);
+      createdMaskContexts.push(ctx);
+      return ctx as unknown as CanvasRenderingContext2D;
+    } as unknown as HTMLCanvasElement['getContext'],
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
+    function (this: HTMLCanvasElement, callback: BlobCallback): void {
+      callback(new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }));
+    } as unknown as HTMLCanvasElement['toBlob'],
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AQID');
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('renderLamaEraseInputs', () => {
+  it('多点涂抹按 cover 视口映射坐标并输出圆头白色描边掩码', async () => {
+    // 原图 400×200 与 200×200 页面按 cover 居中裁切：可见区 x 从 100 起，宽 200
+    vi.mocked(loadImageAsDataUrl).mockResolvedValue({
+      dataUrl: 'data:image/png;base64,AQID',
+      width: 400,
+      height: 200,
+    });
+
+    const result = await renderLamaEraseInputs(
+      'data:image/png;base64,AQID',
+      [{ x: 0.25, y: 0.5 }, { x: 0.75, y: 0.5 }],
+      12,
+      200,
+      200,
+    );
+
+    expect(result.width).toBe(400);
+    expect(result.height).toBe(200);
+    expect(result.maskBlob.size).toBeGreaterThan(0);
+    expect(result.maskBlob.type).toBe('image/png');
+    const maskCtx = createdMaskContexts[0];
+    expect(maskCtx.strokeCalls).toHaveLength(1);
+    const stroke = maskCtx.strokeCalls[0];
+    expect(stroke.strokeStyle).toBe('#ffffff');
+    expect(stroke.lineCap).toBe('round');
+    expect(stroke.lineJoin).toBe('round');
+    expect(stroke.lineWidth).toBe(12);
+    expect(stroke.points).toEqual([{ x: 150, y: 100 }, { x: 250, y: 100 }]);
+    // 两端圆头 + 中间线段均为白；远离路径处保持黑
+    expect(maskCtx.getPixel(150, 100)).toBe(true);
+    expect(maskCtx.getPixel(200, 100)).toBe(true);
+    expect(maskCtx.getPixel(250, 100)).toBe(true);
+    expect(maskCtx.getPixel(146, 100)).toBe(true);
+    expect(maskCtx.getPixel(143, 100)).toBe(false);
+    expect(maskCtx.getPixel(100, 100)).toBe(false);
+    expect(maskCtx.getPixel(300, 100)).toBe(false);
+    expect(maskCtx.getPixel(150, 60)).toBe(false);
+    expect(maskCtx.pixels.some(value => value === 1)).toBe(true);
+  });
+
+  it('单点轻点以半径 brushSizePx / 2 画实心白点掩码', async () => {
+    const result = await renderLamaEraseInputs(
+      'data:image/png;base64,AQID',
+      [{ x: 0.3, y: 0.7 }],
+      20,
+      200,
+      200,
+    );
+
+    expect(result.maskBlob.size).toBeGreaterThan(0);
+    const maskCtx = createdMaskContexts[0];
+    expect(maskCtx.strokeCalls).toHaveLength(0);
+    expect(maskCtx.arcCalls).toHaveLength(1);
+    expect(maskCtx.arcCalls[0]).toEqual({ x: 60, y: 140, r: 10 });
+    expect(maskCtx.getPixel(60, 140)).toBe(true);
+    expect(maskCtx.getPixel(60, 149)).toBe(true);
+    expect(maskCtx.getPixel(69, 140)).toBe(true);
+    expect(maskCtx.getPixel(60, 150)).toBe(false);
+    expect(maskCtx.getPixel(70, 140)).toBe(false);
+    expect(maskCtx.getPixel(0, 0)).toBe(false);
+    expect(maskCtx.pixels.some(value => value === 1)).toBe(true);
   });
 });
 

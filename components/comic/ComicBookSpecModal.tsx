@@ -11,6 +11,7 @@ import type {
   ComicReadingDirection,
 } from '../../services/comic/comicTypes';
 import { CloseButton, SegmentedControl, ToolbarButton } from '../DesignSystem';
+import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { SETTINGS_INPUT_CLASS, SettingsDisclosure } from '../SettingsUI';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { COMIC_FIELD_LABEL_CLASS, COMIC_SWATCH_SURFACE_CLASS } from './ComicInspectorShared';
@@ -79,7 +80,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, dialogRef, onClose]);
 
-  if (!open) return null;
+  if (!open || typeof document === 'undefined') return null;
 
   const updateSpec = (patch: Partial<ComicBookSpec>) => {
     setSpec(cur => ({ ...cur, ...patch }));
@@ -183,6 +184,7 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
   };
 
   return (
+    <ImagePreviewPortal>
     <div
       ref={dialogRef}
       role="dialog"
@@ -522,5 +524,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
         </div>
       </div>
     </div>
+    </ImagePreviewPortal>
   );
 };

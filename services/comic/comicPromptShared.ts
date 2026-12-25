@@ -147,9 +147,84 @@ export const COMIC_CLEAN_VECTOR_NEGATIVE_TAGS = 'speech bubble, dialogue, text, 
 export const COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS = 'single panel, continuous scene';
 export const COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS =
   'multiple views, split screen, comic, 2koma, 4koma, manga panels, panel border, black border, white border, letterbox, grid';
-export const COMIC_EMPTY_BUBBLE_CAPTION = 'empty speech bubble, blank speech bubble, no text inside bubble';
-export const COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS = 'text, letters, gibberish, watermark';
+export const COMIC_EMPTY_BUBBLE_CAPTION =
+  'empty white speech bubble, blank white interior, no person inside, no text inside bubble';
+/** 带台词气泡正面的非人物提示：明确只有文字，防止 V5 在定位点中心补画角色小头像。 */
+export const COMIC_TEXT_BUBBLE_CAPTION = 'white speech bubble, plain white interior, text only';
+/** 所有气泡定位槽强制并入的去人物 / 去头像负面词。 */
+export const COMIC_BUBBLE_NO_PERSON_NEGATIVE_TAGS =
+  '1girl, 1boy, human, person, character, face, portrait, head, chibi, eyes, hair, upper body, icon, avatar';
+export const COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS =
+  'text, letters, words, writing, dialogue, signature, watermark';
 export const COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS = 'text, letters, gibberish, speech text';
+
+/**
+ * 合并气泡定位槽负面词：
+ * - 所有气泡槽（空泡 / 带词泡）强制并入去人物、去头像词；
+ * - 仅空泡追加去字词，带词泡绝不误加去字词；
+ * - 沿用 `sanitizeComicNegativeConflicts` 清理与漫画表现形式冲突的词。
+ */
+export const mergeComicBubbleNegativeTags = (
+  baseNegative: string | undefined,
+  options: { empty: boolean },
+): string => {
+  const merged = cleanCommaList([
+    sanitizeComicNegativeConflicts(baseNegative || ''),
+    COMIC_BUBBLE_NO_PERSON_NEGATIVE_TAGS,
+    ...(options.empty ? [COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS] : []),
+  ].filter(Boolean).join(', '));
+  // 按逗号拆分后不区分大小写去重，避免用户手写 1girl/face 等词时重复叠词
+  const seen = new Set<string>();
+  return merged
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean)
+    .filter(tag => {
+      const key = tag.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join(', ');
+};
+
+/**
+ * 编译单个气泡定位槽的 V5 正面词与负面词：
+ * - 带台词：保留 `Text:` 协议直出，追加 `text only` 类非人物正面约束；
+ * - 空泡：追加空泡 + `no person inside` 约束，并合并去字词；
+ * - 两者统一走去人物负面词，避免模型在气泡中心画出 Q 版小头像。
+ */
+export const buildComicBubbleSlotPrompt = (input: {
+  shapeTags: string;
+  prefixParts?: Array<string | undefined | null>;
+  suffixParts?: Array<string | undefined | null>;
+  literalText?: string;
+  baseNegative?: string;
+}): { prompt: string; negative: string } => {
+  const literalText = (input.literalText || '').trim();
+  const prefix = (input.prefixParts || []).filter((part): part is string => Boolean(part && part.trim()));
+  const suffix = (input.suffixParts || []).filter((part): part is string => Boolean(part && part.trim()));
+  if (literalText) {
+    return {
+      prompt: assembleV5TextSafePrompt([
+        ...prefix,
+        input.shapeTags,
+        COMIC_TEXT_BUBBLE_CAPTION,
+        ...suffix,
+      ], { explicitText: literalText }),
+      negative: mergeComicBubbleNegativeTags(input.baseNegative, { empty: false }),
+    };
+  }
+  return {
+    prompt: assembleV5TextSafePrompt([
+      ...prefix,
+      input.shapeTags,
+      COMIC_EMPTY_BUBBLE_CAPTION,
+      ...suffix,
+    ]),
+    negative: mergeComicBubbleNegativeTags(input.baseNegative, { empty: true }),
+  };
+};
 
 export type ComicTailDirection =
   | 'up'

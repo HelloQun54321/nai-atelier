@@ -398,6 +398,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
         onPrimary={onGeneratePage}
         onStop={onCancelGeneration}
         warningText={generateDisabledReason}
+        showWarningText={pageZoneHardExceeded}
       />
 
       <HistoryImagePicker

@@ -15,6 +15,12 @@ import * as fileDownload from '../../services/fileDownload';
 import * as generationSeries from '../../services/generationSeries';
 import * as naiKeyPool from '../../services/naiKeyPool';
 import * as naiService from '../../services/naiService';
+import * as anlasBudget from '../../services/anlasBudget';
+import * as naiChannel from '../../services/naiChannel';
+import * as naiRuntime from '../../services/naiRuntime';
+import * as comicPageEngine from '../../services/comic/comicPageEngine';
+import * as comicLayoutTemplateRenderer from '../../services/comic/comicLayoutTemplateRenderer';
+import * as comicInpaintEngine from '../../services/comic/comicInpaintEngine';
 import {
   broadcastComicCrossTabEvent,
   comicBookshelfService,
@@ -22,7 +28,7 @@ import {
   type ComicCrossTabEvent,
 } from '../../services/comic/comicBookshelfService';
 import * as comicBookshelfServiceModule from '../../services/comic/comicBookshelfService';
-import { createComicBook } from '../../services/comic/comicBookshelf';
+import { createComicBook, type ComicBook } from '../../services/comic/comicBookshelf';
 import { createGuidePanelsFromTemplate, createInitialComicDraft, rectToPolygon } from '../../services/comic/comicGeometry';
 import {
   loadComicTemplateLibraryPrefs,
@@ -2977,6 +2983,215 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: '自定义气泡图' })).toBeTruthy();
   });
 
+  it('新建页仅单次落盘防 409 竞态且不继承收费精准参考', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    const savedBooks: ComicBook[] = [];
+    const saveSpy = vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => {
+      savedBooks.push(book);
+      return {
+        ok: true,
+        book: { ...book, revision: savedBooks.length + 1 },
+        syncedToServer: true,
+      };
+    });
+
+    const seed = createInitialComicDraft();
+    seed.globalBasePrompt = 'anime manga style';
+    seed.characterReferences = {
+      enabled: true,
+      slots: [{ id: 'ref-1', enabled: true, mode: 'character', imageBase64: 'AA==', fidelity: 1, strength: 1 }],
+    } as never;
+    saveComicDraft(seed);
+
+    renderStudio();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '选择新建页样式' })).toBeTruthy();
+    });
+    saveSpy.mockClear();
+    savedBooks.length = 0;
+
+    fireEvent.click(screen.getByRole('button', { name: '选择新建页样式' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /经典四格/ }));
+
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+    });
+    const lastBook = savedBooks[0];
+    const createdPage = lastBook.pages[lastBook.pages.length - 1];
+    expect(createdPage.globalBasePrompt).toBe('anime manga style');
+    expect(createdPage.characterReferences).toBeUndefined();
+  });
+
+  it('整页生成后单格重绘再恢复首次原图会切回首图并支持撤销，且切后期隐藏格号角标', async () => {
+    localStorage.setItem('nai_api_key', 'test-key');
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({
+      ok: true,
+      book: { ...book, revision: 1 },
+      syncedToServer: true,
+    }));
+    vi.spyOn(naiRuntime, 'getNaiRuntimeConfig').mockResolvedValue(null as never);
+    vi.spyOn(naiKeyPool, 'prepareGenerationWithPool').mockResolvedValue({ pooled: false } as never);
+    vi.spyOn(anlasBudget, 'usageForCostEstimate').mockResolvedValue(false);
+    vi.spyOn(anlasBudget, 'estimateV45GenerationCost').mockReturnValue(0);
+    vi.spyOn(anlasBudget, 'estimateImageEditCost').mockReturnValue(0);
+    vi.spyOn(naiChannel, 'getNaiChannelMode').mockReturnValue('subscription' as never);
+    vi.spyOn(comicPageEngine, 'planComicPageZones').mockReturnValue({
+      zones: [{
+        zoneIndex: 0,
+        label: '整页',
+        rect: { x: 0, y: 0, width: 1, height: 1 },
+        resolution: { width: 832, height: 1216 },
+        panelIds: [],
+        guidePanels: [],
+        zoneAnchors: [],
+        activeSlotCount: 0,
+        mergedGhostBgCount: 0,
+        guardLevel: 'ok',
+      }],
+      overallLevel: 'ok',
+      effectiveSplit: 'single',
+      autoSplitTriggered: false,
+      splitRatio: 0.5,
+    } as never);
+    vi.spyOn(comicPageEngine, 'resolveComicPageOperation').mockReturnValue({
+      operation: 'text-to-image',
+      lockConfig: { strength: 0.65, noise: 0 } as never,
+      usedImg2ImgRefFallback: false,
+      img2ImgStrength: 0.85,
+      img2ImgNoise: 0.05,
+    });
+    vi.spyOn(comicPageEngine, 'buildComicPageZoneRequest').mockReturnValue({
+      operation: 'text-to-image',
+      params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 20 },
+      prompt: '1girl',
+      negative: '',
+      warnings: [],
+    } as never);
+    vi.spyOn(comicPageEngine, 'stitchComicZoneImages').mockResolvedValue(new Blob(['x']) as never);
+    vi.spyOn(comicLayoutTemplateRenderer, 'renderComicZoneLayoutTemplate').mockReturnValue({
+      dataUrl: 'data:image/png;base64,AA==',
+      width: 832,
+      height: 1216,
+    } as never);
+    vi.spyOn(comicLayoutTemplateRenderer, 'renderComicZoneInfillTemplate').mockResolvedValue({
+      baseDataUrl: 'data:image/png;base64,AA==',
+      maskDataUrl: 'data:image/png;base64,AA==',
+      preparedEdit: { image: 'data:image/png;base64,AA==', mask: 'data:image/png;base64,AA==' },
+    } as never);
+    vi.spyOn(comicInpaintEngine, 'buildComicPanelInpaintRequest').mockReturnValue({
+      focused: false,
+      focusedRect: undefined,
+      prompt: '1girl',
+      negative: '',
+      params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 20 },
+      strength: 0.7,
+      warnings: [],
+      guard: { level: 'ok' },
+      skippedPreciseRefs: false,
+    } as never);
+    vi.spyOn(comicInpaintEngine, 'loadImageAsDataUrl').mockResolvedValue({
+      dataUrl: 'data:image/png;base64,AA==',
+      width: 832,
+      height: 1216,
+    });
+    vi.spyOn(comicInpaintEngine, 'prepareComicPanelInpaintEdit').mockResolvedValue({
+      image: 'data:image/png;base64,AA==',
+      mask: 'data:image/png;base64,AA==',
+    } as never);
+    vi.spyOn(naiService, 'buildGenerationJobDescriptor').mockResolvedValue({
+      history: { params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 20 } },
+    } as never);
+    vi.spyOn(generationSeries, 'subscribeGenerationSeries').mockReturnValue(() => {});
+    const urls = ['https://example.test/first-page.png', 'https://example.test/cat-panel.png'];
+    let genCall = 0;
+    vi.spyOn(generationSeries, 'beginGenerationSeries').mockImplementation((() => {
+      const url = urls[genCall];
+      genCall += 1;
+      const session = {
+        state: 'preparing',
+        stopped: false,
+        awaiting: undefined,
+        lastSavedItem: undefined as unknown,
+        progress: { current: 0, total: 1, stopping: false },
+      };
+      const settle = Promise.resolve().then(() => {
+        session.state = 'done';
+        session.lastSavedItem = {
+          id: `hist-${genCall}`,
+          imageUrl: url,
+          prompt: '1girl',
+          negativePrompt: '',
+          params: { width: 832, height: 1216 },
+          createdAt: 1,
+        };
+        return { success: true };
+      });
+      return { session, settle };
+    }) as never);
+
+    const { notify } = renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    expect(document.querySelectorAll('[data-comic-panel-badge]').length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
+    expect(document.querySelectorAll('[data-comic-panel-badge]').length).toBe(0);
+
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '本格画面描述' }), { target: { value: '1girl, black hair' } });
+    fireEvent.click(screen.getByRole('button', { name: '生成整页' }));
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '重新生成整页' })).toBeTruthy();
+    });
+    const readHref = () => document.querySelector('image')?.getAttribute('href') || '';
+    expect(readHref()).toBe(urls[0]);
+
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 3 格' }));
+    fireEvent.click(screen.getByRole('button', { name: '重绘本格' }));
+    await waitFor(() => {
+      expect(readHref()).toBe(urls[1]);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: '整页底图' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复首次生成原图' }));
+    expect(readHref()).toBe(urls[0]);
+    expect(notify).toHaveBeenCalledWith('已恢复首次生成的整页原图');
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    expect(readHref()).toBe(urls[1]);
+  });
+
+  it('助手工具 edit_comic_panel 在新建页套模板后省略 pageId 可直接改写画面提示词', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({
+      ok: true,
+      book: { ...book, revision: 1 },
+      syncedToServer: true,
+    }));
+
+    renderStudio();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '选择新建页样式' })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: '选择新建页样式' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /空白画布/ }));
+
+    const tplRes = await executeAgentCommand('apply_comic_template', { templateId: 'two-horizontal' }, false) as {
+      ok: boolean;
+      pageId: string;
+      panelIds: string[];
+    };
+    expect(tplRes.ok).toBe(true);
+    expect(tplRes.panelIds.length).toBeGreaterThanOrEqual(2);
+
+    const editRes = await executeAgentCommand('edit_comic_panel', {
+      panelId: tplRes.panelIds[0],
+      prompt: 'rainy classroom window',
+    }, false) as { pageId: string; panelId: string; updated: string[] };
+    expect(editRes.pageId).toBe(tplRes.pageId);
+    expect(editRes.panelId).toBe(tplRes.panelIds[0]);
+    expect(editRes.updated).toEqual(['prompt']);
+  });
   it('暴露统一漫画快照，get_comic_studio_state 与 read_comic_page 返回 V5 模型、对白方式与选中格', async () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({ ok: true, book, syncedToServer: true }));

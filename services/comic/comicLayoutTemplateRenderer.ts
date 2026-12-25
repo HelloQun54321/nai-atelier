@@ -923,15 +923,25 @@ export interface InfillMaskGeometryParams {
 
 /**
  * 按当前画布缩放后的实际格缝宽度，自适应选择安全的 Variant C+ 几何参数：
- * - 极窄格缝 (<20px，如工坊默认 14px 或 12px 少女漫细缝)：不向格缝外扩掩码、提高块覆盖门槛，确保相邻格在 1/8 空间绝不粘连；
- * - 宽格缝 (>=20px)：启用 +8px 护城河、+3px 斜边掩码外扩、0.28 块覆盖门槛与 8px 矢量切齐框线，消除斜切边缘白齿。
+ * - 严格遵守「接缝零露白铁律」（maskExpandPx >= 1~2px、covThreshold <= 0.30），避免 1/8 量化把格内白底冻进 mask=0 诱发双层黑框；
+ * - 默认 14px 格缝下 maskExpandPx=2 仍留足 14-4=10px > 8px 的未遮罩隔离块，保证相邻格不粘连；
+ * - 极窄格缝 (<12px) 收缩外扩为 1px，配合后处理零露白黑封确保零白晕且不串格；
+ * - 宽格缝 (>=20px) 启用 +8px 护城河、+3px 斜边掩码外扩、0.28 块覆盖门槛与 8px 矢量切齐框线。
  */
 export const resolveInfillMaskGeometryParams = (effectiveGutterPx: number): InfillMaskGeometryParams => {
-  if (effectiveGutterPx < 20) {
+  if (effectiveGutterPx < 12) {
     return {
       guideOutPx: Math.min(8, Math.max(5, Math.ceil(effectiveGutterPx / 2) + 1)),
-      maskExpandPx: 0,
-      covThreshold: 0.42,
+      maskExpandPx: 1,
+      covThreshold: 0.3,
+      borderWidth: 4,
+    };
+  }
+  if (effectiveGutterPx < 20) {
+    return {
+      guideOutPx: Math.min(8, Math.max(6, Math.ceil(effectiveGutterPx / 2) + 1)),
+      maskExpandPx: 2,
+      covThreshold: 0.3,
       borderWidth: effectiveGutterPx <= 13 ? 4 : 6,
     };
   }
@@ -940,6 +950,27 @@ export const resolveInfillMaskGeometryParams = (effectiveGutterPx: number): Infi
     maskExpandPx: 3,
     covThreshold: 0.28,
     borderWidth: 8,
+  };
+};
+
+export interface InfillTrimGeometryParams {
+  /** 每个画格唯一一根干净矢量单框的线宽。 */
+  frameWidthPx: number;
+  /** 从画格多边形边向外清理的半径：覆盖单框外半宽 + 整条 guideOutPx 护城河 + 1px 安全边。 */
+  outerClearPx: number;
+}
+
+/**
+ * 解析 Variant C+ 回贴 trim 的矢量单框与外缘清理几何：
+ * 外清半径必须越过底图护城河外缘（guideOutPx），把双黑框残黑整条替换为页底色。
+ */
+export const resolveInfillTrimGeometryParams = (
+  maskParams: InfillMaskGeometryParams,
+): InfillTrimGeometryParams => {
+  const frameWidthPx = maskParams.borderWidth;
+  return {
+    frameWidthPx,
+    outerClearPx: maskParams.guideOutPx + Math.ceil(frameWidthPx / 2) + 1,
   };
 };
 
@@ -1391,6 +1422,7 @@ export const renderComicZoneInfillTemplate = async (
   );
   const effectiveGutterPx = (page.gutterPx || 14) * zoneScale;
   const maskParams = resolveInfillMaskGeometryParams(effectiveGutterPx);
+  const trimParams = resolveInfillTrimGeometryParams(maskParams);
 
   const effectivePanels = resolveEffectiveLayoutPanels(page);
   const regularGuides = effectivePanels.filter(g => !g.inset);
@@ -1409,8 +1441,12 @@ export const renderComicZoneInfillTemplate = async (
     }
     return pts;
   };
-  const regPolys = regularGuides.map(gp => ({ gp, pts: inZonePoly(gp) })).filter((x): x is { gp: ComicAiGuidePanel; pts: Array<{ x: number; y: number }> } => x.pts !== null);
-  const insetPolys = insetGuides.map(gp => ({ gp, pts: inZonePoly(gp) })).filter((x): x is { gp: ComicAiGuidePanel; pts: Array<{ x: number; y: number }> } => x.pts !== null);
+  // 保留 resolveEffectiveLayoutPanels 的 zIndex 排序，供 trim 阶段按序叠框
+  const panelPolys = effectivePanels
+    .map(gp => ({ gp, pts: inZonePoly(gp), inset: Boolean(gp.inset) }))
+    .filter((x): x is { gp: ComicAiGuidePanel; pts: Array<{ x: number; y: number }>; inset: boolean } => x.pts !== null);
+  const regPolys = panelPolys.filter(x => !x.inset).map(({ gp, pts }) => ({ gp, pts }));
+  const insetPolys = panelPolys.filter(x => x.inset).map(({ gp, pts }) => ({ gp, pts }));
   const insetHaloPx = effectiveGutterPx >= 20 ? 20 : 16;
 
   // 1. 生成 Variant C+ 底图
@@ -1610,7 +1646,53 @@ export const renderComicZoneInfillTemplate = async (
   }
 
   const mImg = mCtx.getImageData(0, 0, width, height);
-  const { maskRgba } = quantizeCoverageBlockMaskRgba(mImg.data, width, height, maskParams.covThreshold);
+  const { maskBinary, maskRgba } = quantizeCoverageBlockMaskRgba(mImg.data, width, height, maskParams.covThreshold);
+
+  // 接缝零露白硬封边：凡落入有框画格内部却在 1/8 量化后仍属 mask=0（未遮罩锁定区）的边沿白像素，
+  // 一律在底图上封涂为框线暗色（回忆杀为白色），杜绝 V5 顺着锁定区白缝在格内再画第二道黑框。
+  try {
+    const sealCanvas = createScratchCanvas(width, height);
+    const sCtx = sealCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.fillStyle = '#000000';
+      sCtx.fillRect(0, 0, width, height);
+      sCtx.fillStyle = '#ffffff';
+      for (const { gp, pts } of regPolys) {
+        if (gp.borderless) continue;
+        tracePolygon(sCtx, pts);
+        sCtx.fill();
+      }
+      for (const { pts } of insetPolys) {
+        tracePolygon(sCtx, pts);
+        sCtx.fill();
+      }
+      sCtx.fillStyle = '#000000';
+      for (const bz of breakouts) {
+        if (traceBreakoutRect(sCtx, bz, zone.rect, width, height)) sCtx.fill();
+      }
+      for (const bub of bubbles) {
+        drawHardLockedBubbleOnCanvas(sCtx, bub, 'mask-cut', bubbleDrawOpts);
+      }
+      const sealImg = sCtx.getImageData(0, 0, width, height);
+      const baseImg = bCtx.getImageData(0, 0, width, height);
+      const sealVal = isFlashback ? 255 : 10;
+      let sealed = false;
+      for (let p = 0; p < width * height; p += 1) {
+        if (maskBinary[p] === 0 && sealImg.data[p * 4] > 127) {
+          const idx = p * 4;
+          baseImg.data[idx] = sealVal;
+          baseImg.data[idx + 1] = sealVal;
+          baseImg.data[idx + 2] = sealVal;
+          baseImg.data[idx + 3] = 255;
+          sealed = true;
+        }
+      }
+      if (sealed) bCtx.putImageData(baseImg, 0, 0);
+    }
+  } catch {
+    // mock canvas 环境跳过像素封边
+  }
+
   const quantMaskCanvas = createScratchCanvas(width, height);
   const qCtx = quantMaskCanvas.getContext('2d');
   if (!qCtx) throw new Error('无法写入二值块掩码');
@@ -1630,10 +1712,11 @@ export const renderComicZoneInfillTemplate = async (
     const tmCtx = trimMaskCanvas.getContext('2d');
     if (!toCtx || !tmCtx) throw new Error('无法构建矢量修边合成层');
 
-    // trimOriginalCanvas：纯净格缝底 + 锐利矢量边框 + 顶层悬浮框光环 + 顶层气泡
+    // trimOriginalCanvas：先以纯净页底色彻底清掉全部格缝与画格外缘护城河带（覆盖 trimParams.outerClearPx），
+    // 再按 zIndex 逐格描唯一一根干净矢量单框；叠框以页底色隔离光环遮断其下格线后再描自己的单框。
     toCtx.fillStyle = gutterColor;
     toCtx.fillRect(0, 0, width, height);
-    const regTrimBorderW = isFlashback ? Math.max(4, maskParams.borderWidth - 2) : maskParams.borderWidth;
+    const regTrimBorderW = isFlashback ? Math.max(4, maskParams.borderWidth - 2) : trimParams.frameWidthPx;
     if (isFlashback) {
       const fbRim = createScratchCanvas(width, height);
       const frCtx = fbRim.getContext('2d');
@@ -1655,31 +1738,23 @@ export const renderComicZoneInfillTemplate = async (
         toCtx.drawImage(fbRim, 0, 0);
       }
     }
-    for (const { gp, pts } of regPolys) {
-      if (gp.borderless) continue;
-      toCtx.save();
-      tracePolygon(toCtx, pts);
-      toCtx.lineJoin = 'miter';
-      toCtx.strokeStyle = '#0a0a0a';
-      toCtx.lineWidth = regTrimBorderW;
-      toCtx.stroke();
-      toCtx.restore();
-    }
-    // 悬浮画中画排在最顶层遮断底层格线
-    for (const { pts } of insetPolys) {
+    for (const { gp, pts, inset } of panelPolys) {
+      if (!inset && gp.borderless) continue;
       toCtx.save();
       toCtx.lineJoin = 'miter';
-      tracePolygon(toCtx, pts);
-      toCtx.fillStyle = gutterColor;
-      toCtx.strokeStyle = gutterColor;
-      toCtx.lineWidth = insetHaloPx * 2;
-      toCtx.fill();
-      toCtx.stroke();
-      if (isFlashback) {
+      if (inset) {
         tracePolygon(toCtx, pts);
-        toCtx.strokeStyle = '#ffffff';
-        toCtx.lineWidth = 18;
+        toCtx.fillStyle = gutterColor;
+        toCtx.strokeStyle = gutterColor;
+        toCtx.lineWidth = insetHaloPx * 2;
+        toCtx.fill();
         toCtx.stroke();
+        if (isFlashback) {
+          tracePolygon(toCtx, pts);
+          toCtx.strokeStyle = '#ffffff';
+          toCtx.lineWidth = 18;
+          toCtx.stroke();
+        }
       }
       tracePolygon(toCtx, pts);
       toCtx.strokeStyle = '#0a0a0a';
@@ -1693,45 +1768,86 @@ export const renderComicZoneInfillTemplate = async (
 
     // trimCompositeMaskCanvas：alpha=255 保留 AI 画面，alpha=0 切回平滑格缝/框线/气泡
     tmCtx.clearRect(0, 0, width, height);
-    tmCtx.fillStyle = '#ffffff';
-    for (const { pts } of regPolys) {
-      tracePolygon(tmCtx, pts);
-      tmCtx.fill();
-    }
-    tmCtx.save();
-    tmCtx.globalCompositeOperation = 'destination-out';
-    tmCtx.strokeStyle = '#ffffff';
-    tmCtx.lineJoin = 'miter';
-    tmCtx.lineWidth = regTrimBorderW;
-    for (const { gp, pts } of regPolys) {
-      if (gp.borderless) continue;
-      tracePolygon(tmCtx, pts);
-      tmCtx.stroke();
-    }
-    tmCtx.restore();
-
-    for (const { pts } of insetPolys) {
+    const trimLayerCanvas = createScratchCanvas(width, height);
+    const trimLayerCtx = trimLayerCanvas.getContext('2d');
+    const paintTrimPanelInterior = (
+      pts: Array<{ x: number; y: number }>,
+      cutBorderWidth: number,
+    ) => {
+      if (!trimLayerCtx) return;
+      trimLayerCtx.save();
+      trimLayerCtx.globalCompositeOperation = 'source-over';
+      trimLayerCtx.clearRect(0, 0, width, height);
+      trimLayerCtx.fillStyle = '#ffffff';
+      tracePolygon(trimLayerCtx, pts);
+      trimLayerCtx.fill();
+      if (cutBorderWidth > 0) {
+        trimLayerCtx.globalCompositeOperation = 'destination-out';
+        trimLayerCtx.strokeStyle = '#ffffff';
+        trimLayerCtx.lineJoin = 'miter';
+        trimLayerCtx.lineWidth = cutBorderWidth;
+        tracePolygon(trimLayerCtx, pts);
+        trimLayerCtx.stroke();
+      }
+      trimLayerCtx.restore();
+      // 有边框格回贴前先清除目标格边框带：防止先画格白色内部盖住后画格黑框（任意重叠/置顶）
+      if (cutBorderWidth > 0) {
+        tmCtx.save();
+        tmCtx.globalCompositeOperation = 'destination-out';
+        tmCtx.strokeStyle = '#ffffff';
+        tmCtx.lineJoin = 'miter';
+        tmCtx.lineWidth = cutBorderWidth;
+        tracePolygon(tmCtx, pts);
+        tmCtx.stroke();
+        tmCtx.restore();
+      }
       tmCtx.save();
-      tmCtx.globalCompositeOperation = 'destination-out';
-      tmCtx.fillStyle = '#ffffff';
-      tmCtx.strokeStyle = '#ffffff';
-      tmCtx.lineJoin = 'miter';
-      tmCtx.lineWidth = insetHaloPx * 2;
-      tracePolygon(tmCtx, pts);
-      tmCtx.fill();
-      tmCtx.stroke();
+      tmCtx.globalCompositeOperation = 'source-over';
+      tmCtx.drawImage(trimLayerCanvas, 0, 0);
       tmCtx.restore();
-
+    };
+    // 按 zIndex 逐格写入保留区：每格只在自己的独立图层里切边，绝不误擦相邻画格内部
+    for (const { gp, pts, inset } of panelPolys) {
+      if (inset) {
+        tmCtx.save();
+        tmCtx.globalCompositeOperation = 'destination-out';
+        tmCtx.fillStyle = '#ffffff';
+        tmCtx.strokeStyle = '#ffffff';
+        tmCtx.lineJoin = 'miter';
+        tmCtx.lineWidth = insetHaloPx * 2;
+        tracePolygon(tmCtx, pts);
+        tmCtx.fill();
+        tmCtx.stroke();
+        tmCtx.restore();
+        paintTrimPanelInterior(pts, regTrimBorderW);
+      } else {
+        paintTrimPanelInterior(pts, gp.borderless ? 0 : regTrimBorderW);
+      }
+    }
+    // 格缝 / 画格外缘护城河带一律切回纯净页底色（outerClearPx 覆盖 guideOutPx 外缘），
+    // 同时先剔除全部画格内部，保护相邻画格画面及叠框遮挡关系。
+    if (trimLayerCtx) {
+      trimLayerCtx.save();
+      trimLayerCtx.globalCompositeOperation = 'source-over';
+      trimLayerCtx.clearRect(0, 0, width, height);
+      trimLayerCtx.strokeStyle = '#ffffff';
+      trimLayerCtx.lineJoin = 'miter';
+      trimLayerCtx.lineWidth = trimParams.outerClearPx * 2;
+      for (const { gp, pts, inset } of panelPolys) {
+        if (!inset && gp.borderless) continue;
+        tracePolygon(trimLayerCtx, pts);
+        trimLayerCtx.stroke();
+      }
+      trimLayerCtx.globalCompositeOperation = 'destination-out';
+      trimLayerCtx.fillStyle = '#000000';
+      for (const { pts } of panelPolys) {
+        tracePolygon(trimLayerCtx, pts);
+        trimLayerCtx.fill();
+      }
+      trimLayerCtx.restore();
       tmCtx.save();
-      tmCtx.fillStyle = '#ffffff';
-      tracePolygon(tmCtx, pts);
-      tmCtx.fill();
       tmCtx.globalCompositeOperation = 'destination-out';
-      tmCtx.strokeStyle = '#ffffff';
-      tmCtx.lineJoin = 'miter';
-      tmCtx.lineWidth = regTrimBorderW;
-      tracePolygon(tmCtx, pts);
-      tmCtx.stroke();
+      tmCtx.drawImage(trimLayerCanvas, 0, 0);
       tmCtx.restore();
     }
 

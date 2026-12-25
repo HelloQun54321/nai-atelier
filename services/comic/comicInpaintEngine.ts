@@ -27,12 +27,11 @@ import {
 } from './comicPromptBuilder';
 import {
   assembleV5TextSafePrompt,
+  buildComicBubbleSlotPrompt,
   cleanCommaList,
   COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS,
   COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
   COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
-  COMIC_EMPTY_BUBBLE_CAPTION,
-  COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
   resolveComicBubblePromptTags,
   resolveComicQualityPreset,
   resolveComicTailDirection,
@@ -161,19 +160,12 @@ const compileAnchorCaption = (
     const speaker = findNearestSpeakerAnchor(anchor, characterAnchors);
     const tailDir = resolveComicTailDirection(anchor, speaker);
     const tailCue = tailDir ? `speech bubble tail pointing ${tailDir} toward speaker` : '';
-    const bubbleText = anchor.bubbleText?.trim() || '';
-
-    if (bubbleText) {
-      return {
-        prompt: assembleV5TextSafePrompt([shape, tailCue, anchor.prompt], { explicitText: bubbleText }),
-        negative: baseNeg,
-      };
-    }
-
-    return {
-      prompt: assembleV5TextSafePrompt([shape, tailCue, COMIC_EMPTY_BUBBLE_CAPTION, anchor.prompt]),
-      negative: cleanCommaList([baseNeg, COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS].filter(Boolean).join(', ')),
-    };
+    return buildComicBubbleSlotPrompt({
+      shapeTags: shape,
+      suffixParts: [tailCue, anchor.prompt],
+      literalText: anchor.bubbleText?.trim() || '',
+      baseNegative: baseNeg,
+    });
   }
 
   if (anchor.kind === 'inset') {

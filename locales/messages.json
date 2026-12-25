@@ -53404,5 +53404,29 @@
     "Smart erase failed",
     "スマート消去に失敗しました",
     "스마트 지우기 실패"
+  ],
+  "分镜或定位点过多（超过 24 槽上限），请先减少定位点": [
+    "分鏡或定位點過多（超過 24 槽上限），請先減少定位點",
+    "Too many panels or layout points (over the 24-slot limit); remove some points first",
+    "コマまたは配置ポイントが多すぎます（24 スロット上限を超過）。先に配置ポイントを減らしてください",
+    "패널 또는 배치 포인트가 너무 많습니다(24슬롯 상한 초과). 먼저 배치 포인트를 줄여 주세요"
+  ],
+  "精准参考启用中：整页自动图生图锁格，单格重绘将跳过参考": [
+    "精準參考啟用中：整頁自動圖生圖鎖格，單格重繪將跳過參考",
+    "Precise Reference on: full-page generation locks panels via img2img; single-panel redraw skips references",
+    "精密参照を有効中：ページ全体は自動で img2img ロック生成、コマ単体の再描画では参照をスキップします",
+    "정밀 참조 활성화 중: 전체 페이지는 자동 img2img 고정 생성, 단일 컷 재그리기는 참조를 건너뜁니다"
+  ],
+  "重绘本格（单格重绘暂不带精准参考）": [
+    "重繪本格（單格重繪暫不帶精準參考）",
+    "Redraw Panel (single-panel redraw does not include Precise Reference yet)",
+    "このコマを再描画（コマ単体の再描画は精密参照未対応）",
+    "이 컷 다시 그리기(단일 컷 재그리기는 아직 정밀 참조 미지원)"
+  ],
+  "单格已达 24 个定位点上限": [
+    "單格已達 24 個定位點上限",
+    "This panel has reached the 24 layout-point limit",
+    "このコマは配置ポイントの上限 24 個に達しました",
+    "이 컷은 배치 포인트 24개 상한에 도달했습니다"
   ]
 }

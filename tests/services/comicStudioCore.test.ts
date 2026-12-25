@@ -112,9 +112,16 @@ import {
 import { loadComicDraft, normalizeComicDraft, saveComicDraft } from '../../services/comic/comicStorage';
 import {
   buildDefaultComicBookSpec,
+  createComicBook,
   getPaperPresetLayoutDefaults,
   getPaperPresetWritingDefaults,
+  type ComicBook,
 } from '../../services/comic/comicBookshelf';
+import {
+  clearComicBookshelfSnapshots,
+  comicBookshelfService,
+  readLocalBookshelfCache,
+} from '../../services/comic/comicBookshelfService';
 import {
   appendStrokeToDrawingLayer,
   createDrawingLayerInDraft,
@@ -128,6 +135,46 @@ import {
   syncComicLayerStack,
 } from '../../services/comic/comicLayers';
 import type { ComicAiGuidePanel, ComicAiLayoutLockMode, ComicAnchor, ComicPanel, ComicPoint, ComicStroke } from '../../services/comic/comicTypes';
+
+const createMockBookshelfServer = (baseBook: ComicBook, initialRevision: number) => {
+  let revision = initialRevision;
+  let title = baseBook.title;
+  const expectedSeen: Array<number | undefined> = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method || 'GET';
+    if (method === 'PUT' && String(input).startsWith('/api/comic-books/')) {
+      const payload = JSON.parse(String(init?.body || '{}')) as {
+        book?: ComicBook;
+        expectedRevision?: number;
+      };
+      const expected = typeof payload.expectedRevision === 'number' ? payload.expectedRevision : undefined;
+      expectedSeen.push(expected);
+      if (expected !== undefined && expected !== revision) {
+        return {
+          ok: false,
+          status: 409,
+          json: async () => ({
+            error: '该作品已在其他标签页或窗口更新',
+            code: 'revision_conflict',
+            currentRevision: revision,
+            latestBook: { ...baseBook, title, revision, updatedAt: 1000 + revision },
+          }),
+        };
+      }
+      revision += 1;
+      title = payload.book?.title || title;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          book: { ...(payload.book as ComicBook), title, revision, updatedAt: 1000 + revision },
+        }),
+      };
+    }
+    return { ok: true, status: 200, json: async () => ({ books: [] }) };
+  }) as unknown as typeof fetch;
+  return { fetchMock, expectedSeen, getRevision: () => revision };
+};
 
 const makeGuidePanelFixture = (
   id: string,
@@ -1094,9 +1141,15 @@ describe('V5 img2img hard-lock layout template renderer upgrades', () => {
     const narrowParams = resolveInfillMaskGeometryParams(14);
     expect(narrowParams).toEqual({
       guideOutPx: 8,
-      maskExpandPx: 0,
-      covThreshold: 0.42,
+      maskExpandPx: 2,
+      covThreshold: 0.3,
       borderWidth: 6,
+    });
+    expect(resolveInfillMaskGeometryParams(10)).toEqual({
+      guideOutPx: 6,
+      maskExpandPx: 1,
+      covThreshold: 0.3,
+      borderWidth: 4,
     });
     expect(resolveInfillMaskGeometryParams(24)).toEqual({
       guideOutPx: 8,
@@ -2906,6 +2959,144 @@ describe('comicCustomTemplates library persistence, import/export, merge, and re
 
       resolvers.shift()!({ ok: true });
       expect(await Promise.all([first, second, third])).toEqual([true, true, true]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+describe('comicBookshelfService 串行写队列版本推进与原图留底', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    clearComicBookshelfSnapshots();
+  });
+
+  it('advances captured stale expectedRevision across queued saves on the same book without 409', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      const page = createInitialComicDraft('classic-4-121');
+      const baseBook = createComicBook('初始', [page], { id: 'queue-book' });
+      const server = createMockBookshelfServer(baseBook, 1);
+      globalThis.fetch = server.fetchMock;
+
+      const first = comicBookshelfService.saveBook(
+        { ...baseBook, title: '并发保存A', revision: 1 },
+        { expectedRevision: 1 },
+      );
+      const second = comicBookshelfService.saveBook(
+        { ...baseBook, title: '并发保存B', revision: 1 },
+        { expectedRevision: 1 },
+      );
+      const third = comicBookshelfService.saveBook(
+        { ...baseBook, title: '并发保存C', revision: 1 },
+        { expectedRevision: () => 1 },
+      );
+
+      const results = await Promise.all([first, second, third]);
+      expect(results.map(res => res.ok)).toEqual([true, true, true]);
+      expect(results.map(res => res.conflict)).toEqual([undefined, undefined, undefined]);
+      expect(results.map(res => res.book.revision)).toEqual([2, 3, 4]);
+      expect(server.expectedSeen).toEqual([1, 2, 3]);
+      expect(server.getRevision()).toBe(4);
+      expect(results[2].book.title).toBe('并发保存C');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('surfaces external 409 conflicts without swallowing them and keeps the queue usable afterward', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      const page = createInitialComicDraft('classic-4-121');
+      const baseBook = createComicBook('其他标签页版本', [page], { id: 'conflict-book' });
+      const server = createMockBookshelfServer(baseBook, 5);
+      globalThis.fetch = server.fetchMock;
+
+      const first = comicBookshelfService.saveBook(
+        { ...baseBook, title: '本页旧版本A', revision: 1 },
+        { expectedRevision: 1 },
+      );
+      const second = comicBookshelfService.saveBook(
+        { ...baseBook, title: '本页旧版本B', revision: 1 },
+        { expectedRevision: 1 },
+      );
+      const [firstResult, secondResult] = await Promise.all([first, second]);
+
+      for (const res of [firstResult, secondResult]) {
+        expect(res.ok).toBe(false);
+        expect(res.syncedToServer).toBe(false);
+        expect(res.conflict?.code).toBe('revision_conflict');
+        expect(res.conflict?.currentRevision).toBe(5);
+        expect(res.conflict?.latestBook?.title).toBe('其他标签页版本');
+      }
+      expect(server.expectedSeen).toEqual([1, 1]);
+
+      const recovered = await comicBookshelfService.saveBook(
+        { ...baseBook, title: '按最新版本恢复保存', revision: 5 },
+        { expectedRevision: 5 },
+      );
+      expect(recovered.ok).toBe(true);
+      expect(recovered.book.revision).toBe(6);
+      expect(server.expectedSeen).toEqual([1, 1, 5]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('preserves originalGeneratedPageImage independently across normalize, save, reload and local cache', async () => {
+    const originalFetch = globalThis.fetch;
+    try {
+      const page = createInitialComicDraft('classic-4-121');
+      const sharedImage = { url: '/api/assets/shared-page.png', historyId: 'hist-shared', width: 832, height: 1216 };
+      const sharedNormalized = normalizeComicDraft({
+        ...page,
+        aiPage: {
+          ...page.aiPage,
+          generatedPageImage: sharedImage,
+          originalGeneratedPageImage: sharedImage,
+        },
+      });
+      expect(sharedNormalized.aiPage.generatedPageImage).toEqual(sharedImage);
+      expect(sharedNormalized.aiPage.originalGeneratedPageImage).toEqual(sharedImage);
+      expect(sharedNormalized.aiPage.generatedPageImage).not.toBe(sharedNormalized.aiPage.originalGeneratedPageImage);
+
+      const generated = { url: '/api/assets/page-current.png', historyId: 'hist-current', width: 832, height: 1216 };
+      const original = { url: '/api/assets/page-original.png', historyId: 'hist-original', width: 832, height: 1216 };
+      const pageWithImages = {
+        ...page,
+        aiPage: {
+          ...page.aiPage,
+          generatedPageImage: generated,
+          originalGeneratedPageImage: original,
+        },
+      };
+      const book = createComicBook('原图留底', [pageWithImages], { id: 'orig-book' });
+      let storedBook: ComicBook = { ...book, revision: 1 };
+      globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as { book: ComicBook };
+          storedBook = { ...body.book, revision: storedBook.revision + 1, updatedAt: Date.now() };
+          return { ok: true, status: 200, json: async () => ({ book: storedBook }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ books: [storedBook] }) };
+      }) as unknown as typeof fetch;
+
+      const saved = await comicBookshelfService.saveBook(book, { expectedRevision: 0 });
+      expect(saved.ok).toBe(true);
+      expect(storedBook.pages[0].aiPage?.generatedPageImage).toEqual(generated);
+      expect(storedBook.pages[0].aiPage?.originalGeneratedPageImage).toEqual(original);
+      expect(storedBook.pages[0].aiPage?.generatedPageImage).not.toBe(storedBook.pages[0].aiPage?.originalGeneratedPageImage);
+
+      const loaded = await comicBookshelfService.loadBooks();
+      const loadedBook = loaded.books.find(b => b.id === 'orig-book');
+      expect(loadedBook?.pages[0].aiPage?.generatedPageImage).toEqual(generated);
+      expect(loadedBook?.pages[0].aiPage?.originalGeneratedPageImage).toEqual(original);
+      expect(loadedBook?.pages[0].aiPage?.generatedPageImage).not.toBe(loadedBook?.pages[0].aiPage?.originalGeneratedPageImage);
+
+      const cached = readLocalBookshelfCache().find(b => b.id === 'orig-book');
+      expect(cached?.pages[0].aiPage?.generatedPageImage).toEqual(generated);
+      expect(cached?.pages[0].aiPage?.originalGeneratedPageImage).toEqual(original);
+      expect(cached?.pages[0].aiPage?.generatedPageImage).not.toBe(cached?.pages[0].aiPage?.originalGeneratedPageImage);
     } finally {
       globalThis.fetch = originalFetch;
     }

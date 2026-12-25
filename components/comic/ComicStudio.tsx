@@ -477,10 +477,32 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const skipNextAutosaveRef = useRef(false);
   const pendingSaveTimerRef = useRef<number | null>(null);
   const editSequenceRef = useRef(0);
+  const bookMutationSeqRef = useRef<Map<string, number>>(new Map());
+  const deletedBookIdsRef = useRef<Set<string>>(new Set());
   const booksRef = useRef(books);
   booksRef.current = books;
   const activeBookIdRef = useRef(activeBookId);
   activeBookIdRef.current = activeBookId;
+  const bumpBookMutation = useCallback((bookId: string): number => {
+    const next = (bookMutationSeqRef.current.get(bookId) ?? 0) + 1;
+    bookMutationSeqRef.current.set(bookId, next);
+    return next;
+  }, []);
+  const syncActivePageInBooks = useCallback((page: ComicPageDraft) => {
+    const activeId = activeBookIdRef.current;
+    const prev = booksRef.current;
+    let changed = false;
+    const next = prev.map(book => {
+      if (book.id !== activeId) return book;
+      const hasPage = book.pages.some(p => p.id === page.id);
+      if (!hasPage) return book;
+      changed = true;
+      return { ...book, pages: book.pages.map(p => (p.id === page.id ? page : p)) };
+    });
+    if (!changed) return;
+    booksRef.current = next;
+    setBooks(next);
+  }, []);
   const undoStackRef = useRef<ComicPageDraft[]>([]);
   const redoStackRef = useRef<ComicPageDraft[]>([]);
   const dragBaselineDraftRef = useRef<ComicPageDraft | null>(null);
@@ -748,8 +770,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       writeActiveBookPointer(targetBookId, currentDraft.id);
     }
     const mergedBooks = upsertBookInLocalCache(updatedBook);
-    setBooks(mergedBooks.length > 0 ? mergedBooks : booksRef.current.map(b => (b.id === updatedBook!.id ? updatedBook! : b)));
+    const optimisticBooks = mergedBooks.length > 0
+      ? mergedBooks
+      : booksRef.current.map(b => (b.id === updatedBook!.id ? updatedBook! : b));
+    booksRef.current = optimisticBooks;
+    setBooks(optimisticBooks);
 
+    const bookSeqAtStart = bookMutationSeqRef.current.get(targetBookId) ?? 0;
     const opts: ComicBookSaveOptions = saveOptions || (
       targetBookId === activeBookIdRef.current && typeof syncedRevisionRef.current === 'number'
         ? { expectedRevision: syncedRevisionRef.current }
@@ -757,20 +784,40 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     );
     const res = await comicBookshelfService.saveBook(updatedBook, opts);
     if (res.syncedToServer) {
+      if (deletedBookIdsRef.current.has(res.book.id)) return res;
       setBookshelfSynced(true);
-      if (targetBookId === activeBookIdRef.current) {
-        syncedRevisionRef.current = typeof res.book.revision === 'number' ? res.book.revision : syncedRevisionRef.current;
-        if (editSequenceRef.current === seqAtStart) {
+      const isActiveBook = targetBookId === activeBookIdRef.current;
+      const isFresh = editSequenceRef.current === seqAtStart
+        && (bookMutationSeqRef.current.get(res.book.id) ?? 0) === bookSeqAtStart;
+      if (isActiveBook) {
+        if (typeof res.book.revision === 'number') {
+          syncedRevisionRef.current = typeof syncedRevisionRef.current === 'number'
+            ? Math.max(syncedRevisionRef.current, res.book.revision)
+            : res.book.revision;
+        }
+        if (isFresh) {
           hasUnsavedEditsRef.current = false;
         }
         if (bookConflictRef.current?.bookId === targetBookId) {
           setBookConflict(null);
         }
       }
-      setBooks(prev => {
-        const exists = prev.some(b => b.id === res.book.id);
-        return exists ? prev.map(b => (b.id === res.book.id ? res.book : b)) : [res.book, ...prev];
-      });
+      const prevBooks = booksRef.current;
+      const exists = prevBooks.some(b => b.id === res.book.id);
+      const nextBooks = !exists
+        ? [res.book, ...prevBooks]
+        : prevBooks.map(b => {
+          if (b.id !== res.book.id) return b;
+          if (!isFresh) {
+            const nextRev = typeof res.book.revision === 'number'
+              ? Math.max(b.revision ?? 0, res.book.revision)
+              : b.revision;
+            return { ...b, revision: nextRev };
+          }
+          return res.book;
+        });
+      booksRef.current = nextBooks;
+      setBooks(nextBooks);
       return res;
     }
     if (res.conflict?.code === 'revision_conflict') {
@@ -994,21 +1041,24 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     dirtyBeforeServerLoadRef.current = true;
     hasUnsavedEditsRef.current = true;
     editSequenceRef.current += 1;
+    bumpBookMutation(activeBookIdRef.current);
     const current = draftRef.current;
     const rawNext = updater(current);
     if (rawNext === current) return;
     const next = syncComicLayerStack(rawNext);
     // 同步最新草稿：同一手势内连续 applyDraftChange 后立刻读 draftRef 不会滞后
     draftRef.current = next;
+    latestComicDraftRef.current = next;
     if (commit) {
       const nextUndo = [...undoStackRef.current.slice(-(MAX_UNDO_STACK - 1)), current];
       undoStackRef.current = nextUndo;
       redoStackRef.current = [];
       setUndoStack(nextUndo);
       setRedoStack([]);
+      syncActivePageInBooks(next);
     }
     setDraft(next);
-  }, []);
+  }, [bumpBookMutation, syncActivePageInBooks]);
 
   const trackFallbackBlobUrl = useCallback((url: string) => {
     if (url.startsWith('blob:')) fallbackBlobUrlsRef.current.add(url);
@@ -1059,13 +1109,26 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setBooks(nextBooks);
     writeLocalBookshelfCache(nextBooks);
     for (const changedBook of changedBooks) {
+      const seqAtStart = bumpBookMutation(changedBook.id);
       void comicBookshelfService.saveBook(changedBook).then(res => {
-        if (!res.syncedToServer) return;
+        if (!res.syncedToServer || deletedBookIdsRef.current.has(res.book.id)) return;
         setBookshelfSynced(true);
-        setBooks(prev => prev.map(book => (book.id === res.book.id ? res.book : book)));
+        const isFresh = (bookMutationSeqRef.current.get(res.book.id) ?? 0) === seqAtStart;
+        const nextBooks = booksRef.current.map(book => {
+          if (book.id !== res.book.id) return book;
+          if (!isFresh) {
+            const nextRev = typeof res.book.revision === 'number'
+              ? Math.max(book.revision ?? 0, res.book.revision)
+              : book.revision;
+            return { ...book, revision: nextRev };
+          }
+          return res.book;
+        });
+        booksRef.current = nextBooks;
+        setBooks(nextBooks);
       }).catch(() => { /* 兜底落盘失败不阻塞生成收尾 */ });
     }
-  }, [applyDraftChange]);
+  }, [applyDraftChange, bumpBookMutation]);
 
   // 拖拽前基线 → 松手后最终草稿原子提交为单条撤销记录，副作用与 applyDraftChange 对齐
   const commitBaselineEdit = useCallback((
@@ -1083,14 +1146,17 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     dirtyBeforeServerLoadRef.current = true;
     hasUnsavedEditsRef.current = true;
     editSequenceRef.current += 1;
+    bumpBookMutation(activeBookIdRef.current);
     const nextUndo = [...undoStackRef.current.slice(-(MAX_UNDO_STACK - 1)), baseline];
     undoStackRef.current = nextUndo;
     redoStackRef.current = [];
     draftRef.current = synced;
+    latestComicDraftRef.current = synced;
     setUndoStack(nextUndo);
     setRedoStack([]);
+    syncActivePageInBooks(synced);
     setDraft(synced);
-  }, [applyDraftChange]);
+  }, [applyDraftChange, bumpBookMutation, syncActivePageInBooks]);
 
   const handleBeginPanelDrag = useCallback(() => {
     dragBaselineDraftRef.current = draftRef.current;
@@ -1113,6 +1179,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (!stack.length) return;
     hasUnsavedEditsRef.current = true;
     editSequenceRef.current += 1;
+    bumpBookMutation(activeBookIdRef.current);
     const previous = stack[stack.length - 1];
     const current = draftRef.current;
     const nextUndo = stack.slice(0, -1);
@@ -1120,16 +1187,19 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     undoStackRef.current = nextUndo;
     redoStackRef.current = nextRedo;
     draftRef.current = previous;
+    latestComicDraftRef.current = previous;
     setUndoStack(nextUndo);
     setRedoStack(nextRedo);
     setDraft(previous);
-  }, []);
+    syncActivePageInBooks(previous);
+  }, [bumpBookMutation, syncActivePageInBooks]);
 
   const handleRedo = useCallback(() => {
     const stack = redoStackRef.current;
     if (!stack.length) return;
     hasUnsavedEditsRef.current = true;
     editSequenceRef.current += 1;
+    bumpBookMutation(activeBookIdRef.current);
     const next = stack[stack.length - 1];
     const current = draftRef.current;
     const nextRedo = stack.slice(0, -1);
@@ -1137,10 +1207,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     redoStackRef.current = nextRedo;
     undoStackRef.current = nextUndo;
     draftRef.current = next;
+    latestComicDraftRef.current = next;
     setRedoStack(nextRedo);
     setUndoStack(nextUndo);
     setDraft(next);
-  }, []);
+    syncActivePageInBooks(next);
+  }, [bumpBookMutation, syncActivePageInBooks]);
 
   const handleDeletePanel = useCallback((panelId: string) => {
     applyDraftChange(current => ({
@@ -2551,8 +2623,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             ...cur,
             aiPage: {
               ...cur.aiPage,
-              generatedPageImage: finalImg,
-              originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage || finalImg,
+              generatedPageImage: { ...finalImg },
+              originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage
+                ? { ...cur.aiPage.originalGeneratedPageImage }
+                : { ...finalImg },
               zoneImages: undefined,
             },
           };
@@ -2611,8 +2685,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             ...cur,
             aiPage: {
               ...cur.aiPage,
-              generatedPageImage: finalImg,
-              originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage || finalImg,
+              generatedPageImage: { ...finalImg },
+              originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage
+                ? { ...cur.aiPage.originalGeneratedPageImage }
+                : { ...finalImg },
               zoneImages: { '0': z0, '1': z1 },
             },
           };
@@ -2791,8 +2867,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             ...cur,
             aiPage: {
               ...cur.aiPage,
-              generatedPageImage: nextPageImage,
-              originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage || cur.aiPage.generatedPageImage,
+              generatedPageImage: { ...nextPageImage },
+              originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage
+                ? { ...cur.aiPage.originalGeneratedPageImage }
+                : (cur.aiPage.generatedPageImage ? { ...cur.aiPage.generatedPageImage } : undefined),
               zoneImages: undefined,
             },
           };
@@ -2861,7 +2939,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         aiPage: {
           ...cur.aiPage,
           generatedPageImage: { url, width, height },
-          originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage || cur.aiPage.generatedPageImage,
+          originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage
+            ? { ...cur.aiPage.originalGeneratedPageImage }
+            : (cur.aiPage.generatedPageImage ? { ...cur.aiPage.generatedPageImage } : undefined),
           zoneImages: undefined,
         },
         texts: createdText ? [...cur.texts, createdText] : cur.texts,
@@ -2871,6 +2951,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }, true);
     if (createdText && draftRef.current.id === originPageId) {
       handleSelectWithTab({ kind: 'text', id: createdText.id });
+      // 洗白后若焦点仍在输入框内则主动失焦，确保用户立刻按 Ctrl+Z 可一步联合撤销像素与自动新建文字
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      if (activeEl instanceof HTMLElement && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+        activeEl.blur();
+      }
     }
   }, [
     autoAddTextAfterClean,
@@ -3073,10 +3158,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const handleRestoreOriginalPageImage = useCallback(() => {
     const originPageId = draftRef.current.id;
-    if (!draftRef.current.aiPage?.originalGeneratedPageImage?.url) return;
+    const origUrl = draftRef.current.aiPage?.originalGeneratedPageImage?.url;
+    const currentUrl = draftRef.current.aiPage?.generatedPageImage?.url;
+    if (!origUrl || origUrl === currentUrl) return;
+    let restored = false;
     commitPageUpdate(originPageId, cur => {
       const original = cur.aiPage?.originalGeneratedPageImage;
-      if (!original?.url) return cur;
+      if (!original?.url || original.url === cur.aiPage?.generatedPageImage?.url) return cur;
+      restored = true;
       const next: ComicPageDraft = {
         ...cur,
         aiPage: {
@@ -3087,6 +3176,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       revokeRemovedFallbackUrls(cur, next);
       return next;
     }, true);
+    if (!restored) return;
     notify(t('已恢复首次生成的整页原图'));
   }, [commitPageUpdate, notify, revokeRemovedFallbackUrls]);
 
@@ -3140,23 +3230,47 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setBooks(nextBooks);
     writeLocalBookshelfCache(nextBooks);
     if (changedBook) {
+      deletedBookIdsRef.current.delete(changedBook.id);
+      const isActiveBook = changedBook.id === activeBookIdRef.current;
+      const seqAtStart = editSequenceRef.current;
+      const bookSeqAtStart = bumpBookMutation(changedBook.id);
       const saveOpts: ComicBookSaveOptions = options || (
-        changedBook.id === activeBookIdRef.current && typeof syncedRevisionRef.current === 'number'
+        isActiveBook && typeof syncedRevisionRef.current === 'number'
           ? { expectedRevision: syncedRevisionRef.current }
           : {}
       );
       void comicBookshelfService.saveBook(changedBook, saveOpts).then(res => {
         if (res.syncedToServer) {
+          if (deletedBookIdsRef.current.has(res.book.id)) return;
           setBookshelfSynced(true);
-          if (changedBook.id === activeBookIdRef.current) {
-            syncedRevisionRef.current = typeof res.book.revision === 'number' ? res.book.revision : syncedRevisionRef.current;
-            hasUnsavedEditsRef.current = false;
+          const isStillActive = changedBook.id === activeBookIdRef.current;
+          const isFresh = (bookMutationSeqRef.current.get(res.book.id) ?? 0) === bookSeqAtStart
+            && (!isStillActive || editSequenceRef.current === seqAtStart);
+          if (isStillActive) {
+            if (typeof res.book.revision === 'number') {
+              syncedRevisionRef.current = typeof syncedRevisionRef.current === 'number'
+                ? Math.max(syncedRevisionRef.current, res.book.revision)
+                : res.book.revision;
+            }
+            if (isFresh) hasUnsavedEditsRef.current = false;
             if (bookConflictRef.current?.bookId === changedBook.id) setBookConflict(null);
           }
-          setBooks(prev => {
-            const exists = prev.some(b => b.id === res.book.id);
-            return exists ? prev.map(b => (b.id === res.book.id ? res.book : b)) : [res.book, ...prev];
+          const prevBooks = booksRef.current;
+          const exists = prevBooks.some(b => b.id === res.book.id);
+          if (!exists) return;
+          const next = prevBooks.map(b => {
+            if (b.id !== res.book.id) return b;
+            // 异步保存返回期间若本地又产生新编辑/结构变更，仅推进 revision，避免旧响应回滚最新画布/页表
+            if (!isFresh) {
+              const nextRev = typeof res.book.revision === 'number'
+                ? Math.max(b.revision ?? 0, res.book.revision)
+                : b.revision;
+              return { ...b, revision: nextRev };
+            }
+            return res.book;
           });
+          booksRef.current = next;
+          setBooks(next);
           return;
         }
         if (res.conflict?.code === 'revision_conflict' && changedBook.id === activeBookIdRef.current) {
@@ -3166,7 +3280,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         if (res.error) notify(res.error, 'error');
       });
     }
-  }, [notify]);
+  }, [bumpBookMutation, notify]);
 
   const switchToPage = useCallback((
     bookId: string,
@@ -3186,7 +3300,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const persistLeaving = options?.persistLeaving ?? 'server';
     const source = booksRef.current.find(book => book.id === activeBookIdRef.current);
     const stored = source?.pages.find(item => item.id === leaving.id);
-    if (source && stored && stored !== leaving) {
+    // applyDraftChange 已把草稿即时同步进内存 books 以刷新缩略图，离页落盘必须结合 hasUnsavedEditsRef 判定，避免跨书切换漏保存
+    const needsLeavingSync = Boolean(source && stored && (stored !== leaving || (persistLeaving === 'server' && hasUnsavedEditsRef.current)));
+    if (source && needsLeavingSync) {
       const updated: ComicBook = {
         ...source,
         updatedAt: Date.now(),
@@ -3217,6 +3333,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     setActiveBookId(bookId);
     draftRef.current = page;
+    latestComicDraftRef.current = page;
     setDraft(page);
     undoStackRef.current = [];
     redoStackRef.current = [];
@@ -3511,26 +3628,33 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       tone: 'danger',
     });
     if (!ok) return;
+    deletedBookIdsRef.current.add(bookId);
+    bumpBookMutation(bookId);
     const nextBooks = booksRef.current.filter(b => b.id !== bookId);
     persistBooks(nextBooks);
     void comicBookshelfService.deleteBook(bookId);
     if (activeBookId === bookId && nextBooks[0]?.pages[0]) {
-      switchToPage(nextBooks[0].id, nextBooks[0].pages[0]);
+      switchToPage(nextBooks[0].id, nextBooks[0].pages[0], { persistLeaving: 'none' });
     }
     notify(t('已删除作品「{0}」', [target.title]));
-  }, [activeBookId, confirmAction, notify, persistBooks, switchToPage]);
+  }, [activeBookId, bumpBookMutation, confirmAction, notify, persistBooks, switchToPage]);
 
   const handleAddPageToBook = useCallback((bookId: string, options?: ComicNewPageOptions) => {
     const target = booksRef.current.find(b => b.id === bookId);
     if (!target) return;
-    const refPage = target.pages[target.pages.length - 1] || draft;
+    const leaving = draftRef.current;
+    const mergedBasePages = bookId === activeBookIdRef.current
+      ? target.pages.map(p => (p.id === leaving.id ? leaving : p))
+      : target.pages;
+    const refPage = mergedBasePages[mergedBasePages.length - 1] || leaving;
     const bookSpec = extractComicBookSpec(target, refPage, comicPrefs);
     const created = createComicDraftFromSpec(bookSpec, {
-      title: `第 ${target.pages.length + 1} 页`,
+      title: `第 ${mergedBasePages.length + 1} 页`,
       layout: options?.layout || 'classic-4-121',
       paperPresetIdOverride: options?.paperPresetId,
     });
-    // 继承当前话的风格串、V5 模型、创作模式、色彩策略、出场角色 DNA、格缝风格、锁框模式、统一光照与可选锁定 Seed，实现跨页连载不换脸
+    // 继承当前话的风格串、V5 模型、创作模式、色彩策略、格缝风格、锁框模式、统一光照与可选锁定 Seed；
+    // 收费精准参考（5 Anlas）不自动跨页继承，防止新建页误扣费
     created.creationMode = refPage.creationMode;
     created.colorMode = refPage.colorMode;
     created.dialogueMode = refPage.dialogueMode;
@@ -3538,20 +3662,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     created.styleChainId = refPage.styleChainId;
     created.globalBasePrompt = refPage.globalBasePrompt;
     created.globalNegativePrompt = refPage.globalNegativePrompt;
-    if (refPage.characterReferences) created.characterReferences = structuredClone(refPage.characterReferences);
+    created.characterReferences = undefined;
     if (refPage.vibes) created.vibes = structuredClone(refPage.vibes);
     if (refPage.seed !== undefined) created.seed = refPage.seed;
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
-      const nextPages = syncDefaultComicPageTitles([...b.pages, created]);
+      const nextPages = syncDefaultComicPageTitles([...mergedBasePages, created]);
       updated = { ...b, pages: nextPages, updatedAt: Date.now() };
       return updated;
     });
     if (updated) persistBooks(nextBooks, updated);
-    switchToPage(bookId, created);
+    // 已合并离页改动并单次落盘，切页跳过冗余离页保存与 600ms 补发，杜绝同标签页 409 冲突
+    switchToPage(bookId, created, { persistLeaving: bookId === activeBookIdRef.current ? 'none' : 'server' });
     notify(t('已新增「{0}」（自动沿用当前话画风）', [created.title]));
-  }, [comicPrefs, draft, notify, persistBooks, switchToPage]);
+  }, [comicPrefs, notify, persistBooks, switchToPage]);
 
   const handleConfirmInsertPages = useCallback((
     entries: ComicInsertedPageEntry[],
@@ -3560,7 +3685,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const bookId = insertPageBookId || activeBookId;
     const target = booksRef.current.find(b => b.id === bookId);
     if (!target || entries.length === 0) return;
-    const refPage = target.pages.find(p => p.id === draft.id) || target.pages[target.pages.length - 1] || draft;
+    const leaving = draftRef.current;
+    const mergedBasePages = bookId === activeBookIdRef.current
+      ? target.pages.map(p => (p.id === leaving.id ? leaving : p))
+      : target.pages;
+    const refPage = mergedBasePages.find(p => p.id === leaving.id) || mergedBasePages[mergedBasePages.length - 1] || leaving;
     const createdPages = entries.map(entry => createInsertedComicPageDraft(refPage, {
       title: entry.title,
       imageUrl: entry.imageUrl,
@@ -3568,7 +3697,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       height: entry.height,
       background: entry.background,
     }));
-    const nextPages = syncDefaultComicPageTitles(insertPagesIntoList(target.pages, createdPages, position, draft.id));
+    const nextPages = syncDefaultComicPageTitles(insertPagesIntoList(mergedBasePages, createdPages, position, leaving.id));
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
@@ -3577,24 +3706,28 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     });
     if (updated) persistBooks(nextBooks, updated);
     setBookshelfOpen(false);
-    switchToPage(bookId, createdPages[0]);
+    switchToPage(bookId, createdPages[0], { persistLeaving: bookId === activeBookIdRef.current ? 'none' : 'server' });
     notify(createdPages.length === 1
       ? t('已导入插入页「{0}」（已统一为 {1}×{2}）', [createdPages[0].title, refPage.width, refPage.height])
       : t('已导入 {0} 张插入页（已统一为 {1}×{2}）', [createdPages.length, refPage.width, refPage.height]));
-  }, [activeBookId, draft, insertPageBookId, notify, persistBooks, switchToPage]);
+  }, [activeBookId, insertPageBookId, notify, persistBooks, switchToPage]);
 
   const handleDuplicatePageInBook = useCallback((bookId: string, pageId: string) => {
     const target = booksRef.current.find(b => b.id === bookId);
-    const source = target?.pages.find(p => p.id === pageId);
-    if (!target || !source) return;
+    const leaving = draftRef.current;
+    const mergedBasePages = target && bookId === activeBookIdRef.current
+      ? target.pages.map(p => (p.id === leaving.id ? leaving : p))
+      : target?.pages;
+    const source = mergedBasePages?.find(p => p.id === pageId);
+    if (!target || !mergedBasePages || !source) return;
     const clone: ComicPageDraft = {
       ...structuredClone(source),
       id: createUuid(),
       title: `${source.title || '漫画页'} 副本`,
       updatedAt: Date.now(),
     };
-    const idx = target.pages.findIndex(p => p.id === pageId);
-    const rawNextPages = [...target.pages];
+    const idx = mergedBasePages.findIndex(p => p.id === pageId);
+    const rawNextPages = [...mergedBasePages];
     rawNextPages.splice(idx + 1, 0, clone);
     const nextPages = syncDefaultComicPageTitles(rawNextPages);
     let updated: ComicBook | undefined;
@@ -3604,7 +3737,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return updated;
     });
     if (updated) persistBooks(nextBooks, updated);
-    switchToPage(bookId, clone);
+    switchToPage(bookId, clone, { persistLeaving: bookId === activeBookIdRef.current ? 'none' : 'server' });
     notify(t('已复制漫画页'));
   }, [notify, persistBooks, switchToPage]);
 
@@ -3619,7 +3752,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       tone: 'danger',
     });
     if (!ok) return;
-    const nextPages = syncDefaultComicPageTitles(target.pages.filter(p => p.id !== pageId));
+    const leaving = draftRef.current;
+    const mergedBasePages = bookId === activeBookIdRef.current
+      ? target.pages.map(p => (p.id === leaving.id ? leaving : p))
+      : target.pages;
+    const nextPages = syncDefaultComicPageTitles(mergedBasePages.filter(p => p.id !== pageId));
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
@@ -3627,12 +3764,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return updated;
     });
     if (updated) persistBooks(nextBooks, updated);
-    if (draft.id === pageId && nextPages[0]) {
-      switchToPage(bookId, nextPages[0]);
+    if (draftRef.current.id === pageId && nextPages[0]) {
+      switchToPage(bookId, nextPages[0], { persistLeaving: 'none' });
     } else {
       syncActiveDraftTitle(nextPages);
     }
-  }, [confirmAction, draft.id, persistBooks, switchToPage, syncActiveDraftTitle]);
+  }, [confirmAction, persistBooks, switchToPage, syncActiveDraftTitle]);
 
   const handleReorderPageInBook = useCallback((bookId: string, fromIndex: number, toIndex: number) => {
     const target = booksRef.current.find(b => b.id === bookId);
@@ -3913,31 +4050,34 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }));
       const templates = args.templates === true ? [
         ...COMIC_LAYOUT_TEMPLATES.map(({ id, label, panelCount }) => ({ id, label, panelCount })),
-        ...customTemplates.map(({ id, label, panels }) => ({ id, label, panelCount: panels.length })),
+        ...latestCustomTemplatesRef.current.map(({ id, label, panels }) => ({ id, label, panelCount: panels.length })),
       ] : undefined;
+      const currentDraft = latestComicDraftRef.current;
+      const currentBook = booksRef.current.find(b => b.id === activeBookIdRef.current) || activeBook;
+      const currentPageIdx = currentBook?.pages.findIndex(p => p.id === currentDraft.id) ?? activePageIndex;
       return {
-        bookId: activeBookId,
-        bookTitle: activeBook?.title || '',
-        pageNumber: activePageIndex >= 0 ? activePageIndex + 1 : null,
-        pageCount: activeBook?.pages.length,
-        pageId: draft.id,
-        width: draft.width,
-        height: draft.height,
-        ...summarizeComicGeneratedPageImage(draft),
-        creationMode: draft.creationMode,
-        dialogueMode: draft.dialogueMode,
-        v5Model: draft.v5Model,
-        selection,
+        bookId: activeBookIdRef.current,
+        bookTitle: currentBook?.title || '',
+        pageNumber: currentPageIdx >= 0 ? currentPageIdx + 1 : null,
+        pageCount: currentBook?.pages.length,
+        pageId: currentDraft.id,
+        width: currentDraft.width,
+        height: currentDraft.height,
+        ...summarizeComicGeneratedPageImage(currentDraft),
+        creationMode: currentDraft.creationMode,
+        dialogueMode: currentDraft.dialogueMode,
+        v5Model: currentDraft.v5Model,
+        selection: latestComicSelectionRef.current,
         inspectorTab,
         commands,
         ...(templates ? { templates } : {}),
-        panels: draft.panels.map(({ id, name, points, prompt, negativePrompt }) => ({
+        panels: currentDraft.panels.map(({ id, name, points, prompt, negativePrompt }) => ({
           id,
           name,
           points,
           ...(id === args.panelId ? { prompt: boundText(prompt, 1000), negativePrompt: boundText(negativePrompt, 500) } : {}),
         })),
-        bubbles: draft.bubbles.map(bubble => {
+        bubbles: currentDraft.bubbles.map(bubble => {
           const { customImageUrl, ...item } = bubble;
           return {
             ...item,
@@ -3945,10 +4085,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             ...(item.aiPromptTags !== undefined ? { aiPromptTags: boundText(item.aiPromptTags, 300) } : {}),
             ...(item.aiDescription !== undefined ? { aiDescription: boundText(item.aiDescription, 300) } : {}),
             hasCustomImage: Boolean(customImageUrl),
-            layoutBlocked: bubbleLayoutBlocker(draft, bubble),
+            layoutBlocked: bubbleLayoutBlocker(currentDraft, bubble),
           };
         }),
-        texts: draft.texts.map(text => ({ ...text, text: boundText(text.text, 500) })),
+        texts: currentDraft.texts.map(text => ({ ...text, text: boundText(text.text, 500) })),
       };
     },
   });
@@ -3959,21 +4099,24 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     description: '打开指定画格的编辑框。可只切换，或同时填写该格的提示词。',
     scope: () => comicAgentScopeRef.current,
     parameters: {
-      pageId: '当前页 ID',
+      pageId: '当前页 ID（可选，省略时默认操作当前页）',
       panelId: '画格 ID；省略时打开首格',
       prompt: '本格正面词',
       negativePrompt: '本格负面词',
     },
     execute: args => {
-      if (args.pageId !== draft.id) throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
-      const panels = draft.panels;
+      const currentDraft = latestComicDraftRef.current;
+      if (args.pageId !== undefined && args.pageId !== '' && args.pageId !== currentDraft.id) {
+        throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+      }
+      const panels = currentDraft.panels;
       const panel = args.panelId === undefined ? panels[0] : panels.find(item => item.id === args.panelId);
       if (!panel && args.panelId !== undefined) throw new Error('画格已变化，请重新读取');
       const patch: Record<string, string> = {};
       for (const key of ['prompt', 'negativePrompt']) {
         const value = args[key];
         if (value === undefined) continue;
-        if (!args.panelId || !panel || typeof value !== 'string') {
+        if (!panel || typeof value !== 'string') {
           throw new Error('填写提示词需指定对应画格 ID 和文本字段');
         }
         patch[key] = value;
@@ -3986,11 +4129,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           };
           handleUpdatePanel(panel.id, current => ({ ...current, ...typed }));
         }
-        setSelection(panel ? { kind: 'panel', id: panel.id } : null);
+        const nextSelection: ComicSelection = panel ? { kind: 'panel', id: panel.id } : null;
+        latestComicSelectionRef.current = nextSelection;
+        setSelection(nextSelection);
         setInspectorTab('panel');
         setMobileInspectorOpen(true);
       });
-      return { pageId: draft.id, mode: draftRef.current.creationMode, panelId: panel?.id, updated: Object.keys(patch) };
+      latestComicDraftRef.current = draftRef.current;
+      return { pageId: draftRef.current.id, mode: draftRef.current.creationMode, panelId: panel?.id, updated: Object.keys(patch) };
     },
   });
 
@@ -4000,7 +4146,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     description: '批量新增或按 ID 调整气泡、文字及气泡样式，一次撤销。对白直接写入气泡 text。',
     parameters: layoutParameters,
     scope: () => comicAgentScopeRef.current,
-    execute: args => ({ pageId: args.pageId, ids: commitAgentLayout(args) }),
+    execute: args => {
+      const currentDraft = latestComicDraftRef.current;
+      if (args.pageId !== undefined && args.pageId !== '' && args.pageId !== currentDraft.id) {
+        throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+      }
+      return { pageId: currentDraft.id, ids: commitAgentLayout(args) };
+    },
   });
 
   useAgentCommand({
@@ -4022,7 +4174,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         strokeWidth: '0..10 px',
       },
     },
-    execute: args => ({ pageId: args.pageId, ids: commitAgentLayout(bubbleStyleLayout(args) as Record<string, unknown>) }),
+    execute: args => {
+      const currentDraft = latestComicDraftRef.current;
+      if (args.pageId !== undefined && args.pageId !== '' && args.pageId !== currentDraft.id) {
+        throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+      }
+      return { pageId: currentDraft.id, ids: commitAgentLayout(bubbleStyleLayout(args) as Record<string, unknown>) };
+    },
   });
 
   useAgentCommand({
@@ -4037,12 +4195,16 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       speakers: '可选，[{id,x,y}]，id 为气泡 ID，x,y 为说话者嘴部整页坐标 0..1；不确定则省略，沿用尾巴方向。',
     },
     execute: async (args, signal) => {
-      await ensureComicFontsReady(draft.bubbles.map(bubble => bubble.fontFamily));
+      const snapshotDraft = latestComicDraftRef.current;
+      if (args.pageId !== undefined && args.pageId !== '' && args.pageId !== snapshotDraft.id) {
+        throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+      }
+      await ensureComicFontsReady(snapshotDraft.bubbles.map(bubble => bubble.fontFamily));
       signal?.throwIfAborted();
-      if (!comicAgentScopeRef.current || draftRef.current !== draft) throw new Error('排版期间草稿已变化，请重新读取漫画页');
-      const plan = planComicBubbles(draft, args, document.createElement('canvas').getContext('2d'), signal);
+      if (!comicAgentScopeRef.current || draftRef.current !== snapshotDraft) throw new Error('排版期间草稿已变化，请重新读取漫画页');
+      const plan = planComicBubbles(snapshotDraft, args, document.createElement('canvas').getContext('2d'), signal);
       signal?.throwIfAborted();
-      const ids = commitAgentLayout(plan as Record<string, unknown>, draft);
+      const ids = commitAgentLayout(plan as Record<string, unknown>, snapshotDraft);
       return { ...plan, ids, avoidance: plan.avoidCount ? '已避开指定区域' : '仅几何避让，未标注人脸区域' };
     },
   });
@@ -4055,11 +4217,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     readOnly: true,
     scope: () => comicAgentScopeRef.current,
     execute: async args => {
+      const snapshotDraft = latestComicDraftRef.current;
       const hideLettering = args.hideLettering === true;
-      const preview = hideLettering ? { ...draft, bubbles: [], texts: [] } : draft;
+      const preview = hideLettering ? { ...snapshotDraft, bubbles: [], texts: [] } : snapshotDraft;
       const bitmap = await createImageBitmap(await renderComicPageToBlob(preview));
       try {
-        if (draftRef.current !== draft || !comicAgentScopeRef.current) throw new Error('漫画页已变化，请重新观察');
+        if (draftRef.current !== snapshotDraft || !comicAgentScopeRef.current) throw new Error('漫画页已变化，请重新观察');
         const ratio = Math.min(1, 1024 / Math.max(bitmap.width, bitmap.height));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
@@ -4068,8 +4231,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         if (!ctx) throw new Error('无法读取漫画画布');
         ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
         return {
-          label: draft.title,
-          canvas: { pageId: draft.id, width: draft.width, height: draft.height, hideLettering },
+          label: snapshotDraft.title,
+          canvas: { pageId: snapshotDraft.id, width: snapshotDraft.width, height: snapshotDraft.height, hideLettering },
           image: { mimeType: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.78).split(',')[1] },
         };
       } finally {
@@ -4595,6 +4758,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             allowFreeVertexEdit={comicPrefs.allowFreeVertexEdit}
             selection={selection}
             zoom={zoom}
+            hidePanelBadges={inspectorTab === 'layers'}
             brushColor={brushColor}
             brushSize={brushSize}
             brushOpacity={brushOpacity}

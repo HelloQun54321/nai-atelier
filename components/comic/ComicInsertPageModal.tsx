@@ -372,7 +372,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
   return createPortal(
     <>
       <div
-        className="fixed inset-0 z-[1500] flex items-center justify-center bg-black/55 p-3 backdrop-blur-[2px] sm:p-5"
+        className="fixed inset-0 z-[1600] flex items-center justify-center bg-black/55 p-3 backdrop-blur-[2px] sm:p-5"
         onMouseDown={e => { if (e.target === e.currentTarget && !submitting) onClose(); }}
       >
         <div
@@ -726,6 +726,7 @@ export const ComicInsertPageModal: React.FC<ComicInsertPageModalProps> = ({
 
       <HistoryImagePicker
         open={historyPickerOpen}
+        zIndex={1700}
         allowImportParams={false}
         onClose={() => setHistoryPickerOpen(false)}
         onSelect={item => void appendHistoryItem(item)}

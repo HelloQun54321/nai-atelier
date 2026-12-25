@@ -23,6 +23,8 @@ import type { ComicBook } from '../../services/comic/comicBookshelf';
 import { renderComicPageToBlob } from '../../services/comic/comicExporter';
 import type { ComicPageDraft } from '../../services/comic/comicTypes';
 import { CloseButton, InlineSpinner, SegmentedControl, ToolbarButton } from '../DesignSystem';
+import { ImagePreviewPortal } from '../ImagePreviewPortal';
+import { isTopmostModal } from '../useModalA11y';
 import { ComicPageThumbVisual } from './ComicPageStrip';
 
 interface ComicBookshelfModalProps {
@@ -92,6 +94,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
 }) => {
   useLanguage();
   const importInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [viewMode, setViewMode] = useState<'shelf' | 'reader'>('shelf');
   const [readerLayout, setReaderLayout] = useState<'scroll' | 'single'>('scroll');
   const [readerIndex, setReaderIndex] = useState(0);
@@ -137,6 +140,8 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (event.defaultPrevented || !isTopmostModal(dialogRef.current)) return;
+        event.preventDefault();
         if (viewMode === 'reader') setViewMode('shelf');
         else onClose();
       } else if (viewMode === 'reader' && readerLayout === 'single' && selectedBook) {
@@ -151,7 +156,7 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, viewMode, readerLayout, selectedBook, onClose]);
 
-  if (!open || !selectedBook) return null;
+  if (!open || !selectedBook || typeof document === 'undefined') return null;
 
   const submitCreateBook = () => {
     const clean = newBookTitle.trim();
@@ -168,7 +173,9 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
   };
 
   return (
+    <ImagePreviewPortal>
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={t('漫画书架与整话阅读')}
@@ -645,5 +652,6 @@ export const ComicBookshelfModal: React.FC<ComicBookshelfModalProps> = ({
         )}
       </div>
     </div>
+    </ImagePreviewPortal>
   );
 };

@@ -25,11 +25,10 @@ import {
 } from './comicPromptBuilder';
 import {
   assembleV5TextSafePrompt,
+  buildComicBubbleSlotPrompt,
   cleanCommaList,
   COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
   COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
-  COMIC_EMPTY_BUBBLE_CAPTION,
-  COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
   resolveComicBubblePromptTags,
   resolveComicQualityPreset,
   resolveComicTailDirection,
@@ -738,42 +737,22 @@ export const buildComicPageZoneRequest = (
         }
         const tailDir = resolveComicTailDirection({ x: localX, y: localY }, nearestSpeaker);
         const tailCue = tailDir ? `bubble tail pointing ${tailDir}` : '';
-
-        if (literalText) {
-          const writingCue = anchor.bubbleWritingMode === 'vertical'
-            ? 'tall speech bubble, vertical text'
-            : '';
-          const bubblePrompt = assembleV5TextSafePrompt(
-            [panelPrefix, shapeTags, writingCue, tailCue, extraNote],
-            { explicitText: literalText },
-          );
-          return {
-            id: anchor.id,
-            name: anchor.label,
-            enabled: true,
-            prompt: bubblePrompt,
-            negativePrompt: sanitizeComicNegativeConflicts(anchor.negativePrompt || ''),
-            x: localX,
-            y: localY,
-          };
-        }
-
-        const emptyPrompt = assembleV5TextSafePrompt([
-          panelPrefix,
-          COMIC_EMPTY_BUBBLE_CAPTION,
+        const writingCue = literalText && anchor.bubbleWritingMode === 'vertical'
+          ? 'tall speech bubble, vertical text'
+          : '';
+        const bubbleSlot = buildComicBubbleSlotPrompt({
+          prefixParts: [panelPrefix],
           shapeTags,
-          tailCue,
-          extraNote,
-        ]);
+          suffixParts: [writingCue, tailCue, extraNote],
+          literalText,
+          baseNegative: anchor.negativePrompt || '',
+        });
         return {
           id: anchor.id,
           name: anchor.label,
           enabled: true,
-          prompt: emptyPrompt,
-          negativePrompt: cleanCommaList([
-            sanitizeComicNegativeConflicts(anchor.negativePrompt || ''),
-            COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
-          ].filter(Boolean).join(', ')),
+          prompt: bubbleSlot.prompt,
+          negativePrompt: bubbleSlot.negative,
           x: localX,
           y: localY,
         };
@@ -916,16 +895,31 @@ export const stitchComicZoneImages = async (
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('画布初始化失败');
 
-  ctx.fillStyle = backgroundColor || '#ffffff';
+  const pageBg = backgroundColor || '#ffffff';
+  ctx.fillStyle = pageBg;
   ctx.fillRect(0, 0, pageWidth, pageHeight);
 
-  const gap = Math.max(0, Math.min(24, gutterPx));
+  // 仅在真实格缝存在时留缝；零/负格缝时两区无缝拼合，不凭空插入白带
+  const safeGutterPx = Number.isFinite(gutterPx) ? gutterPx : 10;
+  const gap = safeGutterPx > 0 ? Math.min(24, safeGutterPx) : 0;
   const halfGap = gap / 2;
 
-  const drawCover = (img: HTMLImageElement, dx: number, dy: number, dw: number, dh: number) => {
+  // 按原始整区目标尺寸 cover 绘制（保持源图比例与页缘不变），仅以 clip 裁掉中缝半宽，
+  // 避免按缩小后尺寸 cover 触发居中裁切导致上下/左右错位与页缘被裁
+  const drawCover = (
+    img: HTMLImageElement,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+    clipX: number,
+    clipY: number,
+    clipW: number,
+    clipH: number,
+  ) => {
     ctx.save();
     ctx.beginPath();
-    ctx.rect(dx, dy, dw, dh);
+    ctx.rect(clipX, clipY, Math.max(0, clipW), Math.max(0, clipH));
     ctx.clip();
     const scale = Math.max(dw / img.naturalWidth, dh / img.naturalHeight);
     const rw = img.naturalWidth * scale;
@@ -934,14 +928,34 @@ export const stitchComicZoneImages = async (
     ctx.restore();
   };
 
+  const splitY = splitAxis === 'dual-vertical' ? Math.round(pageHeight * splitRatio) : 0;
+  const splitX = splitAxis === 'dual-horizontal' ? Math.round(pageWidth * splitRatio) : 0;
   if (splitAxis === 'dual-vertical') {
-    const splitY = Math.round(pageHeight * splitRatio);
-    drawCover(imgA, 0, 0, pageWidth, Math.max(1, splitY - halfGap));
-    drawCover(imgB, 0, splitY + halfGap, pageWidth, Math.max(1, pageHeight - splitY - halfGap));
+    drawCover(imgA, 0, 0, pageWidth, splitY, 0, 0, pageWidth, Math.max(0, splitY - halfGap));
+    drawCover(
+      imgB, 0, splitY, pageWidth, pageHeight - splitY,
+      0, splitY + halfGap, pageWidth, Math.max(0, pageHeight - splitY - halfGap),
+    );
   } else {
-    const splitX = Math.round(pageWidth * splitRatio);
-    drawCover(imgA, 0, 0, Math.max(1, splitX - halfGap), pageHeight);
-    drawCover(imgB, splitX + halfGap, 0, Math.max(1, pageWidth - splitX - halfGap), pageHeight);
+    drawCover(imgA, 0, 0, splitX, pageHeight, 0, 0, Math.max(0, splitX - halfGap), pageHeight);
+    drawCover(
+      imgB, splitX, 0, pageWidth - splitX, pageHeight,
+      splitX + halfGap, 0, Math.max(0, pageWidth - splitX - halfGap), pageHeight,
+    );
+  }
+
+  // 中缝 [split - gap/2, split + gap/2] 回填页面底色，覆盖接缝残边
+  if (gap > 0) {
+    ctx.fillStyle = pageBg;
+    if (splitAxis === 'dual-vertical') {
+      const y0 = Math.max(0, splitY - halfGap);
+      const y1 = Math.min(pageHeight, splitY + halfGap);
+      ctx.fillRect(0, y0, pageWidth, Math.max(0, y1 - y0));
+    } else {
+      const x0 = Math.max(0, splitX - halfGap);
+      const x1 = Math.min(pageWidth, splitX + halfGap);
+      ctx.fillRect(x0, 0, Math.max(0, x1 - x0), pageHeight);
+    }
   }
 
   return new Promise<Blob>((resolve, reject) => {

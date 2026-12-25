@@ -4,15 +4,18 @@ import { resolveComicGenerationReferences } from './comicReferences';
 import { clampAnchorCoord, getPanelTargetResolution } from './comicGeometry';
 import {
   assembleV5TextSafePrompt,
+  buildComicBubbleSlotPrompt,
   cleanCommaList,
   COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS,
   COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS,
   COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS,
+  COMIC_BUBBLE_NO_PERSON_NEGATIVE_TAGS,
   COMIC_BUBBLE_SHAPE_PROMPT_MAP,
   COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
   COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
   COMIC_EMPTY_BUBBLE_CAPTION,
   COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
+  COMIC_TEXT_BUBBLE_CAPTION,
   registerComicBubbleShapePromptTags,
   resolveComicBubblePromptTags,
   resolveComicQualityPreset,
@@ -30,15 +33,18 @@ import type {
 
 export {
   assembleV5TextSafePrompt,
+  buildComicBubbleSlotPrompt,
   cleanCommaList,
   COMIC_AI_BUBBLE_ANTI_SPLIT_NEGATIVE_TAGS,
   COMIC_AI_BUBBLE_ANTI_SPLIT_POSITIVE_TAGS,
   COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS,
+  COMIC_BUBBLE_NO_PERSON_NEGATIVE_TAGS,
   COMIC_BUBBLE_SHAPE_PROMPT_MAP,
   COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
   COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
   COMIC_EMPTY_BUBBLE_CAPTION,
   COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
+  COMIC_TEXT_BUBBLE_CAPTION,
   registerComicBubbleShapePromptTags,
   resolveComicBubblePromptTags,
   resolveComicQualityPreset,
@@ -93,21 +99,12 @@ const compileAnchorCaption = (
     const speaker = findNearestSpeakerAnchor(anchor, characterAnchors);
     const tailDir = resolveComicTailDirection(anchor, speaker);
     const tailCue = tailDir ? `speech bubble tail pointing ${tailDir} toward speaker` : '';
-    const bubbleText = anchor.bubbleText?.trim() || '';
-
-    if (bubbleText) {
-      // 带台词：走 V5 `Text:` 协议直出文字（严格置于 caption 末尾）
-      return {
-        prompt: assembleV5TextSafePrompt([shape, tailCue, anchor.prompt], { explicitText: bubbleText }),
-        negative: baseNeg,
-      };
-    }
-
-    // 空泡：强约束空白气泡，槽位级追加文字负向保护
-    return {
-      prompt: assembleV5TextSafePrompt([shape, tailCue, COMIC_EMPTY_BUBBLE_CAPTION, anchor.prompt]),
-      negative: cleanCommaList([baseNeg, COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS].filter(Boolean).join(', ')),
-    };
+    return buildComicBubbleSlotPrompt({
+      shapeTags: shape,
+      suffixParts: [tailCue, anchor.prompt],
+      literalText: anchor.bubbleText?.trim() || '',
+      baseNegative: baseNeg,
+    });
   }
 
   if (anchor.kind === 'inset') {

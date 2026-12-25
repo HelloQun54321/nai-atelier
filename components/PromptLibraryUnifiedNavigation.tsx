@@ -35,6 +35,19 @@ const CATEGORY_BRANCHES_KEY = 'nai-prompt-library-category-branches';
 const FRAGMENT_DRAG_PREFIX = 'application/x-nai-prompt-dir-node-';
 const CATEGORY_DRAG_PREFIX = 'application/x-nai-prompt-cat-node-';
 
+/** 检查节点及祖先链是否处于可见布局中：覆盖父级 hidden 属性、display:none 与 visibility:hidden。 */
+const isElementTreeVisible = (node: HTMLElement | null): boolean => {
+  if (!node || typeof window === 'undefined') return false;
+  for (let current: HTMLElement | null = node; current; current = current.parentElement) {
+    if (current.hidden) return false;
+    const style = window.getComputedStyle(current);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+  }
+  // jsdom 不实现布局（documentElement.clientWidth 为 0），仅真实浏览器追加布局盒判据。
+  if (node.ownerDocument.documentElement.clientWidth > 0 && (node.offsetParent === null || node.getClientRects().length === 0)) return false;
+  return true;
+};
+
 const readBranches = (key: string): Record<string, boolean> => {
   try {
     const value = JSON.parse(localStorage.getItem(key) || '{}');
@@ -136,6 +149,7 @@ export function PromptLibraryUnifiedNavigation({
     () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches,
   );
   const [pickerOpen, setPickerOpen] = useState(false);
+  const navVisibilityRef = useRef<HTMLSpanElement>(null);
   const [fragmentBranches, setFragmentBranches] = useState<Record<string, boolean>>(() => readBranches(FRAGMENT_BRANCHES_KEY));
   const [categoryBranches, setCategoryBranches] = useState<Record<string, boolean>>(() => readBranches(CATEGORY_BRANCHES_KEY));
 
@@ -176,8 +190,29 @@ export function PromptLibraryUnifiedNavigation({
       setPickerOpen(false);
       return;
     }
-    if (onRequestClose && isMobile) setPickerOpen(true);
+    if (!onRequestClose || !isMobile) return;
+    // 后台未激活的提示词库页签仍挂载在隐藏面板内：仅当容器实际可见时才允许自动打开手机文件夹抽屉。
+    setPickerOpen(isElementTreeVisible(navVisibilityRef.current));
   }, [expanded, onRequestClose, isMobile]);
+
+  // 抽屉打开后若父级把提示词库面板切走或隐藏（如切到漫画工坊），立即收起避免浮到其它页面之上。
+  useEffect(() => {
+    if (!pickerOpen || typeof window === 'undefined') return;
+    const closeWhenHidden = () => {
+      if (!isElementTreeVisible(navVisibilityRef.current)) setPickerOpen(false);
+    };
+    closeWhenHidden();
+    const observer = new MutationObserver(closeWhenHidden);
+    // 只观察可见性锚点的祖先链自身属性变化，避免全 body subtree 监听在移动端动画下高频触发
+    for (let node: HTMLElement | null = navVisibilityRef.current; node; node = node.parentElement) {
+      observer.observe(node, { attributes: true, attributeFilter: ['class', 'style', 'hidden'], subtree: false });
+    }
+    window.addEventListener('resize', closeWhenHidden);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', closeWhenHidden);
+    };
+  }, [pickerOpen]);
 
   const prevExpandedRef = useRef(expanded);
   useLayoutEffect(() => {
@@ -1028,6 +1063,7 @@ export function PromptLibraryUnifiedNavigation({
   if (isMobile && !expanded) {
     return (
       <>
+        <span ref={navVisibilityRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0" />
         <aside id={navigationId} hidden aria-label={t('提示词文件夹导航')} className="hidden" data-directory-selected={activeMobileValue} />
         {dialogNode}
       </>
@@ -1036,6 +1072,7 @@ export function PromptLibraryUnifiedNavigation({
   if (onRequestClose && isMobile) {
     return (
       <>
+        <span ref={navVisibilityRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0" />
         <aside id={navigationId} hidden aria-label={t('提示词文件夹导航')} className="hidden" data-directory-selected={activeMobileValue} />
         {pickerSheet}
         {dialogNode}
@@ -1045,6 +1082,7 @@ export function PromptLibraryUnifiedNavigation({
 
   return (
     <>
+      <span ref={navVisibilityRef} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 h-px w-px opacity-0" />
       <aside
         id={navigationId}
         aria-label={t('提示词文件夹导航')}

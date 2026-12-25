@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ChevronDown,
   Copy,
@@ -42,6 +43,10 @@ function resolvePagePreviewUrl(page: ComicPageDraft): string | undefined {
 }
 
 const PANEL_INSET_COLOR = '#d97706';
+const ADD_MENU_WIDTH = 124;
+const ADD_MENU_GAP = 4;
+const ADD_MENU_MARGIN = 8;
+const ADD_MENU_ESTIMATED_HEIGHT = 132;
 
 /**
  * 左侧页条与顶栏页面弹层共用的整页缩略图：
@@ -467,25 +472,51 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
   useLanguage();
   const [lightboxPageId, setLightboxPageId] = useState<string | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [addMenuPosition, setAddMenuPosition] = useState<{ top: number; left: number } | null>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
+  const addMenuPanelRef = useRef<HTMLDivElement>(null);
+  const addMenuTriggerRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!addMenuOpen) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (addMenuRef.current && !addMenuRef.current.contains(event.target as Node)) {
-        setAddMenuOpen(false);
-      }
+      const target = event.target as Node;
+      if (addMenuRef.current?.contains(target) || addMenuPanelRef.current?.contains(target)) return;
+      setAddMenuOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setAddMenuOpen(false);
     };
+    const closeMenu = () => setAddMenuOpen(false);
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', closeMenu);
+    window.addEventListener('scroll', closeMenu, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', closeMenu);
+      window.removeEventListener('scroll', closeMenu, true);
     };
   }, [addMenuOpen]);
+
+  // 基于触发按钮定位 Portal 菜单，并夹紧视口左右与底部边界，避免被父级隔离层裁切。
+  const updateAddMenuPosition = () => {
+    const trigger = addMenuTriggerRef.current;
+    if (!trigger || typeof window === 'undefined') return;
+    const rect = trigger.getBoundingClientRect();
+    const left = Math.max(
+      ADD_MENU_MARGIN,
+      Math.min(rect.right - ADD_MENU_WIDTH, window.innerWidth - ADD_MENU_WIDTH - ADD_MENU_MARGIN),
+    );
+    const below = rect.bottom + ADD_MENU_GAP;
+    const above = rect.top - ADD_MENU_GAP - ADD_MENU_ESTIMATED_HEIGHT;
+    const fitsBelow = below + ADD_MENU_ESTIMATED_HEIGHT <= window.innerHeight - ADD_MENU_MARGIN;
+    const top = !fitsBelow && above >= ADD_MENU_MARGIN
+      ? above
+      : Math.max(ADD_MENU_MARGIN, Math.min(below, window.innerHeight - ADD_MENU_ESTIMATED_HEIGHT - ADD_MENU_MARGIN));
+    setAddMenuPosition(previous => (previous && previous.top === top && previous.left === left ? previous : { top, left }));
+  };
   const pages = book?.pages || [];
 
   const viewablePages = useMemo(
@@ -524,21 +555,31 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
               <button
+                ref={addMenuTriggerRef}
                 type="button"
                 aria-label={t('选择新建页样式')}
                 title={t('选择新建页样式')}
                 aria-haspopup="menu"
                 aria-expanded={addMenuOpen}
-                onClick={() => setAddMenuOpen(open => !open)}
+                onClick={() => {
+                  if (addMenuOpen) {
+                    setAddMenuOpen(false);
+                    return;
+                  }
+                  updateAddMenuPosition();
+                  setAddMenuOpen(true);
+                }}
                 className="-ml-0.5 inline-flex h-7 w-4 flex-none items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-gray-800 dark:hover:text-gray-200"
               >
                 <ChevronDown className="h-3 w-3" aria-hidden="true" />
               </button>
-              {addMenuOpen && (
+              {addMenuOpen && addMenuPosition && typeof document !== 'undefined' && createPortal(
                 <div
+                  ref={addMenuPanelRef}
                   role="menu"
                   aria-label={t('新建页样式')}
-                  className="absolute right-0 top-full z-[2100] mt-1 flex w-[124px] flex-col gap-0.5 rounded-xl border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-800 dark:bg-gray-900"
+                  style={{ top: addMenuPosition.top, left: addMenuPosition.left, width: ADD_MENU_WIDTH }}
+                  className="fixed z-[2100] flex flex-col gap-0.5 rounded-xl border border-gray-200 bg-white p-1 shadow-xl dark:border-gray-800 dark:bg-gray-900"
                 >
                   <button
                     type="button"
@@ -572,7 +613,8 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
                   >
                     {t('跨页横版')}
                   </button>
-                </div>
+                </div>,
+                document.body,
               )}
             </div>
             {onOpenInsertPage && (

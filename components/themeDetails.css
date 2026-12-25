@@ -388,6 +388,19 @@ html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-the
 html[data-theme-details='true'][data-theme-material='glass'] .settings-navigation { --nai-glass-surface-reflection: none; background-color: color-mix(in srgb, var(--nai-sidebar-surface) calc(var(--nai-global-opacity, 100%) * .2), transparent) !important; }
 /* 菜单、抽屉与覆盖子页保留阅读承托，普通窗口和导航仍使用各自的透明度。 */
 html[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) :is(.appearance-popover, .appearance-overlay) { --nai-layer-opacity: max(82%, var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%))))); }
+/* 工具栏下拉浮层（整页底图等）不受全局低透冲淡：浅色保持干净白底毛玻璃，深色采用高对比实感面板与清晰边缘。 */
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) [data-toolbar-popover='true'] {
+  background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface, #ffffff)) max(92%, var(--nai-layer-opacity, 92%)), transparent) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  backdrop-filter: blur(16px) saturate(135%);
+  border-color: color-mix(in srgb, var(--nai-panel-border, #d1d5db) 72%, transparent) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .55), 0 14px 36px -8px rgb(0 0 0 / calc(.2 * var(--nai-shadow-strength, 1))), 0 2px 8px -2px rgb(0 0 0 / .1);
+}
+html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']).dark [data-toolbar-popover='true'] {
+  background-color: color-mix(in srgb, var(--nai-panel-solid-surface, #171b24) 94%, transparent) !important;
+  border-color: rgb(255 255 255 / .12) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .06), 0 16px 40px -10px rgb(0 0 0 / calc(.55 * var(--nai-shadow-strength, 1))), 0 2px 10px -2px rgb(0 0 0 / .38);
+}
 @supports (appearance: base-select) {
   html:root[data-theme-details='true']:is([data-theme-material='glass'], [data-theme-material='frosted']) select:not([multiple]):not([size])::picker(select) {
     background-color: color-mix(in srgb, var(--nai-glass-surface, var(--nai-panel-solid-surface, #ffffff)) max(86%, var(--nai-global-opacity, var(--nai-panel-opacity, var(--nai-glass-opacity, var(--nai-default-panel-opacity, 82%))))), transparent);

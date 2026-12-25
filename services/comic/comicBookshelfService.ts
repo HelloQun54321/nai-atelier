@@ -28,8 +28,10 @@ export interface ComicBookConflictInfo {
   message: string;
 }
 
+export type ComicBookExpectedRevision = number | undefined | (() => number | undefined);
+
 export interface ComicBookSaveOptions {
-  expectedRevision?: number;
+  expectedRevision?: ComicBookExpectedRevision;
   forceOverwrite?: boolean;
 }
 
@@ -60,6 +62,24 @@ let transportInitialized = false;
 // 已确认落盘的快照指纹（排除 updatedAt/revision），用于跳过内容完全相同的冗余 PUT
 const lastConfirmedSnapshots = new Map<string, { revision: number; fingerprint: string }>();
 
+// 每本书本客户端写队列内最近一次成功确认的 revision，以及尚未处理的排队写任务信息。
+// 连续保存同源捕获到旧 revision 时，出队可沿本客户端已确认进度自动推进，避免同标签页自撞 409。
+const bookKnownRevisionMap = new Map<string, number>();
+const bookPendingWriteCount = new Map<string, number>();
+const bookQueuedTailRevision = new Map<string, number | undefined>();
+
+const resolveExpectedRevision = (input: ComicBookExpectedRevision): number | undefined => {
+  let value: unknown = input;
+  if (typeof input === 'function') {
+    try {
+      value = input();
+    } catch {
+      return undefined;
+    }
+  }
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
+};
+
 const recordSeenEventId = (eventId: string): boolean => {
   if (!eventId) return true;
   if (seenEventIds.has(eventId)) return false;
@@ -86,6 +106,8 @@ const handleIncomingEnvelope = (raw: unknown): void => {
     if (evt.type === 'book-deleted' || (known && known.revision !== evt.revision)) {
       lastConfirmedSnapshots.delete(evt.bookId);
     }
+    // 其他标签页已改写/删除该书：失效本客户端已知 revision，后续保存必须按真实版本校验，绝不静默覆盖外部改动。
+    bookKnownRevisionMap.delete(evt.bookId);
   }
 
   for (const listener of crossTabListeners) {
@@ -177,6 +199,9 @@ export const computeComicBookFingerprint = (book: ComicBook): string => {
 /** 清空内存中的已确认保存指纹（供切换账户或测试重置使用）。 */
 export const clearComicBookshelfSnapshots = (): void => {
   lastConfirmedSnapshots.clear();
+  bookKnownRevisionMap.clear();
+  bookPendingWriteCount.clear();
+  bookQueuedTailRevision.clear();
 };
 
 const normalizeBook = (raw: ComicBook): ComicBook => {
@@ -292,6 +317,7 @@ export const comicBookshelfService = {
               revision: b.revision,
               fingerprint: computeComicBookFingerprint(b),
             });
+            bookKnownRevisionMap.set(b.id, b.revision);
           }
           writeLocalBookshelfCache(serverBooks);
           return { books: serverBooks, syncedToServer: true };
@@ -320,101 +346,134 @@ export const comicBookshelfService = {
     return { books: fallback, syncedToServer: false };
   },
 
-  saveBook: async (
+  saveBook: (
     book: ComicBook,
     options: ComicBookSaveOptions = {},
-  ): Promise<ComicBookSaveResult> => enqueueWrite(async () => {
-    const normalized = normalizeBook(book);
-    const fingerprint = computeComicBookFingerprint(normalized);
-    const expectedRevision = typeof options.expectedRevision === 'number' && Number.isSafeInteger(options.expectedRevision)
-      ? options.expectedRevision
-      : undefined;
-    const forceOverwrite = options.forceOverwrite === true;
+  ): Promise<ComicBookSaveResult> => {
+    const bookId = book.id;
+    const expectedInput = options.expectedRevision;
+    const capturedExpected = resolveExpectedRevision(expectedInput);
+    const knownBeforeQueue = bookKnownRevisionMap.get(bookId);
+    const pendingBeforeQueue = bookPendingWriteCount.get(bookId) ?? 0;
+    const tailBeforeQueue = bookQueuedTailRevision.get(bookId);
+    const followsQueuedWrite = pendingBeforeQueue > 0
+      && capturedExpected !== undefined
+      && (capturedExpected === knownBeforeQueue || capturedExpected === tailBeforeQueue);
 
-    // 内容与最近一次服务端确认快照完全一致且未要求强制覆盖时，跳过冗余网络请求
-    if (!forceOverwrite) {
-      const confirmed = lastConfirmedSnapshots.get(normalized.id);
-      if (
-        confirmed
-        && confirmed.fingerprint === fingerprint
-        && (expectedRevision === undefined || expectedRevision === confirmed.revision)
-      ) {
-        return {
-          ok: true,
-          book: { ...normalized, revision: confirmed.revision },
-          syncedToServer: true,
-        };
-      }
-    }
+    bookPendingWriteCount.set(bookId, pendingBeforeQueue + 1);
+    bookQueuedTailRevision.set(bookId, capturedExpected);
 
-    const hasConcurrencyOpts = expectedRevision !== undefined || forceOverwrite;
-    const requestBody = hasConcurrencyOpts
-      ? {
-        book: normalized,
-        ...(expectedRevision !== undefined ? { expectedRevision } : {}),
-        ...(forceOverwrite ? { forceOverwrite: true } : {}),
-      }
-      : normalized;
+    return enqueueWrite(async () => {
+      try {
+        const normalized = normalizeBook(book);
+        const fingerprint = computeComicBookFingerprint(normalized);
+        const liveExpected = typeof expectedInput === 'function'
+          ? resolveExpectedRevision(expectedInput)
+          : capturedExpected;
+        let expectedRevision = liveExpected ?? capturedExpected;
+        if (followsQueuedWrite && expectedRevision !== undefined) {
+          const known = bookKnownRevisionMap.get(normalized.id);
+          if (known !== undefined && known > expectedRevision) {
+            expectedRevision = known;
+          }
+        }
+        const forceOverwrite = options.forceOverwrite === true;
 
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (expectedRevision !== undefined) {
-        headers['X-Expected-Revision'] = String(expectedRevision);
+        // 内容与最近一次服务端确认快照完全一致且未要求强制覆盖时，跳过冗余网络请求
+        if (!forceOverwrite) {
+          const confirmed = lastConfirmedSnapshots.get(normalized.id);
+          if (
+            confirmed
+            && confirmed.fingerprint === fingerprint
+            && (expectedRevision === undefined || expectedRevision === confirmed.revision)
+          ) {
+            return {
+              ok: true,
+              book: { ...normalized, revision: confirmed.revision },
+              syncedToServer: true,
+            };
+          }
+        }
+
+        const hasConcurrencyOpts = expectedRevision !== undefined || forceOverwrite;
+        const requestBody = hasConcurrencyOpts
+          ? {
+            book: normalized,
+            ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+            ...(forceOverwrite ? { forceOverwrite: true } : {}),
+          }
+          : normalized;
+
+        try {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (expectedRevision !== undefined) {
+            headers['X-Expected-Revision'] = String(expectedRevision);
+          }
+          const response = await fetch(`/api/comic-books/${encodeURIComponent(normalized.id)}`, {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify(requestBody),
+          });
+          if (response.ok) {
+            const data = await response.json() as { book?: ComicBook };
+            const saved = data.book ? normalizeBook(data.book) : normalized;
+            lastConfirmedSnapshots.set(saved.id, {
+              revision: saved.revision,
+              fingerprint: computeComicBookFingerprint(saved),
+            });
+            bookKnownRevisionMap.set(saved.id, saved.revision);
+            upsertBookInLocalCache(saved);
+            broadcastComicCrossTabEvent({
+              type: 'book-saved',
+              bookId: saved.id,
+              revision: saved.revision,
+              updatedAt: saved.updatedAt,
+            });
+            return { ok: true, book: saved, syncedToServer: true };
+          }
+          if (response.status === 409) {
+            const err = await response.json().catch(() => ({})) as {
+              error?: string;
+              code?: string;
+              currentRevision?: number;
+              latestBook?: ComicBook;
+            };
+            const code: ComicBookConflictInfo['code'] = err.code === 'revision_conflict'
+              ? 'revision_conflict'
+              : 'history_reference_target_recycled';
+            const message = err.error || (code === 'revision_conflict'
+              ? '该作品已在其他标签页或窗口更新，请同步最新内容或确认覆盖保存'
+              : '漫画书架保存冲突');
+            const latestBook = err.latestBook ? normalizeBook(err.latestBook) : undefined;
+            return {
+              ok: false,
+              book: normalized,
+              syncedToServer: false,
+              conflict: {
+                code,
+                ...(latestBook ? { latestBook } : {}),
+                ...(typeof err.currentRevision === 'number' ? { currentRevision: err.currentRevision } : {}),
+                message,
+              },
+              error: message,
+            };
+          }
+        } catch {
+          // 回落本地缓存
+        }
+        upsertBookInLocalCache(normalized);
+        return { ok: false, book: normalized, syncedToServer: false };
+      } finally {
+        const remaining = (bookPendingWriteCount.get(bookId) ?? 1) - 1;
+        if (remaining > 0) {
+          bookPendingWriteCount.set(bookId, remaining);
+        } else {
+          bookPendingWriteCount.delete(bookId);
+          bookQueuedTailRevision.delete(bookId);
+        }
       }
-      const response = await fetch(`/api/comic-books/${encodeURIComponent(normalized.id)}`, {
-        method: 'PUT',
-        headers,
-        body: JSON.stringify(requestBody),
-      });
-      if (response.ok) {
-        const data = await response.json() as { book?: ComicBook };
-        const saved = data.book ? normalizeBook(data.book) : normalized;
-        lastConfirmedSnapshots.set(saved.id, {
-          revision: saved.revision,
-          fingerprint: computeComicBookFingerprint(saved),
-        });
-        upsertBookInLocalCache(saved);
-        broadcastComicCrossTabEvent({
-          type: 'book-saved',
-          bookId: saved.id,
-          revision: saved.revision,
-          updatedAt: saved.updatedAt,
-        });
-        return { ok: true, book: saved, syncedToServer: true };
-      }
-      if (response.status === 409) {
-        const err = await response.json().catch(() => ({})) as {
-          error?: string;
-          code?: string;
-          currentRevision?: number;
-          latestBook?: ComicBook;
-        };
-        const code: ComicBookConflictInfo['code'] = err.code === 'revision_conflict'
-          ? 'revision_conflict'
-          : 'history_reference_target_recycled';
-        const message = err.error || (code === 'revision_conflict'
-          ? '该作品已在其他标签页或窗口更新，请同步最新内容或确认覆盖保存'
-          : '漫画书架保存冲突');
-        const latestBook = err.latestBook ? normalizeBook(err.latestBook) : undefined;
-        return {
-          ok: false,
-          book: normalized,
-          syncedToServer: false,
-          conflict: {
-            code,
-            ...(latestBook ? { latestBook } : {}),
-            ...(typeof err.currentRevision === 'number' ? { currentRevision: err.currentRevision } : {}),
-            message,
-          },
-          error: message,
-        };
-      }
-    } catch {
-      // 回落本地缓存
-    }
-    upsertBookInLocalCache(normalized);
-    return { ok: false, book: normalized, syncedToServer: false };
-  }),
+    });
+  },
 
   deleteBook: async (bookId: string): Promise<boolean> => enqueueWrite(async () => {
     try {
@@ -423,6 +482,7 @@ export const comicBookshelfService = {
       });
       if (response.ok || response.status === 404) {
         lastConfirmedSnapshots.delete(bookId);
+        bookKnownRevisionMap.delete(bookId);
         removeBookFromLocalCache(bookId);
         broadcastComicCrossTabEvent({
           type: 'book-deleted',

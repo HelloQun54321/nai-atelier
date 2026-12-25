@@ -6,6 +6,7 @@ import type {
   ComicAnchor,
   ComicAnchorKind,
   ComicBubbleShape,
+  ComicPageDraft,
   ComicV5ModelId,
 } from '../../services/comic/comicTypes';
 import type { PromptChain } from '../../types';
@@ -64,6 +65,22 @@ export const COMIC_SWATCH_SURFACE_CLASS = 'border border-gray-400/90 shadow-[ins
 
 /** 统一轻激活态类名：主题变量柔透底 + 细描边 + 强调文字，替代手拼 indigo 与 ring 堆叠。 */
 export const COMIC_ACTIVE_CONTROL_CLASS = 'border-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-indigo-700 ring-1 ring-inset ring-[color-mix(in_srgb,var(--nai-accent)_36%,transparent)] dark:text-indigo-300';
+
+const COMIC_PROMPT_POPUP_STYLE_ID = 'comic-prompt-completion-popup-max-height';
+const COMIC_PROMPT_POPUP_STYLE = 'body:has([data-comic-prompt-field] textarea[aria-expanded="true"]) > [role="listbox"] { max-height: min(180px, 45dvh) !important; }';
+
+/** 精准参考启用且按框线出图，但当前模型单格重绘不支持精准参考时，提前提示整页/单格行为差异。 */
+export const isComicPreciseReferenceInfillFallback = (
+  draft: Pick<ComicPageDraft, 'characterReferences' | 'aiPage' | 'panels'>,
+  referenceCapabilities: { precise: boolean; preciseInpainting: boolean },
+): boolean => (
+  referenceCapabilities.precise
+  && !referenceCapabilities.preciseInpainting
+  && draft.characterReferences?.enabled === true
+  && (draft.characterReferences.slots?.length ?? 0) > 0
+  && (draft.panels?.length ?? 0) > 0
+  && draft.aiPage?.layoutLockMode !== 'txt2img'
+);
 
 /** 递归判断节点中是否存在实际可渲染内容，避免空数组或 [false, false] 撑出空分区底部留白。 */
 const hasRenderableChildren = (node: React.ReactNode): boolean => {
@@ -169,8 +186,10 @@ export const ComicInspectorSection: React.FC<ComicInspectorSectionProps> = ({
   );
 };
 
-export interface ComicMiniIconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label' | 'title'> {
+export interface ComicMiniIconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'aria-label'> {
   label: string;
+  /** 悬停提示；缺省与 label 相同。 */
+  title?: string;
   danger?: boolean;
   active?: boolean;
   /** md 为 28px，sm 为 24px。 */
@@ -180,6 +199,7 @@ export interface ComicMiniIconButtonProps extends Omit<React.ButtonHTMLAttribute
 /** 漫画检查器 28px（sm 24px）迷你图标按钮（规格 §1.4）。 */
 export const ComicMiniIconButton = forwardRef<HTMLButtonElement, ComicMiniIconButtonProps>(({
   label,
+  title,
   danger = false,
   active = false,
   size = 'md',
@@ -196,7 +216,7 @@ export const ComicMiniIconButton = forwardRef<HTMLButtonElement, ComicMiniIconBu
     data-control-size="compact"
     data-active={active || undefined}
     aria-label={label}
-    title={label}
+    title={title ?? label}
     className={`inline-flex ${size === 'sm' ? 'h-6 w-6' : 'h-7 w-7'} flex-none items-center justify-center rounded-[min(var(--workspace-control-radius,0.5rem),0.5rem)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40 [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0 ${
       active
         ? COMIC_ACTIVE_CONTROL_CLASS
@@ -236,6 +256,8 @@ export interface ComicGenerateBarProps {
   onStop?: () => void;
   /** 不可生成原因：仅在禁用按钮上作为 title 悬浮说明。 */
   warningText?: string;
+  /** 是否把不可生成原因同时展示在按钮上方（触屏与未悬停场景可见）。 */
+  showWarningText?: boolean;
   className?: string;
 }
 
@@ -253,13 +275,18 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   stopLabel,
   onStop,
   warningText,
+  showWarningText = false,
   className = '',
 }) => {
   const showCost = !generating && cost !== undefined && cost > 0;
   const showStop = Boolean((stopping ?? generating) && onStop);
   const disabledReason = disabled ? (warningText || t('当前不可生成')) : undefined;
+  const visibleWarning = !generating && showWarningText ? disabledReason : undefined;
   return (
     <div className={`flex-none border-t border-gray-200/70 bg-transparent px-3 py-2.5 dark:border-gray-800/70 ${className}`}>
+      {visibleWarning && (
+        <p className="mb-2 text-micro leading-snug text-amber-700 dark:text-amber-300">{visibleWarning}</p>
+      )}
       <div className="flex items-stretch gap-2">
         {generating ? (
           <button
@@ -346,9 +373,33 @@ export const ComicPromptField: React.FC<{
   onChange,
   onCopy,
 }) => {
+  const rootRef = useRef<HTMLDivElement>(null);
   const clearSlot = useRef<HTMLSpanElement>(null);
+  const expectedAriaLabel = ariaLabel || label;
+  useEffect(() => {
+    if (typeof document === 'undefined' || document.getElementById(COMIC_PROMPT_POPUP_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = COMIC_PROMPT_POPUP_STYLE_ID;
+    style.textContent = COMIC_PROMPT_POPUP_STYLE;
+    document.head.appendChild(style);
+  }, []);
+  // 点击空白处立即收起主提示词补全浮层（候选区与输入框内部点击保持不变）
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const handlePointerDown = (event: PointerEvent) => {
+      const root = rootRef.current;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!root || !target || target.closest('[role="listbox"]')) return;
+      const textarea = root.querySelector<HTMLTextAreaElement>('textarea[aria-expanded="true"]');
+      if (!textarea || textarea.getAttribute('aria-label') !== expectedAriaLabel) return;
+      if (target === textarea || textarea.contains(target)) return;
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    };
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => document.removeEventListener('pointerdown', handlePointerDown, true);
+  }, [expectedAriaLabel]);
   return (
-    <div className="space-y-1.5">
+    <div ref={rootRef} className="space-y-1.5" data-comic-prompt-field="">
       {hideHeader ? (
         <span ref={clearSlot} className={hideToolbarActions ? 'hidden' : 'flex items-center justify-end gap-0.5'} aria-hidden={hideToolbarActions || undefined} />
       ) : (
@@ -468,19 +519,30 @@ export const AnchorCharacterPicker: React.FC<{
       {characterChains.length > 0 && (
         <div className="space-y-0.5">
           <div className="px-1.5 text-micro font-semibold text-gray-400">{t('我的角色库')}</div>
-          {characterChains.map(char => (
-            <button
-              key={char.id}
-              type="button"
-              data-control-size="compact"
-              onClick={() => onAddFromChain(char)}
-              className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-meta hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]"
-            >
-              <ChainThumb image={char.previewImage} kind="character" sizeClass="h-6 w-6" />
-              <span className="min-w-0 flex-1 truncate font-medium text-gray-800 dark:text-gray-100">{char.name}</span>
-              <span className="flex-none text-[var(--nai-accent)]">+ {t('加入')}</span>
-            </button>
-          ))}
+          {characterChains.map(char => {
+            const subtitle = char.description?.trim()
+              || char.tags?.slice(0, 3).join(' · ')
+              || char.basePrompt?.trim()
+              || '';
+            return (
+              <button
+                key={char.id}
+                type="button"
+                data-control-size="compact"
+                onClick={() => onAddFromChain(char)}
+                className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-meta hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]"
+              >
+                <ChainThumb image={char.previewImage} kind="character" sizeClass="h-6 w-6" />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium text-gray-800 dark:text-gray-100">{char.name}</span>
+                  {subtitle && (
+                    <span className="truncate text-micro text-gray-400 dark:text-gray-500" title={subtitle}>{subtitle}</span>
+                  )}
+                </span>
+                <span className="flex-none text-[var(--nai-accent)]">+ {t('加入')}</span>
+              </button>
+            );
+          })}
         </div>
       )}
       <div className="space-y-0.5">

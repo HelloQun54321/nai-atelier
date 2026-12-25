@@ -86,10 +86,11 @@ const normalizeAiPage = (raw: unknown, width: number, height: number, gutterPx: 
     guidePanels: normalizedGuides,
     anchors: preserveObjectItems<ComicAiPagePlan['anchors'][number]>(raw.anchors),
     generatedPageImage: isRecord(raw.generatedPageImage) && typeof raw.generatedPageImage.url === 'string'
-      ? raw.generatedPageImage as unknown as ComicAiPagePlan['generatedPageImage']
+      ? { ...raw.generatedPageImage } as unknown as ComicAiPagePlan['generatedPageImage']
       : undefined,
+    // 首次整页原图留底与当前成图分别拷贝为独立对象，避免保存/局部重绘期间共享同一可变引用。
     originalGeneratedPageImage: isRecord(raw.originalGeneratedPageImage) && typeof raw.originalGeneratedPageImage.url === 'string'
-      ? raw.originalGeneratedPageImage as unknown as ComicAiPagePlan['originalGeneratedPageImage']
+      ? { ...raw.originalGeneratedPageImage } as unknown as ComicAiPagePlan['originalGeneratedPageImage']
       : undefined,
     zoneImages: isRecord(raw.zoneImages)
       ? raw.zoneImages as unknown as ComicAiPagePlan['zoneImages']
