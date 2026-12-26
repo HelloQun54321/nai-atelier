@@ -1,3 +1,4 @@
+import type { ComicActionPreview } from '../../services/comic/comicTypes';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { TriangleAlert, Loader2, RotateCw } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
@@ -116,7 +117,8 @@ interface ComicCanvasProps {
   activeTool: ComicTool;
   drawPanelAsOverlay?: boolean;
   autoAvoidPanels?: boolean;
-  generationPreview?: 'page' | { panelId: string } | null;
+  onMenuPreview?: (target: ComicActionPreview | null) => void;
+  generationPreview?: ComicActionPreview | null;
   inlineEditRequest?: { kind: 'bubble' | 'text'; id: string; token: number; candidates?: string[] } | null;
   onInlineEditClosed?: (token: number) => void;
   constrainToMargins?: boolean;
@@ -225,6 +227,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   activeTool,
   drawPanelAsOverlay = false,
   autoAvoidPanels = true,
+  onMenuPreview,
   generationPreview,
   inlineEditRequest,
   onInlineEditClosed,
@@ -1698,6 +1701,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       )}
                       {visibleBreakouts.map(({ layer, panel }) => (
                         <ComicBreakoutArtwork
+                          highlight={generationPreview && generationPreview !== 'page' && 'breakoutId' in generationPreview && generationPreview.breakoutId === layer.id
+                            ? generationPreview.danger ? 'danger' : 'regenerate' : undefined}
                           key={layer.id}
                           layer={layer}
                           panel={panel}
@@ -2661,6 +2666,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       {/* 轻量化右键快捷菜单：围绕选定画格与高频画布操作提供就手动作，不常驻额外面板 */}
       {contextMenu && (
         <ComicCanvasContextMenu
+          onMenuPreview={onMenuPreview}
           contextMenu={contextMenu}
           pageW={pageW}
           pageH={pageH}

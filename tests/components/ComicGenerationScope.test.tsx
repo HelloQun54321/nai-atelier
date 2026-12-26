@@ -151,7 +151,10 @@ describe('漫画生成范围', () => {
     fireEvent.mouseEnter(button('重新生成破格前景'));
     fireEvent.click(button('重新生成破格前景'));
     expect(breakoutActions.onRegenerateBreakout).toHaveBeenCalledWith(layer);
-    expect(onGenerationPreview).not.toHaveBeenCalled();
+    expect(onGenerationPreview).toHaveBeenCalledWith({ breakoutId: layer.id });
+    expect(onGenerationPreview).not.toHaveBeenCalledWith('page');
+    fireEvent.mouseEnter(button('删除破格前景'));
+    expect(onGenerationPreview).toHaveBeenLastCalledWith({ breakoutId: layer.id, danger: true });
     const orphaned = { ...draft, panels: [{ ...draft.panels[0], prompt: 'sky' }] };
     rerender(<ComicInspector {...props} draft={orphaned} selection={selection} />);
     fireEvent.click(button('重新生成破格前景'));

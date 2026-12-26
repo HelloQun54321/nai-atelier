@@ -585,78 +585,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                     <span>{showAllBubbleShapes ? t('收起样式') : `${t('更多样式')} (${COMIC_BUBBLE_SHAPES.length})`}</span>
                   </button>
 
-                  {/* 自定义气泡底图 + 翻转收在同一条 h-7 行内 */}
-                  <input
-                    ref={customBubbleInputRef}
-                    type="file"
-                    accept={COMIC_CUSTOM_ASSET_ACCEPT}
-                    aria-label={t('自定义气泡图')}
-                    className="hidden"
-                    onChange={e => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
-                      if (file) void applyCustomBubbleImage(selectedBubble.id, file);
-                    }}
-                  />
-                  <div className="flex h-7 items-center gap-1.5">
-                    <button
-                      type="button"
-                      aria-label={isCustomBubble ? t('换图') : t('自定义气泡图')}
-                      {...COMIC_CONTROL_PROPS}
-                      data-control-size="compact"
-                      onClick={() => customBubbleInputRef.current?.click()}
-                      className={COMIC_GHOST_BTN_CLASS}
-                    >
-                      <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>{isCustomBubble ? t('换图') : t('自定义气泡图')}</span>
-                    </button>
-                    {isCustomBubble && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label={t('恢复矢量')}
-                          {...COMIC_CONTROL_PROPS}
-                          data-control-size="compact"
-                          onClick={() => onUpdateBubble(selectedBubble.id, i => ({
-                            ...i,
-                            customImageUrl: undefined,
-                            customAssetId: undefined,
-                            flipX: false,
-                            flipY: false,
-                          }), true)}
-                          className={COMIC_GHOST_BTN_CLASS}
-                        >
-                          <span>{t('恢复矢量')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t('水平翻转')}
-                          aria-pressed={Boolean(selectedBubble.flipX)}
-                          {...COMIC_CONTROL_PROPS}
-                          data-control-size="compact"
-                          data-active={selectedBubble.flipX || undefined}
-                          onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, flipX: !i.flipX }), true)}
-                          className={`${COMIC_GHOST_BTN_CLASS} ${selectedBubble.flipX ? COMIC_CHIP_ACTIVE_CLASS : ''}`}
-                        >
-                          <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{t('水平')}</span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={t('垂直翻转')}
-                          aria-pressed={Boolean(selectedBubble.flipY)}
-                          {...COMIC_CONTROL_PROPS}
-                          data-control-size="compact"
-                          data-active={selectedBubble.flipY || undefined}
-                          onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, flipY: !i.flipY }), true)}
-                          className={`${COMIC_GHOST_BTN_CLASS} ${selectedBubble.flipY ? COMIC_CHIP_ACTIVE_CLASS : ''}`}
-                        >
-                          <FlipVertical2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>{t('垂直')}</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
+
                 </div>
 
                 {/* 排向与尾巴分段开关 */}
@@ -713,10 +642,9 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                     type="button"
                     {...COMIC_CONTROL_PROPS}
                     onClick={() => setFontLibraryOpen(true)}
-                    className={COMIC_FONT_MANAGE_BTN_CLASS}
+                    aria-label={t('管理字体')} title={t('管理字体')} className={COMIC_FONT_MANAGE_BTN_CLASS}
                   >
                     <Type className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{t('管理字体')}</span>
                   </button>
                 </div>
 
@@ -741,11 +669,83 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 )}
 
                 <SettingsDisclosure
-                  summary={t('外观微调')}
+                  summary={t('更多外观')}
                   className="border-t border-gray-200/70 pt-1 dark:border-gray-800/70"
                   summaryClassName="text-meta"
                 >
                   <div className="mt-2 space-y-2">
+                    {/* 自定义气泡底图 + 翻转收在同一条 h-7 行内 */}
+                    <input
+                      ref={customBubbleInputRef}
+                      type="file"
+                      accept={COMIC_CUSTOM_ASSET_ACCEPT}
+                      aria-label={t('自定义气泡图')}
+                      className="hidden"
+                      onChange={e => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) void applyCustomBubbleImage(selectedBubble.id, file);
+                      }}
+                    />
+                    <div className="flex h-7 items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label={isCustomBubble ? t('换图') : t('自定义气泡图')}
+                        {...COMIC_CONTROL_PROPS}
+                        data-control-size="compact"
+                        onClick={() => customBubbleInputRef.current?.click()}
+                        className={COMIC_GHOST_BTN_CLASS}
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{isCustomBubble ? t('换图') : t('自定义气泡图')}</span>
+                      </button>
+                      {isCustomBubble && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label={t('恢复矢量')}
+                            {...COMIC_CONTROL_PROPS}
+                            data-control-size="compact"
+                            onClick={() => onUpdateBubble(selectedBubble.id, i => ({
+                              ...i,
+                              customImageUrl: undefined,
+                              customAssetId: undefined,
+                              flipX: false,
+                              flipY: false,
+                            }), true)}
+                            className={COMIC_GHOST_BTN_CLASS}
+                          >
+                            <span>{t('恢复矢量')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={t('水平翻转')}
+                            aria-pressed={Boolean(selectedBubble.flipX)}
+                            {...COMIC_CONTROL_PROPS}
+                            data-control-size="compact"
+                            data-active={selectedBubble.flipX || undefined}
+                            onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, flipX: !i.flipX }), true)}
+                            className={`${COMIC_GHOST_BTN_CLASS} ${selectedBubble.flipX ? COMIC_CHIP_ACTIVE_CLASS : ''}`}
+                          >
+                            <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{t('水平')}</span>
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={t('垂直翻转')}
+                            aria-pressed={Boolean(selectedBubble.flipY)}
+                            {...COMIC_CONTROL_PROPS}
+                            data-control-size="compact"
+                            data-active={selectedBubble.flipY || undefined}
+                            onClick={() => onUpdateBubble(selectedBubble.id, i => ({ ...i, flipY: !i.flipY }), true)}
+                            className={`${COMIC_GHOST_BTN_CLASS} ${selectedBubble.flipY ? COMIC_CHIP_ACTIVE_CLASS : ''}`}
+                          >
+                            <FlipVertical2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{t('垂直')}</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                     <div className="grid grid-cols-2 gap-3">
                       <label className="block">
                         <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('旋转')} {selectedBubble.rotation}°</span>
@@ -987,10 +987,9 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
                 type="button"
                 {...COMIC_CONTROL_PROPS}
                 onClick={() => setFontLibraryOpen(true)}
-                className={COMIC_FONT_MANAGE_BTN_CLASS}
+                aria-label={t('管理字体')} title={t('管理字体')} className={COMIC_FONT_MANAGE_BTN_CLASS}
               >
                 <Type className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t('管理字体')}</span>
               </button>
             </div>
 
@@ -1013,7 +1012,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
             />
 
             <SettingsDisclosure
-              summary={t('外观微调')}
+              summary={t('更多外观')}
               className="border-t border-gray-200/70 pt-1 dark:border-gray-800/70"
               summaryClassName="text-meta"
             >
@@ -1065,6 +1064,7 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
 
       {/* 4. 页面嵌字列表（单层滚动，不设内层滚动容器） */}
       <ComicInspectorSection
+        collapsible={Boolean(selectedBubble || selectedText)}
         title={t('页面嵌字列表')}
         meta={overlayEntries.length}
         actions={aiBubbleMode && pendingAiBubbleCount > 0 && onConvertAllBubblesToAnchors ? (

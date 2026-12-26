@@ -10,6 +10,7 @@ interface ComicBreakoutArtworkProps {
   panel: ComicPanel;
   pageW: number;
   pageH: number;
+  highlight?: 'danger' | 'regenerate';
   thumbnail?: boolean;
   zoom?: number;
   selected?: boolean;
@@ -53,7 +54,7 @@ function transformLayer(drag: Drag, point: ComicPoint, width: number, height: nu
 }
 
 export const ComicBreakoutArtwork = memo(function ComicBreakoutArtwork({
-  layer, panel, pageW, pageH, thumbnail = false, zoom = 1, selected = false, interactive = false,
+  highlight, layer, panel, pageW, pageH, thumbnail = false, zoom = 1, selected = false, interactive = false,
   onSelect, onChange,
 }: ComicBreakoutArtworkProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -91,12 +92,12 @@ export const ComicBreakoutArtwork = memo(function ComicBreakoutArtwork({
       return;
     }
     try {
-      setArea(renderComicBreakout(canvas.current, loaded.image, active, panel, pageW, pageH, ratio, enabled && !preview));
+      setArea(renderComicBreakout(canvas.current, loaded.image, active, panel, pageW, pageH, ratio, (enabled || !!highlight) && !preview));
     } catch {
       // 单个资源解码或画布异常不应中断整页编辑，导出路径单独抛错。
       setArea(undefined);
     }
-  }, [loaded, layer.imageUrl, visible, active, panel, pageW, pageH, ratio, enabled, preview]);
+  }, [loaded, layer.imageUrl, visible, active, panel, pageW, pageH, ratio, enabled, preview, highlight]);
 
   const start = (kind: Gesture) => (event: React.PointerEvent<SVGElement>) => {
     if (!enabled || event.button !== 0) return;
@@ -147,6 +148,12 @@ export const ComicBreakoutArtwork = memo(function ComicBreakoutArtwork({
       >
         <canvas ref={canvas} data-safe-mode-image="true" style={{ display: 'block', width: '100%', height: '100%' }} />
       </foreignObject>
+      {highlight && area?.hit && (
+        <path d={area.hit} transform={`translate(${area.x} ${area.y}) scale(${1 / ratio})`}
+          fill={highlight === 'danger' ? '#e11d48' : accent} fillOpacity={0.18}
+          stroke={highlight === 'danger' ? '#e11d48' : accent} strokeWidth={2}
+          vectorEffect="non-scaling-stroke" pointerEvents="none" />
+      )}
       {enabled && area?.hit && (
         <path
           d={area.hit} transform={`translate(${area.x} ${area.y}) scale(${1 / ratio})`}

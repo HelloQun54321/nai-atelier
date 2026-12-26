@@ -1,17 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, ImagePlus, Square, UserRoundPlus, WandSparkles } from 'lucide-react';
 import { t } from '../../services/i18n';
-import type { ComicBookCastMember, ComicBreakoutLayer } from '../../services/comic/comicTypes';
+import type { ComicAnchor, ComicBookCastMember, ComicBreakoutLayer } from '../../services/comic/comicTypes';
 import { CloseButton, InlineSpinner, ToolbarButton } from '../DesignSystem';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { useMobileHistoryLayer } from '../MobileUI';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { COMIC_ACTIVE_CONTROL_CLASS, COMIC_CONTROL_PROPS, COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
 
-type Subject = Pick<ComicBreakoutLayer, 'prompt' | 'negativePrompt'>;
+type Subject = Pick<ComicBreakoutLayer, 'prompt' | 'negativePrompt' | 'excludeAnchorIdsOnRedraw'>;
 
 interface ComicBreakoutDialogProps {
   initial?: Subject;
+  sourceAnchor?: ComicAnchor;
+  anchors?: ComicAnchor[];
   panelNumber: number;
   cast: ComicBookCastMember[];
   busy: boolean;
@@ -37,10 +39,10 @@ function prependCast(value: string, tags?: string) {
 }
 
 export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
-  initial, panelNumber, cast, busy, progress, costLabel, onSubmit, onStop, onClose,
+  initial, sourceAnchor, anchors = [], panelNumber, cast, busy, progress, costLabel, onSubmit, onStop, onClose,
 }) => {
-  const [prompt, setPrompt] = useState(initial?.prompt ?? '');
-  const [negativePrompt, setNegativePrompt] = useState(initial?.negativePrompt ?? '');
+  const [prompt, setPrompt] = useState(initial?.prompt ?? sourceAnchor?.prompt ?? '');
+  const [negativePrompt, setNegativePrompt] = useState(initial?.negativePrompt ?? sourceAnchor?.negativePrompt ?? '');
   const [negativeOpen, setNegativeOpen] = useState(false);
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const dialogRef = useModalA11y<HTMLDivElement>(true, { initialFocus: 'container' });
@@ -49,6 +51,13 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
     onClose();
   }, 'comic-breakout');
   const title = initial ? t('重新生成破格前景') : t('添加破格前景');
+  const [excluded, setExcluded] = useState(initial?.excludeAnchorIdsOnRedraw ?? []);
+  const candidates = anchors.filter(a => a.enabled && a.kind === 'character' && (
+    a.id === sourceAnchor?.id || initial?.excludeAnchorIdsOnRedraw?.includes(a.id)
+    || (a.prompt.trim() && containsCast(prompt, a.prompt))
+    || cast.some(member => a.sourceCharacterId === (member.characterChainId || member.id)
+      && member.prompt.trim() && containsCast(prompt, member.prompt))
+  ));
   const availableCast = cast.filter(member => member.prompt.trim());
 
   useEffect(() => {
@@ -110,6 +119,13 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
               })}
             </div>
           )}
+          {candidates.map(a => (
+            <label key={a.id} className="flex min-h-9 items-center gap-2 text-xs">
+              <input type="checkbox" disabled={busy} checked={excluded.includes(a.id)}
+                onChange={e => setExcluded(e.target.checked ? [...excluded, a.id] : excluded.filter(id => id !== a.id))} />
+              {t('重绘底格时排除「{0}」', [a.label || a.prompt])}
+            </label>
+          ))}
           <textarea
             ref={promptRef}
             rows={4}
@@ -159,7 +175,10 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
               <ToolbarButton
                 tone="primary"
                 disabled={!prompt.trim()}
-                onClick={() => onSubmit({ prompt: prompt.trim(), negativePrompt: negativePrompt.trim() || undefined })}
+                onClick={() => onSubmit({ prompt: prompt.trim(), negativePrompt: negativePrompt.trim() || undefined,
+                  ...(candidates.length || initial?.excludeAnchorIdsOnRedraw
+                    ? { excludeAnchorIdsOnRedraw: candidates.filter(a => excluded.includes(a.id)).map(a => a.id) } : {}),
+                })}
               >
                 <WandSparkles aria-hidden="true" />{t('生成透明前景')}
               </ToolbarButton>

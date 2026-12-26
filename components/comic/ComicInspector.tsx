@@ -1,3 +1,4 @@
+import type { ComicActionPreview } from '../../services/comic/comicTypes';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, WandSparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
@@ -70,7 +71,7 @@ interface ComicInspectorProps extends ComicPanelActionsProps {
   onCommitPanelSliderEdit?: (panelId: string) => void;
   onGeneratePage: () => void;
   onRedrawPanel: (panelId: string, strength: number) => void;
-  onGenerationPreview?: (target: 'page' | { panelId: string } | null) => void;
+  onGenerationPreview?: (target: ComicActionPreview | null) => void;
   onUploadPageImage: (file: File) => void;
   onSelectPageHistoryImage: (item: LocalGenItem) => void;
   onRestoreOriginalPageImage: () => void;
@@ -310,8 +311,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
     };
   }, [clearPreview, draft.id, activeTab, activePanel?.id, selection?.kind, selection?.id, generating, hasPageImage, generateDisabled]);
 
-  const previewEvents = (target: 'page' | { panelId: string }): React.DOMAttributes<HTMLButtonElement> => {
-    if (!onGenerationPreview || editingBreakout || generating) return {};
+  const previewEvents = (target: ComicActionPreview): React.DOMAttributes<HTMLButtonElement> => {
+    if (!onGenerationPreview || generating) return {};
     const show = ({ currentTarget }: React.SyntheticEvent<HTMLButtonElement>) => {
       if (currentTarget.disabled || previewButton.current === currentTarget) return;
       previewButton.current = currentTarget;
@@ -388,7 +389,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onQuickAddPanel={onQuickAddPanel}
             onSetPanelBleed={onSetPanelBleed}
             onAddBreakout={onAddBreakout}
-            breakoutActions={breakoutActions}
+            breakoutActions={breakoutActions && { ...breakoutActions, deleteEvents: breakoutId => previewEvents({ breakoutId, danger: true }) }}
+            deletePreviewEvents={activePanel ? previewEvents({ panelId: activePanel.id, danger: true }) : undefined}
             onUpdatePanel={onUpdatePanel}
             onDeletePanel={onDeletePanel}
             onBringPanelOrder={onBringPanelOrder}
@@ -458,7 +460,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
         progressText={generateProgressText}
         disabled={generateDisabled}
         onPrimary={editingBreakout ? regenerateBreakout : onGeneratePage}
-        previewEvents={previewEvents('page')}
+        previewEvents={previewEvents(selectedBreakout ? { breakoutId: selectedBreakout.id } : 'page')}
         onStop={onCancelGeneration}
         warningText={editingBreakout ? undefined : generateDisabledReason}
         showWarningText={!editingBreakout && pageZoneHardExceeded}

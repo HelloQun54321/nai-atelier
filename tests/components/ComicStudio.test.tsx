@@ -585,7 +585,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(floatingBar).getByRole('button', { name: '放大字号' }));
     fireEvent.click(within(floatingBar).getByRole('button', { name: '放大字号' }));
     expect(screen.getByText('56px')).toBeTruthy();
-    const styleDetailsSummary = screen.getByText('外观微调');
+    const styleDetailsSummary = screen.getByText('更多外观');
     expect((styleDetailsSummary.closest('details') as HTMLDetailsElement).open).toBe(false);
     fireEvent.click(styleDetailsSummary);
     expect(screen.getByRole('slider', { name: '气泡旋转角度' })).toBeTruthy();
@@ -3289,7 +3289,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: '重新生成整页' })).toBeTruthy();
     });
-    const readHref = () => document.querySelector('image')?.getAttribute('href') || '';
+    const readHref = () => screen.getByRole('application', { name: '漫画分镜画布' }).querySelector('image')?.getAttribute('href') || '';
     expect(readHref()).toBe(urls[0]);
 
     fireEvent.click(screen.getByRole('button', { name: '切换到第 3 格' }));
@@ -3301,6 +3301,16 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect(readHref()).toBe(urls[1]);
       expect(comicInpaintEngine.prepareComicPanelInpaintEdit).toHaveBeenCalledWith(expect.objectContaining({ strength: 0.73, baseWidth: 832, baseHeight: 1216 }));
     });
+    const compare = screen.getByRole('button', { name: '按住对比' });
+    fireEvent.keyDown(compare, { key: ' ' });
+    expect(readHref()).toBe(urls[0]);
+    fireEvent.keyUp(compare, { key: ' ' });
+    expect(readHref()).toBe(urls[1]);
+    fireEvent.click(screen.getByRole('button', { name: '撤回本次重绘' }));
+    expect(readHref()).toBe(urls[0]);
+    expect(screen.queryByRole('button', { name: '按住对比' })).toBeNull();
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    expect(readHref()).toBe(urls[1]);
 
     fireEvent.click(screen.getByRole('button', { name: '整页底图' }));
     fireEvent.click(screen.getByRole('button', { name: '恢复首次生成原图' }));
@@ -3673,6 +3683,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect((await readSaved()).aiPage.breakoutLayers).toEqual([]);
       click('撤销');
       click('编辑破格前景 1');
+      click('暂时隐藏前景');
+      click('显示前景');
       expect(button('向右破出').getAttribute('aria-pressed')).toBe('true');
       fireEvent.keyDown(window, { key: 'Delete' });
       expect((await readSaved()).aiPage.breakoutLayers).toEqual([]);

@@ -408,7 +408,11 @@ export type ComicAiGutterStyle = 'white' | 'black-flashback';
 export type ComicBreakoutRimMode = 'smart' | 'full' | 'none';
 
 /** 透明前景与底页独立。所属画格删除后保留原 ID，待重新指派或撤销。 */
+export type ComicActionPreview = 'page' | { panelId: string; danger?: boolean } | { breakoutId: string; danger?: boolean };
+
 export interface ComicBreakoutLayer {
+  /** 仅在重绘所属格时跳过这些角色定位点。 */
+  excludeAnchorIdsOnRedraw?: string[];
   id: string;
   homePanelId: string;
   imageUrl: string;

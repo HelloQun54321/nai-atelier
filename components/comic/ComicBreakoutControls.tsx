@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChevronLeft, Eye, Trash2 } from 'lucide-react';
+import { ChevronLeft, Eye, EyeOff, Trash2 } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { ComicBreakoutLayer, ComicBreakoutRimMode, ComicPageDraft, ComicPanel, ComicSelection } from '../../services/comic/comicTypes';
 import { positionBreakoutOnPanel } from '../../services/comic/comicBreakout';
@@ -8,6 +8,10 @@ import { COMIC_FIELD_LABEL_CLASS, ComicMiniIconButton } from './ComicInspectorSh
 import { ComicSideButtons } from './ComicPanelActions';
 
 export interface ComicBreakoutActions {
+  deleteEvents?: (id: string) => React.DOMAttributes<HTMLButtonElement>;
+  hiddenIds?: ReadonlySet<string>;
+  onToggleHidden?: (id: string) => void;
+  onCreateFromAnchor?: (panelId: string, anchor: ComicPanel['anchors'][number]) => void;
   onChangeBreakout: (layer: ComicBreakoutLayer) => void;
   onDeleteBreakout: (id: string) => void;
   onRegenerateBreakout: (layer: ComicBreakoutLayer) => void;
@@ -54,7 +58,7 @@ export const ComicBreakoutList: React.FC<{
                     const target = draft.panels.find(item => item.id === event.currentTarget.value);
                     if (!target) return;
                     actions.onChangeBreakout({
-                      ...layer, homePanelId: target.id, ...positionBreakoutOnPanel(draft, target),
+                      ...layer, homePanelId: target.id, excludeAnchorIdsOnRedraw: undefined, ...positionBreakoutOnPanel(draft, target),
                     });
                     onSelect({ kind: 'breakout', id: layer.id });
                   }}
@@ -65,7 +69,7 @@ export const ComicBreakoutList: React.FC<{
                   ))}
                 </ToolbarSelect>
               )}
-              <ComicMiniIconButton label={t('删除破格前景')} danger onClick={() => actions.onDeleteBreakout(layer.id)}>
+              <ComicMiniIconButton label={t('删除破格前景')} danger {...actions.deleteEvents?.(layer.id)} onClick={() => actions.onDeleteBreakout(layer.id)}>
                 <Trash2 />
               </ComicMiniIconButton>
             </div>
@@ -81,9 +85,10 @@ export const ComicBreakoutList: React.FC<{
               aria-label={t('编辑破格前景 {0}', [index + 1])}
               title={layer.prompt}
               onClick={() => onSelect({ kind: 'breakout', id: layer.id })}
-              className="rounded-lg hover:ring-2 hover:ring-[var(--nai-accent)] focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)]"
+              className="relative rounded-lg hover:ring-2 hover:ring-[var(--nai-accent)] focus-visible:ring-2 focus-visible:ring-[var(--nai-accent)]"
             >
               <Thumbnail layer={layer} />
+              {actions.hiddenIds?.has(layer.id) && <EyeOff className="absolute inset-0 m-auto rounded bg-black/70 text-white" />}
             </button>
           ))}
         </div>
@@ -113,12 +118,18 @@ export const ComicBreakoutControls: React.FC<{
           </h3>
           <div className="mt-0.5 truncate text-gray-500 dark:text-gray-400" title={layer.prompt}>{layer.prompt}</div>
         </div>
+        {layer.visible !== false && actions.onToggleHidden && (
+          <ComicMiniIconButton label={actions.hiddenIds?.has(layer.id) ? t('显示前景') : t('暂时隐藏前景')}
+            onClick={() => actions.onToggleHidden?.(layer.id)}>
+            {actions.hiddenIds?.has(layer.id) ? <EyeOff /> : <Eye />}
+          </ComicMiniIconButton>
+        )}
         {layer.visible === false && (
           <ComicMiniIconButton label={t('显示前景')} onClick={() => actions.onChangeBreakout({ ...layer, visible: true })}>
             <Eye />
           </ComicMiniIconButton>
         )}
-        <ComicMiniIconButton label={t('删除破格前景')} danger onClick={() => actions.onDeleteBreakout(layer.id)}>
+        <ComicMiniIconButton label={t('删除破格前景')} danger {...actions.deleteEvents?.(layer.id)} onClick={() => actions.onDeleteBreakout(layer.id)}>
           <Trash2 />
         </ComicMiniIconButton>
       </div>

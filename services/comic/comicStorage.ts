@@ -45,6 +45,8 @@ const normalizeBreakoutLayers = (raw: unknown): ComicBreakoutLayer[] => {
       ...item,
       id,
       homePanelId: item.homePanelId,
+      excludeAnchorIdsOnRedraw: Array.isArray(item.excludeAnchorIdsOnRedraw)
+        ? item.excludeAnchorIdsOnRedraw.filter((id): id is string => typeof id === 'string') : undefined,
       imageUrl: item.imageUrl.trim(),
       historyId: typeof item.historyId === 'string' && item.historyId ? item.historyId : undefined,
       x: bounded(item.x, 0, 1, 0.5),

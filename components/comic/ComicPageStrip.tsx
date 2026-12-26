@@ -1,3 +1,4 @@
+import type { ComicActionPreview } from '../../services/comic/comicTypes';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -55,7 +56,7 @@ const ADD_MENU_ESTIMATED_HEIGHT = 132;
  */
 export const ComicPageThumbVisual: React.FC<{
   page: ComicPageDraft;
-  preview?: 'page' | { panelId: string };
+  preview?: ComicActionPreview;
 }> = memo(({ page, preview }) => {
   const syncedPage = useMemo(() => syncComicLayerStack(page), [page]);
   const pageW = page.width;
@@ -213,6 +214,8 @@ export const ComicPageThumbVisual: React.FC<{
                 const panel = page.panels.find(item => item.id === layer.homePanelId);
                 return panel && (
                   <ComicBreakoutArtwork
+                    highlight={preview && preview !== 'page' && 'breakoutId' in preview && preview.breakoutId === layer.id
+                      ? preview.danger ? 'danger' : 'regenerate' : undefined}
                     key={layer.id}
                     layer={layer}
                     panel={panel}

@@ -20,6 +20,7 @@ export const ComicCanvasContextMenu: React.FC<ComicPanelActionsProps & {
   onSelectTool?: (tool: ComicTool) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
   onDuplicatePanel?: (panelId: string) => void;
+  onMenuPreview?: (target: { panelId: string; danger: true } | null) => void;
   onDeletePanel?: (panelId: string) => void;
   onZoomFit: () => void;
   onZoomChange: (nextZoom: number) => void;
@@ -42,12 +43,14 @@ export const ComicCanvasContextMenu: React.FC<ComicPanelActionsProps & {
   onSelectTool,
   onBringPanelOrder,
   onDuplicatePanel,
+  onMenuPreview,
   onDeletePanel,
   onZoomFit,
   onZoomChange,
   onUndo,
   onRedo,
 }) => {
+  useLayoutEffect(() => () => onMenuPreview?.(null), [onMenuPreview]);
   const menuRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -164,10 +167,17 @@ export const ComicCanvasContextMenu: React.FC<ComicPanelActionsProps & {
           )}
           {onDeletePanel && (
             <button
+              onMouseEnter={() => onMenuPreview?.({ panelId: selectedPanel.id, danger: true })}
+              onFocus={() => onMenuPreview?.({ panelId: selectedPanel.id, danger: true })}
+              onPointerDown={() => onMenuPreview?.({ panelId: selectedPanel.id, danger: true })}
+              onPointerCancel={() => onMenuPreview?.(null)}
+              onMouseLeave={() => onMenuPreview?.(null)}
+              onBlur={() => onMenuPreview?.(null)}
               type="button"
               role="menuitem"
               onClick={() => {
                 onDeletePanel(selectedPanel.id);
+                onMenuPreview?.(null);
                 onClose();
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"

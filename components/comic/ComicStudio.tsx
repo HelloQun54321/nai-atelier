@@ -1,3 +1,4 @@
+import type { ComicActionPreview } from '../../services/comic/comicTypes';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import type { LocalGenItem, PromptChain } from '../../types';
@@ -206,6 +207,7 @@ import { ComicBookSpecModal } from './ComicBookSpecModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
 import { ComicBreakoutModal } from './ComicBreakoutDialog';
+import { SplitSquareHorizontal, Undo2 as UndoRedraw } from 'lucide-react';
 import { ComicCanvas } from './ComicCanvas';
 import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
 import { ComicConflictDialog } from './ComicConflictDialog';
@@ -555,7 +557,33 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [draft.dialogueMode, activeTool]);
   const [drawPanelAsOverlay, setDrawPanelAsOverlay] = useState(false);
   const [comicPrefs, setComicPrefs] = useState<ComicStudioPreferences>(() => loadComicPreferences());
-  const [generationPreview, setGenerationPreview] = useState<'page' | { panelId: string } | null>(null);
+  const [hiddenIds, setHiddenIds] = useState(() => new Set<string>());
+  useEffect(() => { setHiddenIds(new Set()); }, [draft.id]);
+  const [lastRedraw, setLastRedraw] = useState<{
+    pageId: string; panelId: string; after: string;
+    before: Pick<ComicPageDraft['aiPage'], 'generatedPageImage' | 'originalGeneratedPageImage' | 'zoneImages'>;
+  }>();
+  const [comparing, setComparing] = useState(false);
+  const recent = lastRedraw && lastRedraw.pageId === draft.id
+    && lastRedraw.after === draft.aiPage.generatedPageImage?.url
+    && draft.panels.some(panel => panel.id === lastRedraw.panelId) ? lastRedraw : undefined;
+  useEffect(() => {
+    if (!recent) { setLastRedraw(undefined); setComparing(false); }
+  }, [recent]);
+  useEffect(() => {
+    if (!comparing) return;
+    const stop = () => setComparing(false);
+    window.addEventListener('blur', stop);
+    return () => window.removeEventListener('blur', stop);
+  }, [comparing]);
+  const canvasDraft = useMemo(() => {
+    if (!hiddenIds.size && !(comparing && recent)) return draft;
+    return { ...draft, aiPage: {
+      ...draft.aiPage, ...(comparing && recent ? recent.before : {}),
+      breakoutLayers: draft.aiPage.breakoutLayers?.filter(layer => !hiddenIds.has(layer.id)),
+    } };
+  }, [draft, hiddenIds, comparing, recent]);
+  const [generationPreview, setGenerationPreview] = useState<ComicActionPreview | null>(null);
   const explicitPanelSelection = useRef<ComicSelection>(null);
   const [selection, setSelection] = useState<ComicSelection>(() => defaultPanelSelection(draft.panels));
   const [inspectorTab, setInspectorTab] = useState<ComicInspectorTab>(() => (
@@ -756,6 +784,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     pageId: string;
     panelId: string;
     layer?: ComicBreakoutLayer;
+    sourceAnchor?: ComicAnchor;
   } | null>(null);
   const [generatingPanelId, setGeneratingPanelId] = useState<string | null>(null);
   const [zoneProgressPrefix, setZoneProgressPrefix] = useState('');
@@ -1319,12 +1348,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       : cur);
   }, [applyDraftChange]);
 
-  const handleOpenBreakout = useCallback((panelId: string, layer?: ComicBreakoutLayer) => {
+  const handleOpenBreakout = useCallback((panelId: string, layer?: ComicBreakoutLayer, sourceAnchor?: ComicAnchor) => {
     if (generationInFlightRef.current) {
       notify(t('生成中…'));
       return;
     }
-    setBreakoutTarget({ pageId: draftRef.current.id, panelId, layer });
+    setBreakoutTarget({ pageId: draftRef.current.id, panelId, layer, sourceAnchor });
   }, [notify]);
 
   const handleDeleteSelection = useCallback(() => {
@@ -2435,7 +2464,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     return estimateV45GenerationCost(params, (info?.tier ?? 3) >= 3, info?.usage?.isNegative === true);
   }, [channelMode, breakoutTarget, draft, selection, novelaiSubscription.info]);
 
-  const handleGenerateBreakout = useCallback(async (subject: Pick<ComicBreakoutLayer, 'prompt' | 'negativePrompt'>) => {
+  const handleGenerateBreakout = useCallback(async (subject: Pick<ComicBreakoutLayer, 'prompt' | 'negativePrompt' | 'excludeAnchorIdsOnRedraw'>) => {
     if (generationInFlightRef.current || !breakoutTarget) return;
     const page = draftRef.current;
     const { pageId, panelId, layer: previous } = breakoutTarget;
@@ -2508,7 +2537,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         historyId: saved.id,
         seed: saved.params?.seed,
       };
-      const created = createComicBreakoutLayer(page, panel, image);
+      const created = { ...createComicBreakoutLayer(page, panel, image), excludeAnchorIdsOnRedraw: subject.excludeAnchorIdsOnRedraw };
       const targetId = previous?.id ?? created.id;
       commitPageUpdate(pageId, current => {
         const layers = current.aiPage.breakoutLayers ?? [];
@@ -2521,6 +2550,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       });
       setBreakoutTarget(null);
       if (draftRef.current.id === pageId && draftRef.current.aiPage.breakoutLayers?.some(item => item.id === targetId)) {
+        setHiddenIds(ids => { const copy = new Set(ids); copy.delete(targetId); return copy; });
         handleSelectWithTab({ kind: 'breakout', id: targetId });
         setMobileInspectorOpen(false);
       }
@@ -3117,6 +3147,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           height: pageHeight,
         };
         commitPageUpdate(originPageId, cur => {
+          if (cur.aiPage.generatedPageImage?.url !== basePageImage.url || !cur.panels.some(p => p.id === panelId)) return cur;
+          if (draftRef.current.id === originPageId) {
+            const { generatedPageImage, originalGeneratedPageImage, zoneImages } = cur.aiPage;
+            setLastRedraw({ pageId: originPageId, panelId, after: nextPageImage.url,
+              before: { generatedPageImage, originalGeneratedPageImage, zoneImages } });
+            setMobileInspectorOpen(false);
+          }
           const next: ComicPageDraft = {
             ...cur,
             aiPage: {
@@ -5444,11 +5481,38 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           ref={canvasWrapRef}
           className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden"
         >
+          {recent && !generatingMode && (
+            <div className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 rounded-xl bg-white p-1 text-xs shadow-md dark:bg-gray-900">
+              <button type="button" className="flex h-9 touch-none select-none items-center gap-1 whitespace-nowrap rounded-lg px-2 hover:bg-gray-100 dark:hover:bg-gray-800"
+                aria-pressed={comparing}
+                onContextMenu={e => e.preventDefault()}
+                onPointerDown={e => {
+                  if (e.button !== 0) return;
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  setComparing(true);
+                }}
+                onPointerUp={() => setComparing(false)} onPointerCancel={() => setComparing(false)}
+                onLostPointerCapture={() => setComparing(false)} onBlur={() => setComparing(false)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') setComparing(false);
+                  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setComparing(true); }
+                }}
+                onKeyUp={() => setComparing(false)}>
+                <SplitSquareHorizontal size={16} />{t('按住对比')}
+              </button>
+              <button type="button" title={t('撤回本次重绘')} aria-label={t('撤回本次重绘')} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
+                onClick={() => applyDraftChange(cur => cur.id === recent.pageId && cur.aiPage.generatedPageImage?.url === recent.after
+                  ? { ...cur, aiPage: { ...cur.aiPage, ...recent.before } } : cur)}>
+                <UndoRedraw size={16} />
+              </button>
+            </div>
+          )}
           <ComicCanvas
-            draft={draft}
+            draft={canvasDraft}
             activeTool={activeTool}
             drawPanelAsOverlay={drawPanelAsOverlay}
             autoAvoidPanels={comicPrefs.autoAvoidPanels}
+            onMenuPreview={setGenerationPreview}
             generationPreview={generatingMode ? null : generationPreview}
             constrainToMargins={comicPrefs.constrainToMargins}
             showMarginGuides={comicPrefs.showMarginGuides}
@@ -5579,6 +5643,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onSetPanelBleed={handleSetPanelBleed}
                   onAddBreakout={handleOpenBreakout}
                   breakoutActions={{
+                    hiddenIds,
+                    onToggleHidden: id => setHiddenIds(ids => {
+                      const next = new Set(ids);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    }),
+                    onCreateFromAnchor: (id, anchor) => handleOpenBreakout(id, undefined, anchor),
                     onChangeBreakout: handleChangeBreakout,
                     onDeleteBreakout: handleDeleteBreakout,
                     onRegenerateBreakout: layer => handleOpenBreakout(layer.homePanelId, layer),
@@ -5719,6 +5791,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       {breakoutDialogOpen && (
         <ComicBreakoutModal
           initial={breakoutTarget.layer}
+          sourceAnchor={breakoutTarget.sourceAnchor}
+          anchors={draft.panels.find(p => p.id === breakoutTarget.panelId)?.anchors}
           panelNumber={draft.panels.findIndex(panel => panel.id === breakoutTarget.panelId) + 1}
           cast={bookCastMembers}
           busy={generatingMode === 'breakout'}

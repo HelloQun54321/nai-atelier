@@ -1,3 +1,4 @@
+import type { ComicActionPreview } from '../../services/comic/comicTypes';
 import React, { useId } from 'react';
 import { isFullPageBleedEdge } from '../../services/comic/comicBleed.mjs';
 import { panelEdges } from '../../services/comic/comicBreakoutRenderer';
@@ -13,14 +14,17 @@ const polygon = (points: ComicPoint[], page: Page) =>
 export function GenerationGuide({ panels, preview, compact, ...page }: Page & {
   compact?: boolean;
   panels: ComicPanel[];
-  preview: 'page' | { panelId: string };
+  preview: ComicActionPreview;
 }) {
   const maskId = useId();
-  const tint = { fill: COMIC_ACCENT_COLOR, fillOpacity: compact ? 0.25 : 0.09, stroke: COMIC_ACCENT_COLOR, strokeWidth: compact ? 3 : 2, vectorEffect: 'non-scaling-stroke' };
+  if (preview !== 'page' && 'breakoutId' in preview) return null;
+  const color = preview !== 'page' && preview.danger ? '#e11d48' : COMIC_ACCENT_COLOR;
+  const tint = { fill: color, fillOpacity: compact ? 0.25 : 0.09, stroke: color, strokeWidth: compact ? 3 : 2, vectorEffect: 'non-scaling-stroke' };
   const { pageW, pageH } = page;
   if (preview === 'page') return <rect width={pageW} height={pageH} {...tint} />;
   const target = panels.find(panel => panel.id === preview.panelId);
   if (!target) return null;
+  if (preview.danger) return <polygon points={polygon(getPanelWorldPoints(target, pageW, pageH), page)} {...tint} />;
   // 与单格重绘的保护范围一致。主格避开其余格，叠框仅避开更高的叠框。
   const protectedPanels = target.inset
     ? panels.slice(panels.indexOf(target) + 1).filter(panel => panel.inset)

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
+  ArrowUpRight,
   ArrowUpToLine,
   BookmarkPlus,
   BookOpen,
@@ -77,6 +78,7 @@ interface ComicInspectorManualPanelTabProps extends ComicPanelActionsProps {
   onDeletePanel: (panelId: string) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
   onRedrawPanel: (panelId: string, strength: number) => void;
+  deletePreviewEvents?: React.DOMAttributes<HTMLButtonElement>;
   redrawPreviewEvents?: React.DOMAttributes<HTMLButtonElement>;
   onClearPreview: () => void;
   onUploadPageImage: (file: File) => void;
@@ -114,6 +116,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onDeletePanel,
   onBringPanelOrder,
   onRedrawPanel,
+  deletePreviewEvents,
   redrawPreviewEvents,
   onClearPreview,
   onUploadPageImage,
@@ -730,6 +733,12 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                           </span>
                         )}
                       </button>
+                      {anchor.kind === 'character' && breakoutActions?.onCreateFromAnchor && (
+                        <ComicMiniIconButton label={t('以此角色添加破格前景')} onClick={e => {
+                          e.stopPropagation();
+                          breakoutActions.onCreateFromAnchor?.(activePanel.id, anchor);
+                        }}><ArrowUpRight /></ComicMiniIconButton>
+                      )}
                       <ComicMiniIconButton
                         label={t('删除定位点 {0}：{1}', [idx + 1, anchorLabel])}
                         danger
@@ -963,6 +972,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           <button
             type="button"
             className={`${TOOLBAR_MENU_CLASS} text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30`}
+            {...deletePreviewEvents}
             onClick={() => { setPanelMenuOpen(false); onDeletePanel(activePanel.id); }}
           >
             <Trash2 aria-hidden="true" />

@@ -218,7 +218,9 @@ export const buildComicPanelInpaintRequest = (
   const dialogueMode: ComicDialogueMode = page.dialogueMode === 'ai-bubble' ? 'ai-bubble' : 'clean-vector';
   const warnings: string[] = [];
 
-  const panelAnchors = panel.anchors || [];
+  const excluded = new Set(page.aiPage?.breakoutLayers?.flatMap(layer =>
+    layer.homePanelId === panel.id && layer.visible !== false ? layer.excludeAnchorIdsOnRedraw ?? [] : []));
+  const panelAnchors = (panel.anchors || []).filter(anchor => anchor.kind !== 'character' || !excluded.has(anchor.id));
   const enabledAnchors = panelAnchors.filter(anchor => anchor.enabled);
   const hasCharacter = enabledAnchors.some(anchor => anchor.kind === 'character');
 

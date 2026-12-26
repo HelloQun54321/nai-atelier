@@ -524,6 +524,23 @@ describe('comicInpaintEngine 原生整页单格重绘', () => {
     expect(target.spec.points.flat().every(x => x >= 0 && x <= 1)).toBe(true);
   });
 
+  it('破格角色只在所属格重绘时排除，保留原始定位点', () => {
+    const page = createInitialComicDraft();
+    const panel = makePanel('p1', { x: 0, y: 0, width: 1, height: 1 }, {
+      anchors: ['a', 'b'].map(id => makeAnchor({ id, label: id, kind: 'character', prompt: id })),
+    });
+    page.panels = [panel];
+    page.aiPage.generatedPageImage = { url: '/base.png', width: 832, height: 1216 };
+    page.aiPage.breakoutLayers = [{
+      id: 'f', homePanelId: panel.id, imageUrl: '/f.png', x: 0, y: 0, scale: 1, rotation: 0,
+      prompt: 'a', rimMode: 'smart', rimWidthPx: 2, excludeAnchorIdsOnRedraw: ['a'],
+    }];
+    const ids = () => buildComicPanelInpaintRequest(page, panel, { runtime: makeV5Runtime() }).params.characters?.map(c => c.id);
+    expect(ids()).toEqual(['b']);
+    page.aiPage.breakoutLayers[0].homePanelId = 'p2';
+    expect(ids()).toEqual(['a', 'b']);
+  });
+
   it('buildComicPanelInpaintRequest 使用原生成品尺寸及整页坐标，禁用参考且无防裂词', () => {
     const page = createInitialComicDraft();
     const panel = makePanel('p1', { x: 0.2, y: 0.3, width: 0.4, height: 0.2 }, {
