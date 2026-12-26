@@ -185,3 +185,16 @@ test('相邻格共边保持原有一条单框，主格重绘不能覆盖更高�
   assert.equal(gray(out, 239, 170), 254);
   assert.equal(gray(out, 240, 170), 177);
 });
+
+test('连续回贴直格和斜格时内部纹理保持原坐标', async () => {
+  const base = image((x, y) => (x * 7 + y * 13) % 256);
+  for (const points of [quad(64, 64, 448, 448), [[64, 64], [448, 64], [320, 448], [64, 448]]]) {
+    const spec = { ...full(panel(points)), mode: 'single-panel-patch' };
+    let out = base;
+    for (let i = 0; i < 3; i++) out = await render(out, spec, out);
+    for (let y = 70; y < 440; y++) {
+      const row = y * size * 4;
+      assert.deepEqual(out.subarray(row + 280, row + 1240), base.subarray(row + 280, row + 1240));
+    }
+  }
+});

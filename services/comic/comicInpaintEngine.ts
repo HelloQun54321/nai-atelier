@@ -447,18 +447,21 @@ export const prepareComicPanelInpaintEdit = async (
     bitmap.close();
   }
 
-  // 对称描边只保留外半边，微调时格内连边缘笔触都保留。
-  ctx.save();
-  tracePolygon(ctx, target.pts);
-  ctx.rect(0, 0, width, height);
-  ctx.clip('evenodd');
-  strokeInfillFrame(ctx, target, guideColor, params.guideOutPx * 2);
-  ctx.restore();
+  // 普通白底微调沿用原图的框线。清空时仅保留细引导，避免在邻格一侧再铺黑带。
+  const fineGuide = !isFlashback && !target.spec.inset && target.spec.borderWidth > 0;
+  if (!fineGuide) {
+    ctx.save();
+    tracePolygon(ctx, target.pts);
+    ctx.rect(0, 0, width, height);
+    ctx.clip('evenodd');
+    strokeInfillFrame(ctx, target, guideColor, params.guideOutPx * 2);
+    ctx.restore();
+  }
   if (clearInterior) {
     tracePolygon(ctx, target.pts);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
-    strokeInfillFrame(ctx, target, guideColor, params.seamWidth * 2);
+    strokeInfillFrame(ctx, target, guideColor, fineGuide ? 2 : params.seamWidth * 2);
   }
 
   tracePolygon(maskCtx, target.pts);

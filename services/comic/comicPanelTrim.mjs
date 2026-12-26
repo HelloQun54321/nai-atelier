@@ -157,6 +157,7 @@ function planPanel(panel, spec, image) {
     y: ys.reduce((a, b) => a + b) / points.length,
   };
   const normalized = p => ({ x: p.x / width, y: p.y / height });
+  const trim = spec.mode !== 'single-panel-patch' && panel.borderWidth > 0;
   const edges = [];
   for (const [i, a] of points.entries()) {
     const b = points[(i + 1) % points.length];
@@ -167,7 +168,7 @@ function planPanel(panel, spec, image) {
       { left: p.x, right: width - p.x, top: p.y, bottom: height - p.y }[side] <= 1.5
     ));
     const edge = { a, b, dx, dy, nx: -dy / len, ny: dx / len, bleed, crop: 0 };
-    if (!bleed && panel.borderWidth > 0) {
+    if (!bleed && trim) {
       const band = scanBand(edge, image, spec.isFlashback, spec.maxCliffScanPx);
       const base = Math.abs(dx) > 2 && Math.abs(dy) > 2 ? spec.slantedCropPx ?? 10.5 : spec.axisCropPx ?? 6.5;
       edge.crop = Math.max(0, Math.min(Math.max(base, band ? band + 2 : 0), 34, distance(edge, center) * 0.22));
@@ -177,7 +178,7 @@ function planPanel(panel, spec, image) {
   const framed = panel.borderWidth > 0;
   return {
     destination,
-    source: framed ? safeSource(destination, edges, center) : destination,
+    source: trim ? safeSource(destination, edges, center) : destination,
     polygon: path(points),
     frame: framed ? edges.filter(e => !e.bleed).map(({ a, b }) => `M${a.x} ${a.y}L${b.x} ${b.y}`).join('') : '',
     borderColor: panel.borderColor ?? (spec.isFlashback ? '#ffffff' : '#0a0a0a'),
