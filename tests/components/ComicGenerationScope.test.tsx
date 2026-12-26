@@ -76,11 +76,19 @@ describe('漫画生成范围', () => {
     expect(onRedrawPanel).toHaveBeenCalledTimes(1);
   });
 
-  it('六格预告两次生成，单格和没有分开的普通页保持原标签', () => {
+  it('普通六格一次生成，定位点超限拆页才预告两次', () => {
     const props = setupPage();
     const draft = createInitialComicDraft('grid-six');
     draft.globalBasePrompt = 'ink';
     const { rerender } = render(<ComicInspector {...props} draft={draft} />);
+    expect(button('生成整页')).toBeTruthy();
+    draft.panels = draft.panels.map(p => ({
+      ...p, anchors: Array.from({ length: 3 }, (_, i) => ({
+        id: p.id + '-' + i, kind: 'character' as const, label: '角色', prompt: 'hero',
+        negativePrompt: '', enabled: true, x: 0.2 + i * 0.3, y: 0.5,
+      })),
+    }));
+    rerender(<ComicInspector {...props} draft={{ ...draft }} />);
     fireEvent.click(button('生成整页 · 2 次'));
     expect(props.onGeneratePage).toHaveBeenCalledTimes(1);
     draft.aiPage.generatedPageImage = { url: '/p.png', width: draft.width, height: draft.height };

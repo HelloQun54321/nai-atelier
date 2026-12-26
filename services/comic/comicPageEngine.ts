@@ -340,13 +340,12 @@ export const planComicPageZones = (page: ComicPageDraft): ComicPagePlan => {
   const totalPanels = sortedPanels.length;
 
   const isLandscape = page.width > page.height;
-  const maxSinglePanels = isLandscape ? 6 : 5;
-  const exceedSweetSpot = totalPanels > maxSinglePanels || totalActiveAnchors > COMIC_ANCHOR_SOFT_LIMIT;
+  const exceedsAnchorLimit = totalActiveAnchors > COMIC_ANCHOR_SOFT_LIMIT;
 
   let effectiveSplit: 'single' | 'dual-vertical' | 'dual-horizontal' = 'single';
   let autoSplitTriggered = false;
   let splitRatio = 0.5;
-  if (exceedSweetSpot && totalPanels > 1) {
+  if (exceedsAnchorLimit && totalPanels > 1) {
     const candidate = findCleanSplitRatio(guidePanels, isLandscape ? 'horizontal' : 'vertical');
     if (candidate !== undefined) {
       effectiveSplit = isLandscape ? 'dual-horizontal' : 'dual-vertical';

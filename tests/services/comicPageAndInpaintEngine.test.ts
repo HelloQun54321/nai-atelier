@@ -140,7 +140,7 @@ describe('comicPageEngine 整页映射与通道决策', () => {
 });
 
 describe('comicPageEngine 整页分区规划与请求编译', () => {
-  it('planComicPageZones 在 1–5 格且 ≤12 槽时单区整页，超 5 格或超 12 槽自动拆双区', () => {
+  it('planComicPageZones 仅在超过 12 槽且有格缝时拆区', () => {
     const fivePanels = makeStackedPanels(5);
     const anchorCounts = [3, 3, 2, 2, 2];
     fivePanels.forEach((panel, index) => {
@@ -161,11 +161,12 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
     expect(single.zones[0].panelIds).toEqual(fivePanels.map(panel => panel.id));
     expect(single.zones[0].guardLevel).toBe('ok');
 
-    const splitByPanels = planComicPageZones(makeDraftWithPanels(makeStackedPanels(6)));
-    expect(splitByPanels.totalPanels).toBe(6);
-    expect(splitByPanels.effectiveSplit).toBe('dual-vertical');
-    expect(splitByPanels.autoSplitTriggered).toBe(true);
-    expect(splitByPanels.zones).toHaveLength(2);
+    for (const count of [6, 8]) {
+      const draft = makeDraftWithPanels(makeStackedPanels(count));
+      expect(planComicPageZones(draft).zones).toHaveLength(1);
+      draft.panels.forEach(p => { p.points = p.points.map(({ x, y }) => ({ x: y, y: x })); });
+      expect(planComicPageZones({ ...draft, width: 1216, height: 832 }).zones).toHaveLength(1);
+    }
 
     const threePanels = makeStackedPanels(3);
     threePanels.forEach((panel, index) => {
@@ -188,6 +189,11 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
     const panels = Array.from({ length: 6 }, (_, i) => makePanel(String(i), {
       x: (i % 3) / 3, y: i < 3 ? 0 : 0.49, width: 1 / 3, height: 0.51,
     }));
+    panels.forEach(p => {
+      p.anchors = Array.from({ length: 3 }, (_, i) => makeAnchor({
+        id: p.id + '-' + i, kind: 'character', prompt: 'hero', x: 0.2 + i * 0.3, y: 0.5,
+      }));
+    });
     const draft = makeDraftWithPanels(panels);
     expect(planComicPageZones(draft).effectiveSplit).toBe('single');
     for (const p of panels.slice(0, 3)) {

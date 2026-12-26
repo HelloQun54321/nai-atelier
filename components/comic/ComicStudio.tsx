@@ -2720,7 +2720,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }
 
         if (plan.autoSplitTriggered) {
-          notify(`当前页面分镜或定位点较多，已自动拆分为 ${plan.zones.length} 区生成并无缝拼合`, 'success');
+          notify(`定位点较多，分 ${plan.zones.length} 次生成`, 'success');
         }
         const firstWarning = compiledZones.find(item => item.compiled.warnings.length > 0)?.compiled.warnings[0];
         if (firstWarning) notify(firstWarning);
