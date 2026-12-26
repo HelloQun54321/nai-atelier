@@ -56,7 +56,8 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
   const [value, setValue] = useState(String(count));
   const [intervalValue, setIntervalValue] = useState(intervalSeconds.toFixed(1));
   const [open, setOpen] = useState(false);
-  const [mobile, setMobile] = useState(() => window.innerWidth < 768);
+  const mobileWidth = layout === 'dock' ? 1024 : 768;
+  const [mobile, setMobile] = useState(() => window.innerWidth < mobileWidth);
   const anchorRef = useRef<HTMLDivElement>(null);
   const intervalInputRef = useRef<HTMLInputElement>(null);
   const close = React.useCallback(() => setOpen(false), []);
@@ -68,9 +69,9 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
   useEffect(() => { setValue(String(count)); }, [count]);
   useEffect(() => { if (!intervalPending) setIntervalValue(intervalSeconds.toFixed(1)); }, [intervalSeconds, intervalPending]);
   useEffect(() => {
-    const resize = () => { const next = window.innerWidth < 768; if (next !== mobile) { setMobile(next); setOpen(false); } };
+    const resize = () => { const next = window.innerWidth < mobileWidth; if (next !== mobile) { setMobile(next); setOpen(false); } };
     window.addEventListener('resize', resize); return () => window.removeEventListener('resize', resize);
-  }, [mobile]);
+  }, [mobile, mobileWidth]);
   const waiting = queued.filter(task => task.progress.current < task.progress.total);
   const saving = generationState === 'saving';
   const occupied = Boolean(busy || saving || generationState === 'preparing' || generationState === 'generating' || (queueState && queueState.total > queueState.completed)
@@ -339,6 +340,6 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       </ToolbarButton>}
       {showQueueStatus && <CloudQueueButton generationProgress={generationProgress} />}
     </div>}
-    {open && hasMenuContent && (mobile || dock ? <ImagePreviewPortal><MobileBottomSheet open title={t("生成选项")} onClose={close}>{panel}</MobileBottomSheet></ImagePreviewPortal> : <AnchoredToolbarPopover anchorRef={anchorRef} title={t("生成选项")} above compact initialFocus="container" width={280} onClose={close}>{panel}</AnchoredToolbarPopover>)}
+    {open && hasMenuContent && (mobile || dock ? <ImagePreviewPortal><MobileBottomSheet open allowWide={dock} title={t("生成选项")} onClose={close}>{panel}</MobileBottomSheet></ImagePreviewPortal> : <AnchoredToolbarPopover anchorRef={anchorRef} title={t("生成选项")} above compact initialFocus="container" width={280} onClose={close}>{panel}</AnchoredToolbarPopover>)}
   </div>;
 };

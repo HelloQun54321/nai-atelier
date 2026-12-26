@@ -47,7 +47,7 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   }, [open, apiKey]);
   useEffect(() => {
     if (!open) return;
-    const desktop = window.matchMedia('(min-width: 768px)');
+    const desktop = window.matchMedia(variant === 'dock' ? '(min-width: 1024px)' : '(min-width: 768px)');
     const closeOnDesktop = () => { if (desktop.matches) setOpen(false); };
     desktop.addEventListener('change', closeOnDesktop);
     const closeOnEscape = (event: KeyboardEvent) => {
@@ -58,7 +58,7 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
       desktop.removeEventListener('change', closeOnDesktop);
       window.removeEventListener('keydown', closeOnEscape);
     };
-  }, [open]);
+  }, [open, variant]);
 
   const { info, usage, loading, error, fetchedAt } = subscription;
   const gateway = info?.source === 'gateway';
@@ -110,7 +110,7 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   if (isPerUseChannel) return null;
   const AccountIcon = budget.loading || loading ? LoaderCircle : Gem;
   const sheet = <ImagePreviewPortal>
-    <MobileBottomSheet open={open} title={t("账户资源")} onClose={() => setOpen(false)} footer={<button type="button" onClick={openSettings} className="mobile-touch w-full rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-4 text-sm font-semibold text-white">{t("账户设置")}</button>}>
+    <MobileBottomSheet open={open} allowWide={variant === 'dock'} title={t("账户资源")} onClose={() => setOpen(false)} footer={<button type="button" onClick={openSettings} className="mobile-touch w-full rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-4 text-sm font-semibold text-white">{t("账户设置")}</button>}>
       <div ref={contentRef} className="mx-auto w-full max-w-sm">
         <p className="mb-3 text-sm font-semibold text-gray-800 dark:text-gray-100">{!apiKey ? t("未配置 Key") : keyName?.key === apiKey ? keyName.name : t("当前 Key")}</p>
         <div className="space-y-3">
