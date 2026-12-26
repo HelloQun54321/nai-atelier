@@ -191,7 +191,7 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
     }));
     panels.forEach(p => {
       p.anchors = Array.from({ length: 3 }, (_, i) => makeAnchor({
-        id: p.id + '-' + i, kind: 'character', prompt: 'hero', x: 0.2 + i * 0.3, y: 0.5,
+        id: p.id + '-' + i, kind: 'character', label: '角色', prompt: 'hero', x: 0.2 + i * 0.3, y: 0.5,
       }));
     });
     const draft = makeDraftWithPanels(panels);
