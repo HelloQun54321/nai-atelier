@@ -1,4 +1,4 @@
-import type { CharacterReferenceSelection, NAIParams } from '../../types';
+import type { NAIParams } from '../../types';
 import type { NaiNoiseSchedule } from '../naiNoiseSchedule';
 
 export type ComicV5ModelId =
@@ -34,8 +34,6 @@ export interface ComicBookCastMember {
   prompt: string;
   /** 角色专属负面词（可选） */
   negativePrompt?: string;
-  /** 可选精准参考资产快照（显式装配到页面时才启用，新建页永不静默继承） */
-  reference?: CharacterReferenceSelection;
 }
 
 /** 单部漫画作品的原稿规格（新建作品时确定，后续可在作品规格中调整并沿用到新建页）。 */
@@ -436,6 +434,8 @@ export interface ComicAiGuidePanel {
   inset?: boolean;
   /** 无框区域：手动与 AI 锁框底图均不描黑边框，仅留格缝与构图区。 */
   borderless?: boolean;
+  borderWidth?: number;
+  borderColor?: string;
   /** 格内预埋半透明放射速度线（#5c606b, opacity 0.55）。 */
   speedlines?: boolean;
   /** 可选格内自定义氛围底色；缺省使用中性灰 #b6b9c0（黑底回忆杀用 #6d7380）。 */
@@ -574,7 +574,7 @@ export interface ComicAgentGeneratePageResult {
   bookId?: string;
   pageNumber?: number;
   layoutLockMode?: ComicAiLayoutLockMode;
-  operation?: 'inpaint' | 'image-to-image' | 'text-to-image';
+  operation?: 'inpaint' | 'text-to-image';
   zoneCount?: number;
   estimatedCost?: number;
   historyId?: string;

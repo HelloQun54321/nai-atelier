@@ -218,9 +218,26 @@ describe('编辑描述符', () => {
     expect(parameters.mask).toBe(PNG_DATA_URL.split(',')[1]);
     expect(operation === 'image-to-image' ? parameters.strength : parameters.inpaintImg2ImgStrength).toBe(0.7);
     expect(descriptor.editMask).toBe(PNG_DATA_URL);
-    expect(descriptor.composition?.originalImage.startsWith('data:image/png;base64,')).toBe(true);
-    expect(descriptor.composition?.compositeMask.startsWith('data:image/png;base64,')).toBe(true);
+    expect(descriptor.composition?.originalImage?.startsWith('data:image/png;base64,')).toBe(true);
+    expect(descriptor.composition?.compositeMask?.startsWith('data:image/png;base64,')).toBe(true);
     expect(descriptor.composition && 'focusedGeometry' in descriptor.composition).toBe(false);
+  });
+
+  it('漫画裁切参数只传本地合成，单格保留原页且不重复传图', async () => {
+    const panelTrimComposition: NonNullable<PreparedImageEdit['panelTrimComposition']> = {
+      mode: 'single-panel-patch', basePageImage: PNG_DATA_URL, gutterColor: '#ffffff',
+      panels: [{ id: 'p', borderWidth: 2, points: [[0, 0], [1, 0], [0, 1]] }],
+    };
+    const descriptor = await buildGenerationJobDescriptor({
+      operation: 'inpaint', prompt: 'scene', negative: '', history: {}, approvedCost: 0,
+      params: { ...baseParams(), model: 'nai-diffusion-5-full' },
+      edit: { image: PNG_DATA_URL, mask: PNG_DATA_URL, strength: 0.88, noise: 0 },
+    }, prepared({ panelTrimComposition }));
+    expect(descriptor.composition).toEqual({ panelTrimComposition });
+    expect(descriptor.payload.action).toBe('infill');
+    expect(readParameters(descriptor).inpaintImg2ImgStrength).toBe(0.88);
+    expect(JSON.stringify(descriptor.payload)).not.toContain('panelTrimComposition');
+    expect(JSON.stringify(descriptor.history)).not.toContain('basePageImage');
   });
 
   it('固定 seed 同时发送 seed 与 seed-1 的噪声种子，forceEmptySeed 可强制随机', async () => {

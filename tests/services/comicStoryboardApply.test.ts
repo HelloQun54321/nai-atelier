@@ -10,7 +10,6 @@ const castMembers: ComicBookCastMember[] = [
     prompt: '1girl, silver hair',
     negativePrompt: 'bad hands',
     characterChainId: 'chain-1',
-    reference: { assetId: 'asset-1', type: 'character_style', strength: 1, fidelity: 1 },
   },
 ];
 

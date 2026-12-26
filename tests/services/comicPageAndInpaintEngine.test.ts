@@ -6,7 +6,12 @@ import {
   planComicPageZones,
   resolveComicPageOperation,
 } from '../../services/comic/comicPageEngine';
-import { buildComicPanelInpaintRequest } from '../../services/comic/comicInpaintEngine';
+import { buildComicPanelInpaintRequest, planComicPanelInpaint } from '../../services/comic/comicInpaintEngine';
+import {
+  filterComicStyleReferences,
+  resolveComicGenerationReferences,
+} from '../../services/comic/comicReferences';
+import { buildNaiGenerationPayload } from '../../services/naiPayload';
 import { collectComicBookImageRefs, createComicBook } from '../../services/comic/comicBookshelf';
 import { createInitialComicDraft, pointInPolygon, rectToPolygon } from '../../services/comic/comicGeometry';
 import {
@@ -15,6 +20,7 @@ import {
 } from '../../services/comic/comicLayoutTemplateRenderer';
 import {
   COMIC_BUBBLE_NO_PERSON_NEGATIVE_TAGS,
+  COMIC_INFILL_BORDER_SUPPRESSION_NEGATIVE_TAGS,
   COMIC_EMPTY_BUBBLE_CAPTION,
   COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
   COMIC_TEXT_BUBBLE_CAPTION,
@@ -94,7 +100,9 @@ const makeV5Runtime = (overrides: Partial<NaiModelRuntimeCapability> = {}): NaiR
 
 const makePreciseRefs = () => ({
   enabled: true,
-  slots: [{ assetId: 'ref-1', type: 'character' as const, strength: 1, fidelity: 1 }],
+  slots: (['character', 'style', 'costume', 'character_style', 'delta'] as const).map(type => ({
+    assetId: 'ref-' + type, type, strength: 0.75, fidelity: 0.55,
+  })),
 });
 
 describe('comicPageEngine 整页映射与通道决策', () => {
@@ -121,36 +129,12 @@ describe('comicPageEngine 整页映射与通道决策', () => {
     expect(clamped.y).toBeLessThanOrEqual(0.98);
   });
 
-  it('resolveComicPageOperation 按锁框与精准参考能力选择 inpaint / image-to-image / text-to-image', () => {
-    const locked = createInitialComicDraft();
-    const defaultResolved = resolveComicPageOperation(locked, makeV5Runtime());
-    expect(defaultResolved.operation).toBe('inpaint');
-    expect(defaultResolved.lockConfig.enabled).toBe(true);
-    expect(defaultResolved.usedImg2ImgRefFallback).toBe(false);
-
-    const unlocked = createInitialComicDraft();
-    unlocked.aiPage.layoutLockMode = 'txt2img';
-    const freeResolved = resolveComicPageOperation(unlocked, makeV5Runtime());
-    expect(freeResolved.operation).toBe('text-to-image');
-    expect(freeResolved.lockConfig.enabled).toBe(false);
-
-    const withRefs = createInitialComicDraft();
-    withRefs.characterReferences = makePreciseRefs();
-    const fallback = resolveComicPageOperation(
-      withRefs,
-      makeV5Runtime({ supportsCharacterReferenceInpainting: false }),
-    );
-    expect(fallback.operation).toBe('image-to-image');
-    expect(fallback.usedImg2ImgRefFallback).toBe(true);
-    expect(fallback.lockConfig.enabled).toBe(true);
-    expect(fallback.img2ImgStrength).toBe(0.85);
-
-    const supported = resolveComicPageOperation(
-      withRefs,
-      makeV5Runtime({ supportsCharacterReferenceInpainting: true }),
-    );
-    expect(supported.operation).toBe('inpaint');
-    expect(supported.usedImg2ImgRefFallback).toBe(false);
+  it('精准参考不会改变锁框与自由排版的生成通道', () => {
+    const page = createInitialComicDraft();
+    page.characterReferences = makePreciseRefs();
+    expect(resolveComicPageOperation(page)).toMatchObject({ operation: 'inpaint', lockConfig: { enabled: true } });
+    page.aiPage.layoutLockMode = 'txt2img';
+    expect(resolveComicPageOperation(page)).toMatchObject({ operation: 'text-to-image', lockConfig: { enabled: false } });
   });
 });
 
@@ -197,6 +181,22 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
     expect(splitBySlots.effectiveSplit).toBe('dual-vertical');
     expect(splitBySlots.autoSplitTriggered).toBe(true);
     expect(splitBySlots.zones).toHaveLength(2);
+  });
+
+  it('仅在真实空隙中线拆分，不把相交不到 1.5% 的分镜切出细片', () => {
+    const panels = Array.from({ length: 6 }, (_, i) => makePanel(String(i), {
+      x: (i % 3) / 3, y: i < 3 ? 0 : 0.49, width: 1 / 3, height: 0.51,
+    }));
+    const draft = makeDraftWithPanels(panels);
+    expect(planComicPageZones(draft).effectiveSplit).toBe('single');
+    for (const p of panels.slice(0, 3)) {
+      p.points = p.points.map(pt => ({ x: pt.x, y: pt.y > 0 ? 0.478 : 0 }));
+    }
+    const plan = planComicPageZones(draft);
+    expect(plan.effectiveSplit).toBe('dual-vertical');
+    expect(plan.splitRatio).toBeCloseTo(0.484, 6);
+    expect(plan.zones[0].panelIds).toEqual(['0', '1', '2']);
+    expect(plan.zones[1].panelIds).toEqual(['3', '4', '5']);
   });
 
   it('planComicPageZones 为格内提示词补隐式场景点，并合并同格 no humans 防幽灵克隆', () => {
@@ -276,7 +276,7 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
       { runtime: makeV5Runtime() },
     );
     expect(cleanRequest.prompt).not.toContain('single panel, continuous scene');
-    expect(cleanRequest.negative).not.toMatch(/\b(?:comic|2koma|4koma|manga panels|panel border)\b/i);
+    expect(cleanRequest.negative).not.toMatch(/(?:^|, )(?:comic|2koma|4koma|manga panels)(?:,|$)/i);
     expect(cleanRequest.params.characters?.map(character => character.id)).toEqual(['char-1']);
 
     const aiDraft = makeDraftWithPanels([{ ...panel, anchors: panel.anchors.map(anchor => ({ ...anchor })) }]);
@@ -291,7 +291,7 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
       { runtime: makeV5Runtime() },
     );
     expect(aiRequest.prompt).not.toContain('single panel, continuous scene');
-    expect(aiRequest.negative).not.toMatch(/\b(?:comic|2koma|4koma|manga panels|panel border)\b/i);
+    expect(aiRequest.negative).not.toMatch(/(?:^|, )(?:comic|2koma|4koma|manga panels)(?:,|$)/i);
     const bubble = aiRequest.params.characters?.find(character => character.id === 'bubble-1');
     expect(bubble).toBeTruthy();
     expect(bubble?.prompt.endsWith('Text: HELLO')).toBe(true);
@@ -397,22 +397,134 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
     expect(compiled.params.ucPresetId).toBe('heavy');
   });
 
-  it('buildComicPageZoneRequest 在 V5 精准参考回退图生图时保留参考并标记 usedImg2ImgRefFallback', () => {
+  it.each([true, false])('局部重绘能力标志=%s，锁框和单格都不送参考，自由排版仅送画风', supported => {
     const draft = createInitialComicDraft();
     draft.characterReferences = makePreciseRefs();
-    draft.globalBasePrompt = 'artist:test';
-    const plan = planComicPageZones(draft);
-    const compiled = buildComicPageZoneRequest(draft, plan.zones[0], plan.zones.length, {
-      runtime: makeV5Runtime({ supportsCharacterReferenceInpainting: false }),
-    });
-    expect(compiled.operation).toBe('image-to-image');
-    expect(compiled.usedImg2ImgRefFallback).toBe(true);
-    expect(compiled.params.characterReferences).toEqual(draft.characterReferences);
+    const runtime = makeV5Runtime({ supportsCharacterReferenceInpainting: supported });
+    const zone = planComicPageZones(draft).zones[0];
+    const locked = buildComicPageZoneRequest(draft, zone, 1, { runtime });
+    expect(locked.operation).toBe('inpaint');
+    expect(locked.params.characterReferences).toBeUndefined();
+    expect(resolveComicGenerationReferences(draft, { runtime })).toBeUndefined();
+    draft.aiPage.layoutLockMode = 'txt2img';
+    expect(resolveComicGenerationReferences(draft, { runtime, inpainting: true })).toBeUndefined();
+    expect(buildComicPanelInpaintRequest(draft, draft.panels[0], { runtime }).params.characterReferences).toBeUndefined();
+    const unlocked = buildComicPageZoneRequest(draft, zone, 1, { runtime });
+    expect(unlocked.operation).toBe('text-to-image');
+    expect(unlocked.params.characterReferences).toEqual({ enabled: true, slots: [makePreciseRefs().slots[1]] });
+    expect(draft.characterReferences).toEqual(makePreciseRefs());
+  });
+
+  it('无画风、未启用或模型不支持时不携带参考，关闭时保留所选画风', () => {
+    const draft = createInitialComicDraft();
+    draft.aiPage.layoutLockMode = 'txt2img';
+    const refs = makePreciseRefs();
+    draft.characterReferences = refs;
+    expect(resolveComicGenerationReferences(draft, {
+      runtime: makeV5Runtime({ supportsCharacterReferences: false }),
+    })).toBeUndefined();
+    refs.enabled = false;
+    expect(filterComicStyleReferences(refs)).toEqual({ enabled: false, slots: [refs.slots[1]] });
+    expect(resolveComicGenerationReferences(draft, { runtime: makeV5Runtime() })).toBeUndefined();
+    refs.enabled = true;
+    refs.slots = refs.slots.filter(s => s.type !== 'style');
+    expect(filterComicStyleReferences(refs)).toBeUndefined();
+    expect(resolveComicGenerationReferences(draft, { runtime: makeV5Runtime() })).toBeUndefined();
+  });
+
+  it('黑白默认使用轻度负面，锁框和重绘仅补齐一次边框抑制词，自由排版不补', () => {
+    const draft = createInitialComicDraft();
+    draft.colorMode = 'monochrome';
+    draft.globalNegativePrompt = 'Bad anatomy, FRAME, white border, screentone, halftone';
+    const panel = draft.panels[0];
+    panel.negativePrompt = 'frame, black border, white border';
+    const zone = planComicPageZones(draft).zones[0];
+    for (const compiled of [buildComicPageZoneRequest(draft, zone, 1), buildComicPanelInpaintRequest(draft, panel)]) {
+      expect(compiled.params.ucPresetId).toBe('light');
+      expect(compiled.negative).toContain('Bad anatomy');
+      expect(compiled.negative).not.toMatch(/screentone|halftone/);
+      const tags = compiled.negative.toLowerCase().split(', ');
+      for (const tag of COMIC_INFILL_BORDER_SUPPRESSION_NEGATIVE_TAGS.split(', ')) {
+        expect(tags.filter(t => t === tag)).toHaveLength(1);
+      }
+    }
+    draft.aiPage.layoutLockMode = 'txt2img';
+    const free = buildComicPageZoneRequest(draft, zone, 1);
+    expect(free.negative).not.toContain('thick border');
+    expect(free.negative).toContain('white border');
+  });
+
+  it('整页与单格均按每泡一个坐标槽直出台词，保留断行并移除外层引号', () => {
+    const draft = createInitialComicDraft();
+    draft.dialogueMode = 'ai-bubble';
+    const panel = draft.panels[0];
+    panel.anchors = [
+      makeAnchor({ id: 'a', kind: 'bubble', label: 'A', x: 0.25, bubbleText: '"今晚的\r\n月亮真美"' }),
+      makeAnchor({ id: 'b', kind: 'bubble', label: 'B', x: 0.75, bubbleText: '“你说“真的”\n吗？”' }),
+    ];
+    const zone = planComicPageZones(draft).zones[0];
+    for (const compiled of [buildComicPageZoneRequest(draft, zone, 1), buildComicPanelInpaintRequest(draft, panel)]) {
+      const payload = buildNaiGenerationPayload(compiled.prompt, compiled.negative, compiled.params);
+      expect(compiled.prompt).not.toMatch(/今晚|真的|Text:/);
+      const v4 = payload.parameters.v4_prompt as {
+        caption: { char_captions: { char_caption: string; centers: { x: number }[] }[] };
+      };
+      const slots = v4.caption.char_captions;
+      expect(slots).toHaveLength(2);
+      expect(slots[0].char_caption).toMatch(/Text: 今晚的\n月亮真美$/);
+      expect(slots[1].char_caption).toMatch(/Text: 你说“真的”\n吗？$/);
+      expect(slots[0].centers[0].x).toBeLessThan(slots[1].centers[0].x);
+    }
   });
 });
 
-describe('comicInpaintEngine 单格逆向像素锁重绘', () => {
-  it('buildComicPanelInpaintRequest 使用整页坐标、12% 外扩 focusedRect、跳过 V5 精准参考且无防裂词', () => {
+describe('comicInpaintEngine 原生整页单格重绘', () => {
+  it.each([0, 0.15, 0.78, 0.979, 0.98, 1])('强度 %s 保持连续，只有达到 0.98 才清空原图', strength => {
+    const page = createInitialComicDraft();
+    const panel = makePanel('p1', { x: 0, y: 0.25, width: 1, height: 0.5 }, { borderWidth: 2 });
+    expect(buildComicPanelInpaintRequest(page, panel, { strength }).strength).toBe(strength);
+    const input = { baseWidth: 1600, baseHeight: 1200, pageWidth: 800, pageHeight: 1200, panel, panels: [panel], strength };
+    const plan = planComicPanelInpaint({ ...input, isFlashback: false });
+    expect(plan.clearInterior).toBe(strength >= 0.98);
+    expect(plan.guideColor).toBe('#0a0a0a');
+    expect(plan.params).toMatchObject({ guideOutPx: 8, seamWidth: 2, maskExpandPx: 2.5, covThreshold: 0.24 });
+    expect(plan.target.spec).toMatchObject({
+      id: 'p1',
+      points: [[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]],
+      pageBleedEdges: { left: true, right: true, top: false, bottom: false },
+      borderWidth: 2,
+    });
+    const flashback = planComicPanelInpaint({ ...input, isFlashback: true });
+    expect(flashback.guideColor).toBe('#ffffff');
+    expect(flashback.target.spec.borderColor).toBe('#ffffff');
+  });
+
+  it('重绘主格保护相接邻格和叠框，重绘叠框仅保护位于其上的叠框', () => {
+    const base = makePanel('base', { x: 0, y: 0, width: 0.5, height: 1 });
+    const neighbour = makePanel('neighbour', { x: 0.5, y: 0, width: 0.5, height: 1 });
+    const inset = makePanel('inset', { x: 0.2, y: 0.25, width: 0.45, height: 0.5 }, { inset: true, zIndex: 2 });
+    const top = { ...inset, id: 'top', zIndex: 3 };
+    const panels = [base, neighbour, top, inset];
+    const getProtectedIds = (panel: ComicPanel) => planComicPanelInpaint({
+      baseWidth: 832, baseHeight: 1216, pageWidth: 832, pageHeight: 1216, panel, panels, strength: 1, isFlashback: false,
+    }).protectedPanels.map(p => p.id);
+    expect(getProtectedIds(base)).toEqual(['neighbour', 'top', 'inset']);
+    expect(getProtectedIds(inset)).toEqual(['top']);
+    expect(getProtectedIds(top)).toEqual([]);
+  });
+
+  it('旋转格按纸边裁切并保留自定义框色和宽度', () => {
+    const panel = makePanel('rotated', { x: 0, y: 0, width: 0.5, height: 0.5 },
+      { rotation: 45, borderColor: '#fc3', borderWidth: 4 });
+    const { target } = planComicPanelInpaint({
+      baseWidth: 832, baseHeight: 1216, pageWidth: 832, pageHeight: 1216, panel, panels: [panel], strength: 1, isFlashback: true,
+    });
+    expect(target.spec).toMatchObject({ borderColor: '#fc3', borderWidth: 4 });
+    expect(target.spec.points.length).toBeGreaterThan(4);
+    expect(target.spec.points.flat().every(x => x >= 0 && x <= 1)).toBe(true);
+  });
+
+  it('buildComicPanelInpaintRequest 使用原生成品尺寸及整页坐标，禁用参考且无防裂词', () => {
     const page = createInitialComicDraft();
     const panel = makePanel('p1', { x: 0.2, y: 0.3, width: 0.4, height: 0.2 }, {
       prompt: 'rainy alley',
@@ -438,13 +550,10 @@ describe('comicInpaintEngine 单格逆向像素锁重绘', () => {
     });
 
     expect(compiled.rect).toEqual({ x: 0.2, y: 0.3, width: 0.4, height: 0.2 });
-    // 格框外扩 12%：x 0.2 - 0.048 = 0.152，y 0.3 - 0.024 = 0.276，宽高各加 2*12%
-    expect(compiled.focusedRect).toEqual({ x: 152, y: 414, width: 496, height: 372 });
+    expect(compiled.params).toMatchObject({ width: 1000, height: 1500 });
     expect(compiled.params.characters).toHaveLength(1);
     expect(compiled.params.characters?.[0]).toMatchObject({ id: 'char-1', x: 0.4, y: 0.35 });
-    expect(compiled.skippedPreciseRefs).toBe(true);
     expect(compiled.params.characterReferences).toBeUndefined();
-    expect(compiled.warnings.some(warning => warning.includes('精准参考'))).toBe(true);
     expect(compiled.prompt).not.toMatch(/\bsingle panel\b/i);
     expect(compiled.negative).not.toMatch(/\bsingle panel\b/i);
     for (const character of compiled.params.characters || []) {

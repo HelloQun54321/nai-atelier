@@ -1,5 +1,5 @@
 import type { CharacterParams, NAIParams } from '../../types';
-import { getDefaultStepsForModel, isNaiMediumModel } from '../naiModels';
+import { getDefaultStepsForModel, getNaiModelFixedSettings } from '../naiModels';
 import { resolveComicGenerationReferences } from './comicReferences';
 import { clampAnchorCoord, getPanelTargetResolution } from './comicGeometry';
 import {
@@ -15,7 +15,9 @@ import {
   COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
   COMIC_EMPTY_BUBBLE_CAPTION,
   COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
+  COMIC_INFILL_BORDER_SUPPRESSION_NEGATIVE_TAGS,
   COMIC_TEXT_BUBBLE_CAPTION,
+  normalizeComicDialogueText,
   registerComicBubbleShapePromptTags,
   resolveComicBubblePromptTags,
   resolveComicQualityPreset,
@@ -44,6 +46,7 @@ export {
   COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
   COMIC_EMPTY_BUBBLE_CAPTION,
   COMIC_EMPTY_BUBBLE_NEGATIVE_TAGS,
+  COMIC_INFILL_BORDER_SUPPRESSION_NEGATIVE_TAGS,
   COMIC_TEXT_BUBBLE_CAPTION,
   registerComicBubbleShapePromptTags,
   resolveComicBubblePromptTags,
@@ -205,7 +208,7 @@ export const buildComicPanelGenerationInput = (
 
   const enabledBubbleAnchors = enabledAnchors.filter(anchor => anchor.kind === 'bubble');
   const hasTextBubble = dialogueMode === 'ai-bubble'
-    && enabledBubbleAnchors.some(anchor => Boolean(anchor.bubbleText?.trim()));
+    && enabledBubbleAnchors.some(anchor => Boolean(normalizeComicDialogueText(anchor.bubbleText)));
 
   const modeFramingTags: string[] = [];
   const negParts: string[] = [
@@ -253,8 +256,8 @@ export const buildComicPanelGenerationInput = (
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
-  const isMedium = isNaiMediumModel(page.v5Model);
-  const steps = isMedium ? 14 : (page.steps || getDefaultStepsForModel(page.v5Model));
+  const fixed = getNaiModelFixedSettings(page.v5Model);
+  const steps = fixed?.steps ?? (page.steps || getDefaultStepsForModel(page.v5Model));
 
   const params: NAIParams = {
     model: page.v5Model,
@@ -262,12 +265,12 @@ export const buildComicPanelGenerationInput = (
     height: resolution.height,
     steps,
     scale: page.scale || 5,
-    sampler: isMedium ? 'k_euler_ancestral' : (page.sampler || 'k_euler_ancestral'),
+    sampler: fixed?.sampler ?? (page.sampler || 'k_euler_ancestral'),
     noiseSchedule: page.noiseSchedule || 'karras',
-    cfgRescale: isMedium ? 0 : (page.cfgRescale ?? 0),
+    cfgRescale: fixed ? 0 : (page.cfgRescale ?? 0),
     variety: page.variety === true,
     qualityPresetId: quality.qualityPresetId,
-    ucPresetId: isMedium ? 'heavy' : (page.ucPresetId || 'light'),
+    ucPresetId: fixed?.ucPresetId ?? (page.ucPresetId || 'light'),
     ...(page.seed !== undefined ? { seed: page.seed } : {}),
     ...resolveComicGenerationReferences(page),
     useCoords: panel.useCoords && characters.length > 0,

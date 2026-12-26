@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ImageOff } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { SegmentedControl } from '../DesignSystem';
 import { SettingsSelect } from '../SettingsUI';
 import { StyleChainPickerField } from '../StyleChainPickerDialog';
@@ -7,10 +7,8 @@ import type { PromptChain } from '../../types';
 import { t } from '../../services/i18n';
 import { parsePromptTags } from '../../services/tagTranslations';
 import { COMIC_V5_MODELS } from '../../services/comic/comicPromptBuilder';
-import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
 import type {
   ComicAiLayoutLockMode,
-  ComicBookCastMember,
   ComicDialogueMode,
   ComicPageDraft,
   ComicV5ModelId,
@@ -18,13 +16,11 @@ import type {
 import { getNaiRuntimeModelCapability, useNaiRuntime } from '../../services/naiRuntime';
 import { ComicReferenceField } from './ComicReferenceField';
 import {
-  COMIC_CONTROL_PROPS,
   COMIC_FIELD_LABEL_CLASS,
   ComicInspectorSection,
   ComicPromptField,
   NEGATIVE_LIBRARY_FIELD,
   POSITIVE_LIBRARY_FIELD,
-  isComicPreciseReferenceInfillFallback,
   shortModelLabel,
 } from './ComicInspectorShared';
 
@@ -48,30 +44,7 @@ interface ComicInspectorStyleTabProps {
   onNegativeOpenChange: (open: boolean) => void;
   advancedOpen: boolean;
   onAdvancedOpenChange: (open: boolean) => void;
-  bookCastMembers?: ComicBookCastMember[];
-  onToggleCastReference?: (member: ComicBookCastMember) => void;
-  onApplyAllCastReferences?: (members: ComicBookCastMember[]) => void;
-  onOpenBookSpec?: () => void;
 }
-
-const CastChipThumb: React.FC<{ assetId: string }> = ({ assetId }) => {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [assetId]);
-  return (
-    <span className="flex h-5 w-5 flex-none items-center justify-center overflow-hidden rounded border border-gray-200 bg-gray-100 dark:border-gray-700 dark:bg-gray-800">
-      {failed ? (
-        <ImageOff className="h-3 w-3 text-gray-400" aria-hidden="true" />
-      ) : (
-        <img
-          src={`/api/character-references/${encodeURIComponent(assetId)}/thumbnail`}
-          alt=""
-          className="h-full w-full object-cover"
-          onError={() => setFailed(true)}
-        />
-      )}
-    </span>
-  );
-};
 
 const COMPACT_NUMBER_INPUT_CLASS =
   'h-8 min-w-0 w-full rounded-lg border border-gray-200 bg-white px-2 text-right font-mono text-xs text-gray-900 outline-none transition focus:border-[var(--nai-accent)] focus:ring-1 focus:ring-[color-mix(in_srgb,var(--nai-accent)_35%,transparent)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100';
@@ -97,10 +70,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
   onNegativeOpenChange,
   advancedOpen,
   onAdvancedOpenChange,
-  bookCastMembers,
-  onToggleCastReference,
-  onApplyAllCastReferences,
-  onOpenBookSpec,
 }) => {
   const positiveTokenCount = useMemo(() => parsePromptTags(draft.globalBasePrompt).length, [draft.globalBasePrompt]);
   const negativeTokenCount = useMemo(() => parsePromptTags(draft.globalNegativePrompt).length, [draft.globalNegativePrompt]);
@@ -143,10 +112,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
       : 'V5 Full';
   const runtime = useNaiRuntime();
   const modelCapability = getNaiRuntimeModelCapability(runtime, draft.v5Model);
-  const preciseReferenceInfillFallback = isComicPreciseReferenceInfillFallback(
-    draft,
-    resolveComicReferenceCapabilities(draft.v5Model, runtime),
-  );
   const officialQualityOptions = (modelCapability?.qualityPresets ?? []).filter(item => item.id !== 'none');
   const qualityOptions = officialQualityOptions.length > 0
     ? [{ id: 'none', name: 'none' }, ...officialQualityOptions]
@@ -175,10 +140,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
     ? 'heavy'
     : (ucOptions.some(item => item.id === draft.ucPresetId) ? draft.ucPresetId : ucOptions[0].id);
   const advancedMeta = `${modelSummaryLabel} · ${isMedium ? 14 : draft.steps}${t('步')} · CFG ${draft.scale.toFixed(1)}${!forceEmptySeed && draft.seed !== undefined ? ` · #${draft.seed}` : ''}${draft.variety ? ' · Variety+' : ''}`;
-  const castMembers = bookCastMembers ?? [];
-  const referencedCastMembers = castMembers.filter(
-    (member): member is ComicBookCastMember & { reference: NonNullable<ComicBookCastMember['reference']> } => Boolean(member.reference),
-  );
 
   return (
     <>
@@ -195,101 +156,7 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
               onClear={() => onUpdateDraft(cur => ({ ...cur, styleChainId: undefined }), true)}
             />
 
-            {castMembers.length > 0 && (
-              <div className="space-y-1.5" data-comic-cast-members>
-                <div className="flex min-w-0 items-center gap-1.5 px-0.5">
-                  <span className={`min-w-0 truncate ${COMIC_FIELD_LABEL_CLASS}`}>{t('本话角色')}</span>
-                  {referencedCastMembers.length >= 2 && (
-                    <div className="ml-auto flex flex-none items-center gap-1">
-                      <button
-                        type="button"
-                        {...COMIC_CONTROL_PROPS}
-                        data-control-size="compact"
-                        disabled={!onApplyAllCastReferences}
-                        onClick={() => onApplyAllCastReferences?.(referencedCastMembers)}
-                        className="inline-flex h-6 items-center rounded-md border border-gray-200/80 bg-white px-1.5 text-micro font-medium text-gray-600 transition-colors hover:border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] hover:text-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
-                      >
-                        {t('全选参考')}
-                      </button>
-                      <button
-                        type="button"
-                        {...COMIC_CONTROL_PROPS}
-                        data-control-size="compact"
-                        disabled={!onApplyAllCastReferences}
-                        onClick={() => onApplyAllCastReferences?.([])}
-                        className="inline-flex h-6 items-center rounded-md border border-gray-200/80 bg-white px-1.5 text-micro font-medium text-gray-500 transition-colors hover:border-gray-300 hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-400 dark:hover:border-gray-600 dark:hover:text-gray-200"
-                      >
-                        {t('清空')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-                <div className="flex min-w-0 flex-wrap gap-1.5">
-                  {castMembers.map(member => {
-                    const label = member.label.trim() || t('未命名角色');
-                    if (!member.reference) {
-                      const content = (
-                        <>
-                          <ImageOff className="h-3 w-3 flex-none" aria-hidden="true" />
-                          <span className="max-w-[8rem] truncate">{label}</span>
-                        </>
-                      );
-                      const unboundClass = 'inline-flex h-8 max-w-full items-center gap-1 rounded-lg border border-dashed border-gray-200 bg-gray-50/70 px-1.5 text-micro font-medium text-gray-400 dark:border-gray-700 dark:bg-gray-900/40 dark:text-gray-500';
-                      return onOpenBookSpec ? (
-                        <button
-                          key={member.id}
-                          type="button"
-                          {...COMIC_CONTROL_PROPS}
-                          data-control-size="compact"
-                          aria-label={t('{0}：尚未绑定参考图', [label])}
-                          title={t('尚未绑定参考图，点击到作品规格中绑定')}
-                          onClick={() => onOpenBookSpec()}
-                          className={`${unboundClass} transition-colors hover:border-[var(--nai-accent)] hover:text-[var(--nai-accent)]`}
-                        >
-                          {content}
-                        </button>
-                      ) : (
-                        <span key={member.id} title={t('尚未绑定参考图')} className={unboundClass}>
-                          {content}
-                        </span>
-                      );
-                    }
-                    const referenceAssetId = member.reference.assetId;
-                    const assembled = Boolean(
-                      draft.characterReferences?.enabled
-                      && draft.characterReferences.slots.some(slot => slot.assetId === referenceAssetId),
-                    );
-                    return (
-                      <button
-                        key={member.id}
-                        type="button"
-                        {...COMIC_CONTROL_PROPS}
-                        data-control-size="compact"
-                        aria-pressed={assembled}
-                        aria-label={label}
-                        title={assembled ? t('{0}（已装配精准参考）', [label]) : t('{0}（点击装配精准参考）', [label])}
-                        onClick={() => onToggleCastReference?.(member)}
-                        className={`inline-flex h-8 max-w-full items-center gap-1 rounded-lg border px-1 text-micro font-medium transition-colors ${
-                          assembled
-                            ? 'border-[var(--nai-accent)] bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-[var(--nai-accent)]'
-                            : 'border-gray-200 bg-white text-gray-700 hover:border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] hover:text-[var(--nai-accent)] dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300'
-                        }`}
-                      >
-                        <CastChipThumb assetId={referenceAssetId} />
-                        <span className="max-w-[8rem] truncate pr-0.5">{label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
             <ComicReferenceField draft={draft} notify={notify} onUpdateDraft={onUpdateDraft} />
-            {preciseReferenceInfillFallback && (
-              <p className="text-micro leading-snug text-gray-400 dark:text-gray-500">
-                {t('精准参考启用中：整页自动图生图锁格，单格重绘将跳过参考')}
-              </p>
-            )}
           </div>
         </ComicInspectorSection>
 

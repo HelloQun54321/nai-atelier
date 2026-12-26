@@ -39,6 +39,8 @@ interface Props {
   markChange: () => void;
   notify: (message: string, type?: 'success' | 'error') => void;
   operation?: ImageEditOperation;
+  /** 仅将图片用作画风参考，不开放角色、服装或跨模式复制。 */
+  styleOnly?: boolean;
   /** 是否处于当前激活页签（默认 true，便于独立渲染与单测）。 */
   active?: boolean;
   /** 由 ReferenceWorkspace 注入的顶栏左侧切换与右侧锁定控件，与搜索/入库同行排布。 */
@@ -54,7 +56,7 @@ const referenceNumericValue = (slot: CharacterReferenceSelection, field: 'streng
 const emptyReferences = (): NonNullable<NAIParams['characterReferences']> => ({ enabled: false, slots: [] });
 
 export const CharacterReferenceManager: React.FC<Props> = ({
-  params, setParams, markChange, notify, operation, active = true, headerLeft, headerRight,
+  params, setParams, markChange, notify, operation, styleOnly = false, active = true, headerLeft, headerRight,
 }) => {
   useLanguage();
   const confirmAction = useConfirmDialog();
@@ -238,6 +240,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({
   };
 
   const resolveInitialType = (asset: CharacterReferenceAsset, forcedMode?: ReferenceModeKey): CharacterReferenceSelection['type'] => {
+    if (styleOnly) return 'style';
     const pick = (candidate: ReferenceModeKey): CharacterReferenceSelection['type'] =>
       candidate === 'costume' && !supportsOutfitReferences ? 'character_style' : candidate;
     if (forcedMode) return pick(forcedMode);
@@ -567,31 +570,33 @@ export const CharacterReferenceManager: React.FC<Props> = ({
           )}
         >
           {/* 适用模式（可多选，实底高对比态，点击即时生效） */}
-          <div className="space-y-2 py-2.5 first:pt-0 last:pb-0">
-            <span className="block text-xs font-bold text-gray-700 dark:text-gray-200">{t('适用模式')}</span>
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('适用模式')}>
-              {REFERENCE_MODE_META.map(({ value, shortLabel, Icon }) => {
-                const owned = getReferenceAssetModes(folderStore.state, detail.id).includes(value);
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={owned}
-                    disabled={!folderStore.ready || folderStore.busy || Boolean(folderStore.error)}
-                    onClick={() => void assignModeToAsset(detail.id, value, !owned)}
-                    className={`inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
-                      owned
-                        ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
-                        : 'bg-gray-100/90 text-gray-600 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-indigo-950/50'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{t(shortLabel)}</span>
-                  </button>
-                );
-              })}
+          {!styleOnly && (
+            <div className="space-y-2 py-2.5 first:pt-0 last:pb-0">
+              <span className="block text-xs font-bold text-gray-700 dark:text-gray-200">{t('适用模式')}</span>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('适用模式')}>
+                {REFERENCE_MODE_META.map(({ value, shortLabel, Icon }) => {
+                  const owned = getReferenceAssetModes(folderStore.state, detail.id).includes(value);
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={owned}
+                      disabled={!folderStore.ready || folderStore.busy || Boolean(folderStore.error)}
+                      onClick={() => void assignModeToAsset(detail.id, value, !owned)}
+                      className={`inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
+                        owned
+                          ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
+                          : 'bg-gray-100/90 text-gray-600 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-indigo-950/50'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{t(shortLabel)}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* 默认参数（按当前模型自动显隐保真度，改动即存） */}
           <InspectorDefaultsSection
@@ -814,16 +819,18 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                               <span className="min-w-0 flex-1 truncate text-xs font-bold text-gray-900 dark:text-gray-100">
                                 {slot.assetName || asset?.name || (loaded ? t('资产缺失') : slot.assetId)}
                               </span>
-                              <button
-                                type="button"
-                                disabled={references.slots.length >= MAX_CHARACTER_REFERENCES}
-                                onClick={() => duplicateSlot(index)}
-                                aria-label={t('添加副本')}
-                                title={t('添加副本')}
-                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-200/70 hover:text-indigo-600 disabled:opacity-30 dark:hover:bg-gray-800"
-                              >
-                                <CopyPlus className="h-3.5 w-3.5" />
-                              </button>
+                              {!styleOnly && (
+                                <button
+                                  type="button"
+                                  disabled={references.slots.length >= MAX_CHARACTER_REFERENCES}
+                                  onClick={() => duplicateSlot(index)}
+                                  aria-label={t('添加副本')}
+                                  title={t('添加副本')}
+                                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-200/70 hover:text-indigo-600 disabled:opacity-30 dark:hover:bg-gray-800"
+                                >
+                                  <CopyPlus className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => removeSlot(index)}
@@ -836,56 +843,58 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                             </div>
 
                             {/* 模式胶囊行（取代原生长文案下拉框） */}
-                            <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={t('参考类型')}>
-                              {REFERENCE_MODE_META.filter(item => supportsOutfitReferences || item.value !== 'costume' || slot.type === 'costume').map(({ value, shortLabel, Icon }) => {
-                                const activeMode = slot.type === value;
-                                const isBlocked = value === 'costume' && !supportsOutfitReferences;
-                                return (
-                                  <button
-                                    key={value}
-                                    type="button"
-                                    role="radio"
-                                    aria-checked={activeMode}
-                                    onClick={() => updateSlot(index, { type: value, preferSameOutfit: undefined })}
-                                    className={`inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
-                                      activeMode
-                                        ? isBlocked
-                                          ? 'bg-amber-500 text-white'
-                                          : 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
-                                        : 'bg-white/90 text-gray-600 ring-1 ring-inset ring-gray-200 hover:ring-indigo-300 dark:bg-gray-900 dark:text-gray-300 dark:ring-gray-700'
+                            {!styleOnly && (
+                              <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={t('参考类型')}>
+                                {REFERENCE_MODE_META.filter(item => supportsOutfitReferences || item.value !== 'costume' || slot.type === 'costume').map(({ value, shortLabel, Icon }) => {
+                                  const activeMode = slot.type === value;
+                                  const isBlocked = value === 'costume' && !supportsOutfitReferences;
+                                  return (
+                                    <button
+                                      key={value}
+                                      type="button"
+                                      role="radio"
+                                      aria-checked={activeMode}
+                                      onClick={() => updateSlot(index, { type: value, preferSameOutfit: undefined })}
+                                      className={`inline-flex h-6.5 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
+                                        activeMode
+                                          ? isBlocked
+                                            ? 'bg-amber-500 text-white'
+                                            : 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500'
+                                          : 'bg-white/90 text-gray-600 ring-1 ring-inset ring-gray-200 hover:ring-indigo-300 dark:bg-gray-900 dark:text-gray-300 dark:ring-gray-700'
+                                      }`}
+                                    >
+                                      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                      <span>{t(shortLabel)}</span>
+                                    </button>
+                                  );
+                                })}
+
+                                {supportsOutfitReferences && (slot.type === 'character' || slot.type === 'character_style') && (
+                                  <label
+                                    className={`ml-auto inline-flex h-6.5 cursor-pointer select-none items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
+                                      isPreferSameOutfitEnabled(slot)
+                                        ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-700'
+                                        : 'text-gray-500 ring-1 ring-inset ring-gray-200 hover:text-gray-700 dark:text-gray-400 dark:ring-gray-700'
                                     }`}
                                   >
-                                    <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                    <span>{t(shortLabel)}</span>
-                                  </button>
-                                );
-                              })}
+                                    <input
+                                      type="checkbox"
+                                      checked={isPreferSameOutfitEnabled(slot)}
+                                      onChange={event => updateSlot(index, { preferSameOutfit: event.target.checked })}
+                                      className="sr-only"
+                                    />
+                                    <Shirt className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                    <span>{t('同款服装')}</span>
+                                  </label>
+                                )}
 
-                              {supportsOutfitReferences && (slot.type === 'character' || slot.type === 'character_style') && (
-                                <label
-                                  className={`ml-auto inline-flex h-6.5 cursor-pointer select-none items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
-                                    isPreferSameOutfitEnabled(slot)
-                                      ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-300 dark:bg-indigo-950/60 dark:text-indigo-300 dark:ring-indigo-700'
-                                      : 'text-gray-500 ring-1 ring-inset ring-gray-200 hover:text-gray-700 dark:text-gray-400 dark:ring-gray-700'
-                                  }`}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={isPreferSameOutfitEnabled(slot)}
-                                    onChange={event => updateSlot(index, { preferSameOutfit: event.target.checked })}
-                                    className="sr-only"
-                                  />
-                                  <Shirt className="h-3 w-3 shrink-0" aria-hidden="true" />
-                                  <span>{t('同款服装')}</span>
-                                </label>
-                              )}
-
-                              {unsupportedCostume && (
-                                <span className="ml-auto text-micro font-semibold text-amber-600 dark:text-amber-400">
-                                  {t('当前模型跳过')}
-                                </span>
-                              )}
-                            </div>
+                                {unsupportedCostume && (
+                                  <span className="ml-auto text-micro font-semibold text-amber-600 dark:text-amber-400">
+                                    {t('当前模型跳过')}
+                                  </span>
+                                )}
+                              </div>
+                            )}
 
                             {/* 紧凑数值滑轨 */}
                             <div className="space-y-1">
@@ -929,7 +938,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({
               <span>{t('全部')}</span>
               {activeAssets.length > 0 && <span className="font-mono text-[11px] opacity-70">{activeAssets.length}</span>}
             </button>
-            {REFERENCE_MODE_META.map(({ value, shortLabel, Icon }) => {
+            {!styleOnly && REFERENCE_MODE_META.map(({ value, shortLabel, Icon }) => {
               const selected = !archived && modeFilter === value;
               const count = modeCounts[value];
               const blocked = value === 'costume' && !supportsOutfitReferences;
@@ -1076,7 +1085,7 @@ export const CharacterReferenceManager: React.FC<Props> = ({
                   const assetModes = getReferenceAssetModes(folderStore.state, asset.id);
                   const activeSingleMode = !archived && modeFilter !== 'all' ? modeFilter : null;
                   const isCrossBorrowed = Boolean(activeSingleMode && !assetModes.includes(activeSingleMode));
-                  const showModeIcons = !archived && (modeFilter === 'all' || isCrossBorrowed) && assetModes.length > 0;
+                  const showModeIcons = !styleOnly && !archived && (modeFilter === 'all' || isCrossBorrowed) && assetModes.length > 0;
 
                   return (
                     <ReferenceGalleryCard

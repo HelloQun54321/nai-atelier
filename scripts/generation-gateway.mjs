@@ -1,5 +1,6 @@
 import { Agent, fetch as undiciFetch, getGlobalDispatcher } from 'undici';
 import { GenerationJobs, generationJobEventResponse } from '../worker/generationJobs.mjs';
+import { validatePanelTrimComposition } from '../services/comic/comicPanelTrim.mjs';
 import { generationImageBytes, readGenerationResponse, composeGenerationOutput, generationHistoryForm } from './generation-output.mjs';
 
 const REQUEST_LIMIT = 60 * 1024 * 1024;
@@ -22,7 +23,10 @@ export function createDesktopGenerationJobs({ tasks, gatewayUrl, workerPort, est
   return new GenerationJobs({
     tasks, estimate, readCleanup, readQueue,
     validate: descriptor => {
-      if (descriptor.composition) {
+      if (descriptor.composition?.panelTrimComposition !== undefined) {
+        const trim = validatePanelTrimComposition(descriptor.composition.panelTrimComposition);
+        if (trim.mode === 'single-panel-patch') generationImageBytes(trim.basePageImage);
+      } else if (descriptor.composition) {
         generationImageBytes(descriptor.composition.originalImage);
         generationImageBytes(descriptor.composition.compositeMask);
       }

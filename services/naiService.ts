@@ -171,8 +171,10 @@ export const buildGenerationJobDescriptor = async (input: GenerationJobDescripto
   };
   return {
     payload, stream, randomSeed, approvedCost: input.approvedCost,
-    // 没有回贴蒙版的编辑（图生图整图）直接把结果作为成图，不提交回贴原料。
-    ...(prepared.compositeMask
+    // 漫画逐格合成只提交几何和必要的单格底页，避免重复传整张原图与蒙版。
+    ...(prepared.panelTrimComposition
+      ? { composition: { panelTrimComposition: prepared.panelTrimComposition } }
+      : prepared.compositeMask
       ? { composition: { originalImage: await blobToDataUrl(prepared.originalImage), compositeMask: await blobToDataUrl(prepared.compositeMask), ...(prepared.focusedGeometry ? { focusedGeometry: prepared.focusedGeometry } : {}) } }
       : {}),
     ...(edit.mask ? { editMask: edit.mask } : {}),

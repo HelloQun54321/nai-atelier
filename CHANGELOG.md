@@ -1,4 +1,6 @@
 ## 2026-12-26
+- v1.289.139 漫画新画格默认 2px。按框线出图会逐格清理多余内框，保留斜切、无框和黑底回忆效果。单格重绘沿用原页清晰度，增加强度滑杆（默认 0.88），保护邻格与叠框。
+  - 精准参考仅在 AI 自由排版中提供全局画风。本话角色仍可一键加入分镜，移除角色图绑定和助手装配入口。AI 气泡保留手动换行，去掉台词外层双引号。
 - v1.289.138 补齐漫画「出场角色表」与创作助手「漫画家」模式整本编排、落盘及受控整页生图闭环（`services/comic/comicTypes.ts`、`comicBookshelf.ts`、`comicStoryboardApply.ts`、`worker/routes/comicBookshelfRoutes.ts`、`scripts/agent-ui-bridge.mjs`、`scripts/prompt-agent.mjs`、`scripts/agent-tools-library.mjs`、`components/comic/ComicBookSpecModal.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicStudio.tsx`、`locales/messages.json`、`docs/PRODUCT_DECISIONS.md`）：
   - **书架路由与助手页级闭环**：新增 `POST /api/comic-books` 建书路由（含重复 ID 409 守卫），修复助手 `create_book` 405 与 `update_book` 局部合并更新；清理已下线命令白名单，挂载页级管理（`add_comic_page` / `duplicate_comic_page` / `reorder_comic_pages` / `delete_comic_page`）与统一画布规划原子落盘（`apply_comic_storyboard`，直接承接 `plan_storyboard` 输出转格内局部定位点并支持一步撤销）。
   - **轻量「本话出场角色」与按需精准参考装配**：`ComicBookSpec` 新增可选 `castMembers`（角色名、角色词、来源角色 ID 与可选精准参考资产快照），在作品规格弹窗维护，在设定页支持一键按需装配/清空精准参考（新建页仍不静默继承收费参考），在分镜页支持一键放置本话角色定位点；助手同步开放 `list_comic_cast` / `update_comic_cast` / `apply_comic_cast_references` 及 `add_comic_anchor` 的 `castId` 自动补全。

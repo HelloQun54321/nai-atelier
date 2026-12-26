@@ -1,5 +1,6 @@
 import type { LocalGenItem } from '../types';
 import { composeImageEditResult } from '../services/imageEdit';
+import { validatePanelTrimComposition } from '../services/comic/comicPanelTrim.mjs';
 import { GenerationJobs } from '../worker/generationJobs.mjs';
 import type { GenerationJobDescriptor, GenerationJobOutput } from '../worker/generationJobs.mjs';
 import type { GenerationTasks } from '../worker/generationTasks.mjs';
@@ -32,21 +33,27 @@ export const rememberNaiSubscription = (authorization: string, subscription: Nai
 const historyError = (message: string, code: string, status: number, preview?: unknown) =>
   Object.assign(new Error(message), { code, status, ...(preview ? { preview } : {}) });
 
-/** 图片原料按既有校验转成真实 Blob；回贴只消费原图、蒙版与聚焦几何。 */
+/** 图片原料按既有校验转成真实 Blob。 */
 const compositionBlob = (value: string) => {
   const image = generationImageBytes(value);
   return new Blob([image.bytes as BlobPart], { type: image.mime });
 };
 
 const composeMobileEditResult = async (output: MobileGenerationOutput, composition: NonNullable<GenerationJobDescriptor['composition']>) => {
-  const composed = await composeImageEditResult(
-    new Blob([output.bytes as BlobPart], { type: output.mime || 'image/png' }),
-    {
-      originalImage: compositionBlob(composition.originalImage),
-      compositeMask: compositionBlob(composition.compositeMask),
-      ...(composition.focusedGeometry ? { focusedGeometry: composition.focusedGeometry } : {}),
-    },
-  );
+  const result = new Blob([output.bytes as BlobPart], { type: output.mime || 'image/png' });
+  if (composition.panelTrimComposition !== undefined) {
+    const trim = validatePanelTrimComposition(composition.panelTrimComposition);
+    const composed = await composeImageEditResult(result, {
+      originalImage: trim.basePageImage ? compositionBlob(trim.basePageImage) : result,
+      panelTrimComposition: trim,
+    });
+    return new Uint8Array(await composed.arrayBuffer());
+  }
+  const composed = await composeImageEditResult(result, {
+    originalImage: compositionBlob(composition.originalImage),
+    compositeMask: compositionBlob(composition.compositeMask),
+    focusedGeometry: composition.focusedGeometry,
+  });
   return new Uint8Array(await composed.arrayBuffer());
 };
 
@@ -58,7 +65,10 @@ export function createMobileGenerationJobs({ tasks, queue, readGatewayUrl }: {
     readQueue: job => job.lastQueueTaskId ? queue.get(job.key, job.lastQueueTaskId) : null,
     readCleanup: job => (job.lastQueueTaskId ? queue.get(job.key, job.lastQueueTaskId)?.cleanupError : undefined),
     validate: descriptor => {
-      if (descriptor.composition) {
+      if (descriptor.composition?.panelTrimComposition !== undefined) {
+        const trim = validatePanelTrimComposition(descriptor.composition.panelTrimComposition);
+        if (trim.mode === 'single-panel-patch') generationImageBytes(trim.basePageImage || '');
+      } else if (descriptor.composition) {
         generationImageBytes(descriptor.composition.originalImage);
         generationImageBytes(descriptor.composition.compositeMask);
         const crop = descriptor.composition.focusedGeometry?.crop;

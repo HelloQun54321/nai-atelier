@@ -1,5 +1,7 @@
 import JSZip from 'jszip';
 import sharp from 'sharp';
+import { validatePanelTrimComposition } from '../services/comic/comicPanelTrim.mjs';
+import { composeTrimmedPanels } from './comic-panel-trim.mjs';
 import { parseHttpError } from '../services/httpErrors.mjs';
 
 const IMAGE_LIMIT = 20 * 1024 * 1024;
@@ -135,6 +137,11 @@ export async function readGenerationResponse(response, onPreview, onFinal) {
 /** 按前端已经生成的羽化蒙版回贴，保留选区之外像素及透明度。 */
 export async function composeGenerationOutput(bytes, composition) {
   if (!composition) return { bytes, mime: undefined };
+  if (composition.panelTrimComposition !== undefined) {
+    const trim = validatePanelTrimComposition(composition.panelTrimComposition);
+    const basePage = trim.mode === 'single-panel-patch' ? generationImageBytes(trim.basePageImage).bytes : undefined;
+    return { bytes: await composeTrimmedPanels(bytes, trim, basePage), mime: 'image/png' };
+  }
   const base = await sharp(generationImageBytes(composition.originalImage).bytes, { limitInputPixels: 16_777_216 }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width, height, channels } = base.info;
   if (channels !== 4) throw imageError('后台回贴底图通道无效');

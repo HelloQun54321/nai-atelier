@@ -2,6 +2,7 @@ import type { GenerationJobDescriptor, GenerationJobOutput, GenerationJobs } fro
 import { generationJobEventResponse } from '../worker/generationJobs.mjs';
 import { getRuntimeNaiModelInfo } from '../services/naiModels';
 import { filterEffectiveCharacterReferences } from '../services/preciseReferenceProtocol.mjs';
+import { validatePanelTrimComposition } from '../services/comic/comicPanelTrim.mjs';
 import type { GenerationPlacement } from '../services/generationTask';
 import { json } from '../worker/routes/types';
 
@@ -38,14 +39,16 @@ export const parseGenerationJobBody = (raw: string): GenerationJobDescriptor => 
     payload: parsed.payload as unknown as GenerationJobDescriptor['payload'],
     history: parsed.history as unknown as GenerationJobDescriptor['history'],
     ...(objectOf(composition) ? {
-      composition: {
-        originalImage: String(composition.originalImage ?? ''),
-        compositeMask: String(composition.compositeMask ?? ''),
-        // 回贴几何由前台一次性预处理；后台 validate 复核选区边界，此处不再重算。
-        ...(objectOf(composition.focusedGeometry)
-          ? { focusedGeometry: composition.focusedGeometry as unknown as NonNullable<GenerationJobDescriptor['composition']>['focusedGeometry'] }
-          : {}),
-      },
+      composition: composition.panelTrimComposition !== undefined
+        ? { panelTrimComposition: validatePanelTrimComposition(composition.panelTrimComposition) }
+        : {
+          originalImage: String(composition.originalImage ?? ''),
+          compositeMask: String(composition.compositeMask ?? ''),
+          // 回贴几何由前台一次性预处理；后台 validate 复核选区边界，此处不再重算。
+          ...(objectOf(composition.focusedGeometry)
+            ? { focusedGeometry: composition.focusedGeometry as unknown as NonNullable<GenerationJobDescriptor['composition']>['focusedGeometry'] }
+            : {}),
+        },
     } : {}),
     ...(typeof parsed.editMask === 'string' && parsed.editMask ? { editMask: parsed.editMask } : {}),
     randomSeed: parsed.randomSeed === true,

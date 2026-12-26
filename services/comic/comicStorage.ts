@@ -1,3 +1,4 @@
+import { filterComicStyleReferences } from './comicReferences';
 import { createUuid } from '../id';
 import {
   createDefaultLayers,
@@ -196,7 +197,7 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
     globalBasePrompt: typeof raw.globalBasePrompt === 'string' ? raw.globalBasePrompt : '',
     globalNegativePrompt: typeof raw.globalNegativePrompt === 'string' ? raw.globalNegativePrompt : '',
     characterReferences: isRecord(raw.characterReferences) && Array.isArray(raw.characterReferences.slots)
-      ? raw.characterReferences as unknown as ComicPageDraft['characterReferences']
+      ? filterComicStyleReferences(raw.characterReferences as unknown as ComicPageDraft['characterReferences'])
       : undefined,
     vibes: isRecord(raw.vibes) && Array.isArray(raw.vibes.slots)
       ? raw.vibes as unknown as ComicPageDraft['vibes']

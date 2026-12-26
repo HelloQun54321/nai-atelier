@@ -1,5 +1,5 @@
 import type { CharacterParams, NAIParams } from '../../types';
-import { getDefaultStepsForModel, isNaiMediumModel } from '../naiModels';
+import { getDefaultStepsForModel, getNaiModelFixedSettings } from '../naiModels';
 import type { NaiRuntimeConfig } from '../naiRuntime';
 import {
   clampAnchorCoord,
@@ -11,10 +11,7 @@ import {
 } from './comicGeometry';
 import {
   getGuidePanelPolygon,
-  hasAnySlantedEdge,
-  hasSteepDiagonalPanels,
   panelToLayoutGuide,
-  resolveEffectiveLayoutPanels,
   resolveLayoutLockConfig,
   type ComicAiZoneRect,
   type ResolvedLayoutLockConfig,
@@ -29,15 +26,14 @@ import {
   cleanCommaList,
   COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
   COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
+  normalizeComicDialogueText,
   resolveComicBubblePromptTags,
   resolveComicQualityPreset,
   resolveComicTailDirection,
   sanitizeComicNegativeConflicts,
+  withComicInfillBorderSuppression,
 } from './comicPromptShared';
-import {
-  resolveComicGenerationReferences,
-  resolveComicReferenceCapabilities,
-} from './comicReferences';
+import { resolveComicGenerationReferences } from './comicReferences';
 import type {
   ComicAiGuidePanel,
   ComicAnchor,
@@ -46,15 +42,11 @@ import type {
   ComicPoint,
 } from './comicTypes';
 
-export type ComicPageZoneOperation = 'inpaint' | 'image-to-image' | 'text-to-image';
+export type ComicPageZoneOperation = 'inpaint' | 'text-to-image';
 
 export interface ResolvedComicPageOperation {
   operation: ComicPageZoneOperation;
   lockConfig: ResolvedLayoutLockConfig;
-  /** V5 局部重绘暂不支持精准参考时，自动切换为实测通过的图生图锁框以保留精准参考。 */
-  usedImg2ImgRefFallback: boolean;
-  img2ImgStrength: number;
-  img2ImgNoise: number;
 }
 
 export interface ComicPageMappedAnchor {
@@ -89,16 +81,11 @@ export interface ComicPagePlan {
   overallLevel: 'ok' | 'soft-warning' | 'hard-exceeded';
 }
 
-export interface CompiledComicPageZoneRequest {
-  operation: ComicPageZoneOperation;
+export interface CompiledComicPageZoneRequest extends ResolvedComicPageOperation {
   prompt: string;
   negative: string;
   params: NAIParams;
   warnings: string[];
-  lockConfig: ResolvedLayoutLockConfig;
-  usedImg2ImgRefFallback: boolean;
-  img2ImgStrength: number;
-  img2ImgNoise: number;
 }
 
 const WHOLE_PAGE_EMPTY_BUBBLE_GLOBAL_NEGATIVE = 'text, speech text, dialogue text, lettering';
@@ -110,14 +97,14 @@ const clamp01 = (v: number): number => Math.min(1, Math.max(0, Number.isFinite(v
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const stripDuplicateBubbleDialogue = (prompt: string, bubbleText?: string): string => {
-  const literal = (bubbleText || '').trim();
+  const literal = normalizeComicDialogueText(bubbleText);
   if (!literal || !prompt.trim()) return prompt.trim();
   const escaped = escapeRegExp(literal);
   const dupPattern = new RegExp(
-    `(?:\\b(?:saying|speaking|shouting|whispering|thinking)\\b\\s*)?(?:["'「『]${escaped}["'」』])`,
+    `(?:\\b(?:saying|speaking|shouting|whispering|thinking)\\b\\s*)?(?:["'“「『]${escaped}["'”」』])`,
     'gi',
   );
-  return cleanCommaList(prompt.replace(dupPattern, ''));
+  return prompt.replace(/\r\n?/g, '\n').replace(dupPattern, '');
 };
 
 const getPolygonCentroid = (poly: ComicPoint[]): ComicPoint => {
@@ -183,93 +170,39 @@ export const mapPanelLocalAnchorToPage = (
   return clampPointIntoPolygon(pt, effectivePoly);
 };
 
-/**
- * 决策当前页面整页生成的底层通道：
- * - 关锁框或无画格 → `text-to-image`（纯文生图自由排版）
- * - 开锁框 + 开启精准参考 + 当前模型局部重绘暂不支持精准参考 → 自动降级为 `image-to-image` 锁框底图以保留精准参考
- * - 其余开锁框场景 → `inpaint`（Variant C+ 精准锁框默认首选）
- */
-export const resolveComicPageOperation = (
-  page: ComicPageDraft,
-  runtime?: NaiRuntimeConfig | null,
-): ResolvedComicPageOperation => {
+/** 锁框使用局部重绘，自由排版使用纯文生图，参考图不参与通道决策。 */
+export const resolveComicPageOperation = (page: ComicPageDraft): ResolvedComicPageOperation => {
   const lockConfig = resolveLayoutLockConfig(page);
-  const effectivePanels = resolveEffectiveLayoutPanels(page);
-  const hasDiagonal = hasSteepDiagonalPanels(effectivePanels);
-  const img2ImgStrength = hasDiagonal ? 0.8 : 0.85;
-  const img2ImgNoise = hasDiagonal ? 0.04 : 0.05;
-
-  if (!lockConfig.enabled) {
-    return {
-      operation: 'text-to-image',
-      lockConfig,
-      usedImg2ImgRefFallback: false,
-      img2ImgStrength,
-      img2ImgNoise,
-    };
-  }
-
-  const hasActivePreciseRefs = Boolean(
-    page.characterReferences?.enabled && page.characterReferences.slots.length > 0,
-  );
-  const caps = resolveComicReferenceCapabilities(page.v5Model, runtime);
-  if (hasActivePreciseRefs && !caps.preciseInpainting && caps.precise) {
-    return {
-      operation: 'image-to-image',
-      lockConfig,
-      usedImg2ImgRefFallback: true,
-      img2ImgStrength,
-      img2ImgNoise,
-    };
-  }
-
-  return {
-    operation: 'inpaint',
-    lockConfig,
-    usedImg2ImgRefFallback: false,
-    img2ImgStrength,
-    img2ImgNoise,
-  };
+  return { operation: lockConfig.mode === 'txt2img' ? 'text-to-image' : 'inpaint', lockConfig };
 };
 
-/** 寻找最贴近 0.5 且尽量不横穿任何格内部的自然分镜缝坐标，并报告该缝横穿的格子数。 */
+/** 从真实多边形间的空隙取中线。取整后的包围盒会在相邻分区留下不足一格的细片。 */
 const findCleanSplitRatio = (
   guidePanels: ComicAiGuidePanel[],
   axis: 'vertical' | 'horizontal',
-): { ratio: number; cuts: number } => {
-  if (guidePanels.length <= 1) return { ratio: 0.5, cuts: 0 };
-  const candidates = new Set<number>([0.5]);
-  for (const p of guidePanels) {
-    const start = axis === 'vertical' ? p.y : p.x;
-    const end = axis === 'vertical' ? p.y + p.height : p.x + p.width;
-    if (start > 0.25 && start < 0.75) candidates.add(Math.round(start * 1000) / 1000);
-    if (end > 0.25 && end < 0.75) candidates.add(Math.round(end * 1000) / 1000);
-  }
-  let best = 0.5;
-  let bestCuts = 0;
+): number | undefined => {
+  const spans = guidePanels.map(guide => {
+    const bounds = getPanelBoundingBox(getGuidePanelPolygon(guide), 1, 1);
+    return axis === 'vertical'
+      ? { start: bounds.minY, end: bounds.maxY }
+      : { start: bounds.minX, end: bounds.maxX };
+  }).sort((a, b) => a.start - b.start);
+
+  let best: number | undefined;
   let bestScore = Infinity;
-  for (const rawCandidate of candidates) {
-    const c = Math.min(0.72, Math.max(0.28, rawCandidate));
-    let cuts = 0;
-    let countA = 0;
-    let countB = 0;
-    for (const p of guidePanels) {
-      const start = axis === 'vertical' ? p.y : p.x;
-      const end = axis === 'vertical' ? p.y + p.height : p.x + p.width;
-      const mid = (start + end) / 2;
-      if (start + 0.015 < c && end - 0.015 > c) cuts += 1;
-      if (mid < c) countA += 1;
-      else countB += 1;
-    }
-    const imbalance = Math.abs(countA - countB);
-    const score = cuts * 10 + imbalance * 1.5 + Math.abs(c - 0.5) * 4;
+  let end = 0;
+  for (let i = 1; i < spans.length; i++) {
+    end = Math.max(end, spans[i - 1].end);
+    const start = spans[i].start;
+    if (end > start + 1e-9 || end > 0.72 || start < 0.28) continue;
+    const ratio = Math.min(0.72, Math.max(0.28, (start + end) / 2));
+    const score = Math.abs(2 * i - spans.length) * 1.5 + Math.abs(ratio - 0.5) * 4;
     if (score < bestScore) {
       bestScore = score;
-      best = c;
-      bestCuts = cuts;
+      best = ratio;
     }
   }
-  return { ratio: best, cuts: bestCuts };
+  return best;
 };
 
 const getSortedPanels = (page: ComicPageDraft): ComicPanel[] => {
@@ -414,11 +347,10 @@ export const planComicPageZones = (page: ComicPageDraft): ComicPagePlan => {
   let splitRatio = 0.5;
   if (exceedSweetSpot && totalPanels > 1) {
     const candidate = findCleanSplitRatio(guidePanels, isLandscape ? 'horizontal' : 'vertical');
-    // B3：只有存在不横穿任何分镜格的自然缝（cuts === 0）才自动拆双区，绝不把跨线格生生腰斩。
-    if (candidate.cuts === 0) {
+    if (candidate !== undefined) {
       effectiveSplit = isLandscape ? 'dual-horizontal' : 'dual-vertical';
       autoSplitTriggered = true;
-      splitRatio = candidate.ratio;
+      splitRatio = candidate;
     }
   }
 
@@ -507,42 +439,6 @@ export const planComicPageZones = (page: ComicPageDraft): ComicPagePlan => {
   };
 };
 
-const describeZoneLayoutGeometry = (
-  localGuides: ComicAiGuidePanel[],
-  isFlashback: boolean,
-): string => {
-  if (!localGuides.length) return '';
-  if (localGuides.length === 1) return 'single full-bleed comic panel';
-  const borderCue = isFlashback
-    ? 'crisp white panel borders, black gutters, flashback manga page'
-    : 'crisp panel borders, clean wide white gutters';
-  const hasInset = localGuides.some(p => Boolean(p.inset));
-  const hasBorderless = localGuides.some(p => Boolean(p.borderless));
-  const hasDiagonal = hasSteepDiagonalPanels(localGuides) || hasAnySlantedEdge(localGuides);
-
-  if (hasInset || hasBorderless || hasDiagonal) {
-    if (hasInset) return `manga page with floating inset panel, ${borderCue}`;
-    if (hasDiagonal) return `${localGuides.length}-panel dynamic diagonal manga page, ${borderCue}`;
-    return `${localGuides.length}-panel manga page, ${borderCue}`;
-  }
-
-  const sorted = [...localGuides].sort((a, b) => (Math.abs(a.y - b.y) > 0.08 ? a.y - b.y : a.x - b.x));
-  const rowCounts: number[] = [];
-  let lastY = sorted[0].y;
-  let currentCount = 0;
-  for (const p of sorted) {
-    if (Math.abs(p.y - lastY) > 0.12 && currentCount > 0) {
-      rowCounts.push(currentCount);
-      currentCount = 0;
-      lastY = p.y;
-    }
-    currentCount += 1;
-  }
-  if (currentCount > 0) rowCounts.push(currentCount);
-  const pattern = rowCounts.length >= 2 ? `${rowCounts.join('-')} panel arrangement` : `${localGuides.length}-panel layout`;
-  return `${pattern}, ${borderCue}`;
-};
-
 const describePanelSpatialZone = (guide: ComicAiGuidePanel): string => {
   const poly = getGuidePanelPolygon(guide);
   const centroid = getPolygonCentroid(poly);
@@ -564,7 +460,6 @@ export const buildComicPageZoneRequest = (
   zone: ComicPageZonePlan,
   totalZoneCount: number,
   options?: {
-    operation?: ComicPageZoneOperation;
     sharedSeed?: number;
     /** 强制置空种子：不读取 page.seed，仅保留显式传入的双区共享 sharedSeed。 */
     forceEmptySeed?: boolean;
@@ -572,9 +467,7 @@ export const buildComicPageZoneRequest = (
   },
 ): CompiledComicPageZoneRequest => {
   const warnings: string[] = [];
-  const resolvedOp = resolveComicPageOperation(page, options?.runtime);
-  const operation = options?.operation ?? resolvedOp.operation;
-  const lockConfig = resolvedOp.lockConfig;
+  const { operation, lockConfig } = resolveComicPageOperation(page);
   const isFreeTxt2Img = operation === 'text-to-image';
   const isInfill = operation === 'inpaint';
   const isFlashback = lockConfig.gutterStyle === 'black-flashback';
@@ -634,14 +527,14 @@ export const buildComicPageZoneRequest = (
   const activeBubbles = page.dialogueMode === 'ai-bubble'
     ? kept.filter(item => item.anchor.kind === 'bubble')
     : [];
-  const hasDialogueText = activeBubbles.some(item => Boolean(item.anchor.bubbleText?.trim()));
+  const hasDialogueText = activeBubbles.some(item => Boolean(normalizeComicDialogueText(item.anchor.bubbleText)));
   const allBubblesEmpty = activeBubbles.length > 0 && !hasDialogueText;
   const quality = resolveComicQualityPreset(page.qualityPresetId, page.dialogueMode, hasDialogueText);
 
   const framingTags: string[] = [];
   const negParts: string[] = [sanitizeComicNegativeConflicts(page.globalNegativePrompt || '')];
 
-  // 版式框架词：inpaint 由 1/8 二值掩码精确接管，不写冲突几何词；txt2img 写自然软分镜；img2img 写无冲突网格提示
+  // 版式框架词：inpaint 由 1/8 二值掩码精确接管，不写冲突几何词；txt2img 写自然软分镜
   if (isFreeTxt2Img) {
     if (localGuides.length > 1) {
       framingTags.push('comic', 'multiple views');
@@ -661,14 +554,8 @@ export const buildComicPageZoneRequest = (
     } else if (isFlashback) {
       framingTags.push('black background', 'flashback manga page');
     }
-  } else if (isInfill) {
-    if (isFlashback) {
-      framingTags.push('black gutters', 'flashback manga page');
-    }
-  } else {
-    // image-to-image 保参考锁框底图
-    const geoCue = describeZoneLayoutGeometry(localGuides, isFlashback);
-    if (geoCue) framingTags.push(geoCue);
+  } else if (isFlashback) {
+    framingTags.push('black gutters', 'flashback manga page');
   }
 
   if (page.dialogueMode === 'clean-vector') {
@@ -723,7 +610,7 @@ export const buildComicPageZoneRequest = (
 
       if (anchor.kind === 'bubble') {
         const shapeTags = resolveComicBubblePromptTags({ shape: anchor.bubbleShape });
-        const literalText = (anchor.bubbleText || '').trim();
+        const literalText = anchor.bubbleText;
         const extraNote = stripDuplicateBubbleDialogue(anchor.prompt || '', literalText);
         const charsInPanel = zoneAnchorByPanelChars.get(panelId) || [];
         let nearestSpeaker: { x: number; y: number } | undefined;
@@ -737,7 +624,7 @@ export const buildComicPageZoneRequest = (
         }
         const tailDir = resolveComicTailDirection({ x: localX, y: localY }, nearestSpeaker);
         const tailCue = tailDir ? `bubble tail pointing ${tailDir}` : '';
-        const writingCue = literalText && anchor.bubbleWritingMode === 'vertical'
+        const writingCue = normalizeComicDialogueText(literalText) && anchor.bubbleWritingMode === 'vertical'
           ? 'tall speech bubble, vertical text'
           : '';
         const bubbleSlot = buildComicBubbleSlotPrompt({
@@ -824,8 +711,8 @@ export const buildComicPageZoneRequest = (
     });
   }
 
-  const isMedium = isNaiMediumModel(page.v5Model);
-  const steps = isMedium ? 14 : (page.steps || getDefaultStepsForModel(page.v5Model));
+  const fixed = getNaiModelFixedSettings(page.v5Model, options?.runtime ?? undefined);
+  const steps = fixed?.steps ?? (page.steps || getDefaultStepsForModel(page.v5Model));
   const effectiveSeed = options?.forceEmptySeed
     ? options?.sharedSeed
     : (page.seed !== undefined ? page.seed : options?.sharedSeed);
@@ -840,28 +727,26 @@ export const buildComicPageZoneRequest = (
     height: zone.resolution.height,
     steps,
     scale: page.scale || 5,
-    sampler: isMedium ? 'k_euler_ancestral' : (page.sampler || 'k_euler_ancestral'),
+    sampler: fixed?.sampler ?? (page.sampler || 'k_euler_ancestral'),
     noiseSchedule: page.noiseSchedule || 'karras',
-    cfgRescale: isMedium ? 0 : (page.cfgRescale ?? 0),
+    cfgRescale: fixed ? 0 : (page.cfgRescale ?? 0),
     variety: page.variety === true,
     qualityPresetId: quality.qualityPresetId,
-    ucPresetId: isMedium ? 'heavy' : (page.ucPresetId || 'light'),
+    ucPresetId: fixed?.ucPresetId ?? (page.ucPresetId || 'light'),
     ...(effectiveSeed !== undefined ? { seed: effectiveSeed } : {}),
     ...referenceParams,
     useCoords: characters.length > 0,
     characters,
   };
 
+  const negative = cleanCommaList(negParts.join(', '));
   return {
     operation,
     prompt: assembleV5TextSafePrompt([page.globalBasePrompt, ...framingTags]),
-    negative: cleanCommaList(negParts.filter(Boolean).join(', ')),
+    negative: isInfill ? withComicInfillBorderSuppression(negative) : negative,
     params,
     warnings,
     lockConfig,
-    usedImg2ImgRefFallback: resolvedOp.usedImg2ImgRefFallback && operation === 'image-to-image',
-    img2ImgStrength: resolvedOp.img2ImgStrength,
-    img2ImgNoise: resolvedOp.img2ImgNoise,
   };
 };
 
@@ -884,6 +769,7 @@ export const stitchComicZoneImages = async (
   pageHeight: number,
   backgroundColor = '#ffffff',
   gutterPx = 10,
+  preserveFrameGeometry = false,
 ): Promise<Blob> => {
   const [imgA, imgB] = await Promise.all([
     loadImageElement(zoneImageUrls[0]),
@@ -901,12 +787,12 @@ export const stitchComicZoneImages = async (
 
   // 仅在真实格缝存在时留缝；零/负格缝时两区无缝拼合，不凭空插入白带
   const safeGutterPx = Number.isFinite(gutterPx) ? gutterPx : 10;
-  const gap = safeGutterPx > 0 ? Math.min(24, safeGutterPx) : 0;
+  const gap = !preserveFrameGeometry && safeGutterPx > 0 ? Math.min(24, safeGutterPx) : 0;
   const halfGap = gap / 2;
 
   // 按原始整区目标尺寸 cover 绘制（保持源图比例与页缘不变），仅以 clip 裁掉中缝半宽，
   // 避免按缩小后尺寸 cover 触发居中裁切导致上下/左右错位与页缘被裁
-  const drawCover = (
+  const drawZone = (
     img: HTMLImageElement,
     dx: number,
     dy: number,
@@ -917,6 +803,11 @@ export const stitchComicZoneImages = async (
     clipW: number,
     clipH: number,
   ) => {
+    // 锁框子图已在精确分区内完成微裁和描边，直接反投影回画布，避免 cover 裁去纸边或中缝。
+    if (preserveFrameGeometry) {
+      ctx.drawImage(img, dx, dy, dw, dh);
+      return;
+    }
     ctx.save();
     ctx.beginPath();
     ctx.rect(clipX, clipY, Math.max(0, clipW), Math.max(0, clipH));
@@ -931,14 +822,14 @@ export const stitchComicZoneImages = async (
   const splitY = splitAxis === 'dual-vertical' ? Math.round(pageHeight * splitRatio) : 0;
   const splitX = splitAxis === 'dual-horizontal' ? Math.round(pageWidth * splitRatio) : 0;
   if (splitAxis === 'dual-vertical') {
-    drawCover(imgA, 0, 0, pageWidth, splitY, 0, 0, pageWidth, Math.max(0, splitY - halfGap));
-    drawCover(
+    drawZone(imgA, 0, 0, pageWidth, splitY, 0, 0, pageWidth, Math.max(0, splitY - halfGap));
+    drawZone(
       imgB, 0, splitY, pageWidth, pageHeight - splitY,
       0, splitY + halfGap, pageWidth, Math.max(0, pageHeight - splitY - halfGap),
     );
   } else {
-    drawCover(imgA, 0, 0, splitX, pageHeight, 0, 0, Math.max(0, splitX - halfGap), pageHeight);
-    drawCover(
+    drawZone(imgA, 0, 0, splitX, pageHeight, 0, 0, Math.max(0, splitX - halfGap), pageHeight);
+    drawZone(
       imgB, splitX, 0, pageWidth - splitX, pageHeight,
       splitX + halfGap, 0, Math.max(0, pageWidth - splitX - halfGap), pageHeight,
     );

@@ -28,6 +28,17 @@ const descriptorOf = (approvedCost = 4): GenerationJobDescriptor => ({
   randomSeed: true, stream: false, approvedCost,
 });
 
+it('Android 保留漫画逐格合成参数并拦截无效顶点', () => {
+  const panelTrimComposition = {
+    mode: 'full-page', gutterColor: '#fff',
+    panels: [{ id: 'p', borderWidth: 2, points: [[0, 0], [1, 0], [0, 1]], pageBleedEdges: { left: true } }],
+  };
+  const parse = () => parseGenerationJobBody(JSON.stringify({ ...descriptorOf(), composition: { panelTrimComposition } }));
+  expect(parse().composition).toEqual({ panelTrimComposition });
+  panelTrimComposition.panels[0].points[0] = [-2, 0];
+  expect(parse).toThrow(/合成参数/);
+});
+
 it('Android final 到达即并行保存并等待流尾，持有执行位且不重复提交', async () => {
   const tasks = new GenerationTasks({ intervalSeconds: 0 });
   let finish = () => {}, saveStarted = () => {};

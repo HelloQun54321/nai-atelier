@@ -19,7 +19,7 @@ export const DEFAULT_COMIC_PREFERENCES: ComicStudioPreferences = {
   defaultGutterY: DEFAULT_COMIC_GUTTER,
   gutterLinked: true,
   readingDirection: 'rtl',
-  defaultBorderWidth: 3,
+  defaultBorderWidth: 2,
   defaultBorderColor: '#111827',
   defaultBackgroundColor: '#ffffff',
   newPagePaperMode: 'current',
@@ -46,7 +46,7 @@ const clampGutter = (value: unknown, fallback = DEFAULT_COMIC_GUTTER): number =>
   return Math.round(Math.max(0, Math.min(64, n)));
 };
 
-const clampBorderWidth = (value: unknown, fallback = 3): number => {
+const clampBorderWidth = (value: unknown, fallback = DEFAULT_COMIC_PREFERENCES.defaultBorderWidth): number => {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.round(Math.max(0, Math.min(10, n)) * 2) / 2;

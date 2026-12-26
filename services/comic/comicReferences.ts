@@ -6,13 +6,8 @@ import type { ComicPageDraft } from './comicTypes';
 export interface ComicReferenceCapabilities {
   /** 当前模型是否支持常规文生图中的精准参考。 */
   precise: boolean;
-  /** 当前模型是否支持局部重绘／扩图中的精准参考。 */
-  preciseInpainting: boolean;
-  /** 当前模型是否开放氛围参考（V5 系列目前未开放）。 */
-  vibe: boolean;
 }
 
-/** 按当前漫画 V5 模型与运行时能力判断可用参考类型；氛围参考作为预留分支保留。 */
 export const resolveComicReferenceCapabilities = (
   model: string | undefined,
   runtime?: NaiRuntimeConfig | null,
@@ -20,24 +15,28 @@ export const resolveComicReferenceCapabilities = (
   const info = getRuntimeNaiModelInfo(model, runtime || getCachedNaiRuntimeConfig() || undefined);
   return {
     precise: info.supportsCharacterReferences,
-    preciseInpainting: info.supportsCharacterReferenceInpainting,
-    vibe: info.supportsVibes,
   };
 };
 
-/** 将页面已选参考编译为请求参数；V5 氛围参考未开放且局部重绘不支持精准参考时自动跳过。 */
+/** 保留暂时关闭的画风选择，不改写原配方。 */
+export const filterComicStyleReferences = (
+  refs: NAIParams['characterReferences'],
+): NAIParams['characterReferences'] => {
+  if (!refs) return undefined;
+  const slots = refs.slots?.filter(slot => slot?.type === 'style');
+  return slots?.length ? { ...refs, slots } : undefined;
+};
+
+/** 漫画只在自由排版时开放全局画风，旧草稿和运行时能力变化均不能绕过限制。 */
 export const resolveComicGenerationReferences = (
-  page: Pick<ComicPageDraft, 'v5Model' | 'characterReferences' | 'vibes'>,
+  page: Pick<ComicPageDraft, 'v5Model' | 'characterReferences' | 'aiPage'>,
   options: { inpainting?: boolean; runtime?: NaiRuntimeConfig | null } = {},
-): Pick<NAIParams, 'characterReferences' | 'vibes'> => {
-  const capabilities = resolveComicReferenceCapabilities(page.v5Model, options.runtime);
-  const references: Pick<NAIParams, 'characterReferences' | 'vibes'> = {};
-  const preciseAllowed = options.inpainting ? capabilities.preciseInpainting : capabilities.precise;
-  if (preciseAllowed && page.characterReferences?.enabled && page.characterReferences.slots.length > 0) {
-    references.characterReferences = page.characterReferences;
+): Pick<NAIParams, 'characterReferences'> | undefined => {
+  if (options.inpainting || page.aiPage?.layoutLockMode !== 'txt2img') return undefined;
+  const refs = page.characterReferences;
+  if (!refs?.enabled || !resolveComicReferenceCapabilities(page.v5Model, options.runtime).precise) {
+    return undefined;
   }
-  if (!options.inpainting && capabilities.vibe && page.vibes?.enabled && page.vibes.slots.length > 0) {
-    references.vibes = page.vibes;
-  }
-  return references;
+  const characterReferences = filterComicStyleReferences(refs);
+  return characterReferences ? { characterReferences } : undefined;
 };

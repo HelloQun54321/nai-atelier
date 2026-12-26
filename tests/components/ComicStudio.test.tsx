@@ -322,8 +322,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByText('第 1 格')).toBeNull();
     expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
-    const redrawPanelButton = screen.getByRole('button', { name: '先生成整页后可局部重绘本格' }) as HTMLButtonElement;
-    expect(redrawPanelButton.disabled).toBe(true);
+    expect(screen.queryByRole('slider', { name: '重绘强度' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '整页底图' }));
     expect(screen.getByRole('button', { name: '上传整页底图' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '从历史选整页图' })).toBeTruthy();
@@ -1245,7 +1244,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     for (const commandName of [
       'list_comic_cast',
       'update_comic_cast',
-      'apply_comic_cast_references',
       'add_comic_page',
       'duplicate_comic_page',
       'reorder_comic_pages',
@@ -1254,6 +1252,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect(byName.has(commandName)).toBe(true);
     }
     expect(byName.get('list_comic_cast')?.readOnly).toBe(true);
+    expect(byName.has('apply_comic_cast_references')).toBe(false);
 
     // 1. 读取漫画工坊状态摘要
     const initialState = await executeAgentCommand('get_comic_studio_state', {}, true) as {
@@ -1866,14 +1865,12 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(breadcrumb.textContent).not.toContain('第 2 页');
   });
 
-  it('shows compact precise reference under the style chain picker without a redundant section label and keeps vibe references hidden on V5', () => {
+  it('按框线出图禁用画风参考，自由排版允许选择', () => {
     renderStudio();
-    const stylePicker = screen.getByRole('button', { name: '选择风格串' });
-    const preciseReference = screen.getByRole('button', { name: '选择精准参考' });
-    expect(screen.queryByText('参考选择')).toBeNull();
-    expect(screen.getByText('未选择参考图')).toBeTruthy();
-    expect(stylePicker.compareDocumentPosition(preciseReference) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.queryByRole('button', { name: '选择氛围参考' })).toBeNull();
+    const reference = () => screen.getByRole('button', { name: '选择精准参考' }) as HTMLButtonElement;
+    expect(reference().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'AI 自由排版' }));
+    expect(reference().disabled).toBe(false);
   });
 
   it('shows a presence marker and compact token count on a non-empty positive prompt while keeping the negative prompt collapsed', () => {
@@ -2804,7 +2801,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
-    expect((screen.getByRole('button', { name: '先生成整页后可局部重绘本格' }) as HTMLButtonElement).disabled).toBe(true);
 
     // 选中第 2 格后按 Esc 清空画布选框，右侧仍回退展示上一格，不出现空白态
     fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
@@ -2857,7 +2853,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('button', { name: /展开或收起定位点/ })).toBeNull();
     expect(screen.getByRole('button', { name: '切换到第 1 格' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
-    expect((screen.getByRole('button', { name: '先生成整页后可局部重绘本格' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('底部生成栏只有单颗实验室主按钮，随选中格切换生成/重新生成且无批量或步骤引导', () => {
@@ -2872,7 +2867,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     let generateButton = screen.getByRole('button', { name: '生成整页' }) as HTMLButtonElement;
     expect(generateButton.disabled).toBe(true);
     expect(generateButton.title).toBe('请先填写全页画风或分镜描述');
-    expect((screen.getByRole('button', { name: '先生成整页后可局部重绘本格' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByRole('combobox', { name: '本格画面描述' }), { target: { value: '1girl, rain' } });
     generateButton = screen.getByRole('button', { name: '生成整页' }) as HTMLButtonElement;
     expect(generateButton.disabled).toBe(false);
@@ -3050,8 +3044,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     seed.globalBasePrompt = 'anime manga style';
     seed.characterReferences = {
       enabled: true,
-      slots: [{ id: 'ref-1', enabled: true, mode: 'character', imageBase64: 'AA==', fidelity: 1, strength: 1 }],
-    } as never;
+      slots: [{ assetId: 'ref-1', type: 'style', fidelity: 1, strength: 1 }],
+    };
     saveComicDraft(seed);
 
     renderStudio();
@@ -3108,9 +3102,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     vi.spyOn(comicPageEngine, 'resolveComicPageOperation').mockReturnValue({
       operation: 'text-to-image',
       lockConfig: { strength: 0.65, noise: 0 } as never,
-      usedImg2ImgRefFallback: false,
-      img2ImgStrength: 0.85,
-      img2ImgNoise: 0.05,
     });
     vi.spyOn(comicPageEngine, 'buildComicPageZoneRequest').mockReturnValue({
       operation: 'text-to-image',
@@ -3120,26 +3111,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       warnings: [],
     } as never);
     vi.spyOn(comicPageEngine, 'stitchComicZoneImages').mockResolvedValue(new Blob(['x']) as never);
-    vi.spyOn(comicLayoutTemplateRenderer, 'renderComicZoneLayoutTemplate').mockReturnValue({
-      dataUrl: 'data:image/png;base64,AA==',
-      width: 832,
-      height: 1216,
-    } as never);
     vi.spyOn(comicLayoutTemplateRenderer, 'renderComicZoneInfillTemplate').mockResolvedValue({
       baseDataUrl: 'data:image/png;base64,AA==',
       maskDataUrl: 'data:image/png;base64,AA==',
       preparedEdit: { image: 'data:image/png;base64,AA==', mask: 'data:image/png;base64,AA==' },
-    } as never);
-    vi.spyOn(comicInpaintEngine, 'buildComicPanelInpaintRequest').mockReturnValue({
-      focused: false,
-      focusedRect: undefined,
-      prompt: '1girl',
-      negative: '',
-      params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 20 },
-      strength: 0.7,
-      warnings: [],
-      guard: { level: 'ok' },
-      skippedPreciseRefs: false,
     } as never);
     vi.spyOn(comicInpaintEngine, 'loadImageAsDataUrl').mockResolvedValue({
       dataUrl: 'data:image/png;base64,AA==',
@@ -3198,9 +3173,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(readHref()).toBe(urls[0]);
 
     fireEvent.click(screen.getByRole('button', { name: '切换到第 3 格' }));
+    const strength = screen.getByRole('slider', { name: '重绘强度' }) as HTMLInputElement;
+    expect(strength.valueAsNumber).toBe(0.88);
+    fireEvent.change(strength, { target: { value: '0.73' } });
     fireEvent.click(screen.getByRole('button', { name: '重绘本格' }));
     await waitFor(() => {
       expect(readHref()).toBe(urls[1]);
+      expect(comicInpaintEngine.prepareComicPanelInpaintEdit).toHaveBeenCalledWith(expect.objectContaining({ strength: 0.73, baseWidth: 832, baseHeight: 1216 }));
     });
 
     fireEvent.click(screen.getByRole('button', { name: '整页底图' }));
@@ -3312,12 +3291,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const initialCast = await executeAgentCommand('list_comic_cast', {}, true) as {
       bookId: string;
       castMembers: ComicBookCastMember[];
-      activeReferenceAssetIds: string[];
-      referencesEnabled: boolean;
     };
     expect(initialCast.bookId).toBe(initialPage.bookId);
     expect(initialCast.castMembers).toEqual([]);
-    expect(initialCast.referencesEnabled).toBe(false);
 
     const updated = await executeAgentCommand('update_comic_cast', {
       mode: 'replace',
@@ -3351,45 +3327,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       prompt: '1girl, silver hair, red scarf',
       negativePrompt: 'bad hands',
       characterChainId: 'chain-1',
-      reference: { assetId: 'asset-1' },
     });
 
     const logged = await executeAgentCommand('list_comic_cast', {}, true) as {
       castMembers: ComicBookCastMember[];
-      activeReferenceAssetIds: string[];
-      referencesEnabled: boolean;
     };
     expect(logged.castMembers).toHaveLength(3);
-    expect(logged.referencesEnabled).toBe(false);
-
-    // 精准参考：单角色替换 -> 合并 -> 清空 -> 省略 castIds 取全表有参考成员
-    const replaceRefs = await executeAgentCommand('apply_comic_cast_references', { castIds: ['c1'], mode: 'replace' }, false) as {
-      ok: boolean; pageId: string; enabled: boolean; slotCount: number; assetIds: string[];
-    };
-    expect(replaceRefs).toEqual({
-      ok: true,
-      pageId: initialPage.pageId,
-      enabled: true,
-      slotCount: 1,
-      assetIds: ['asset-1'],
-    });
-    const mergeRefs = await executeAgentCommand('apply_comic_cast_references', { castIds: ['c2'], mode: 'merge' }, false) as {
-      enabled: boolean; slotCount: number; assetIds: string[];
-    };
-    expect(mergeRefs).toMatchObject({ enabled: true, slotCount: 2, assetIds: ['asset-1', 'asset-2'] });
-    const listedActive = await executeAgentCommand('list_comic_cast', {}, true) as {
-      activeReferenceAssetIds: string[]; referencesEnabled: boolean;
-    };
-    expect(listedActive.referencesEnabled).toBe(true);
-    expect(listedActive.activeReferenceAssetIds).toEqual(['asset-1', 'asset-2']);
-    const cleared = await executeAgentCommand('apply_comic_cast_references', { mode: 'clear' }, false) as {
-      enabled: boolean; slotCount: number; assetIds: string[];
-    };
-    expect(cleared).toMatchObject({ enabled: false, slotCount: 0, assetIds: [] });
-    const allRefs = await executeAgentCommand('apply_comic_cast_references', {}, false) as {
-      enabled: boolean; slotCount: number; assetIds: string[];
-    };
-    expect(allRefs).toMatchObject({ enabled: true, slotCount: 2, assetIds: ['asset-1', 'asset-2'] });
+    expect(logged.castMembers.every(member => !('reference' in member))).toBe(true);
 
     // add_comic_anchor 带 castId 自动带入角色词，sourceCharacterId 使用角色链 id
     const anchorRes = await executeAgentCommand('add_comic_anchor', { castId: 'c1', x: 0.5, y: 0.5 }, false) as {
@@ -3439,11 +3383,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       page: { id: string; title: string };
     };
     expect(stateAfterAdd.page).toMatchObject({ id: added.pageId, title: '第二页' });
-    const castAfterAdd = await executeAgentCommand('list_comic_cast', {}, true) as {
-      activeReferenceAssetIds: string[]; referencesEnabled: boolean;
-    };
-    expect(castAfterAdd.referencesEnabled).toBe(false);
-    expect(castAfterAdd.activeReferenceAssetIds).toEqual([]);
+    const castAfterAdd = await executeAgentCommand('list_comic_cast', {}, true) as { castMembers: ComicBookCastMember[] };
+    expect(castAfterAdd.castMembers).toEqual(logged.castMembers);
     expect(afterAddPage.panels).toHaveLength(1);
 
     // 第二页写提示词并复制第三页
@@ -3515,7 +3456,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     ).rejects.toThrow(/最后一页/);
   });
 
-  it('wires inspector cast chips to toggle, apply-all and clear page precise references', async () => {
+  it('本话角色保留文字定位，设定页不装配角色参考', async () => {
     const page = createInitialComicDraft();
     const spec = buildDefaultComicBookSpec('manga-portrait');
     spec.castMembers = [
@@ -3523,13 +3464,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
         id: 'c1',
         label: '女主',
         prompt: '1girl',
-        reference: { assetId: 'asset-1', type: 'character_style', strength: 1, fidelity: 1 },
       },
       {
         id: 'c2',
         label: '男主',
         prompt: '1boy',
-        reference: { assetId: 'asset-2', type: 'character_style', strength: 1, fidelity: 1 },
       },
     ];
     const book = createComicBook('本话角色测试', [page], { id: 'book-cast-ui', spec });
@@ -3547,23 +3486,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect(info.bookTitle).toBe('本话角色测试');
     });
 
-    const readRefs = async () => await executeAgentCommand('list_comic_cast', {}, true) as {
-      activeReferenceAssetIds: string[];
-      referencesEnabled: boolean;
-    };
-
-    fireEvent.click(await screen.findByRole('button', { name: '女主' }));
-    expect(await readRefs()).toMatchObject({ referencesEnabled: true, activeReferenceAssetIds: ['asset-1'] });
-    fireEvent.click(screen.getByRole('button', { name: '女主' }));
-    expect(await readRefs()).toMatchObject({ referencesEnabled: false, activeReferenceAssetIds: [] });
-
-    fireEvent.click(screen.getByRole('button', { name: '全选参考' }));
-    expect(await readRefs()).toMatchObject({
-      referencesEnabled: true,
-      activeReferenceAssetIds: ['asset-1', 'asset-2'],
-    });
-    fireEvent.click(screen.getByRole('button', { name: '清空' }));
-    expect(await readRefs()).toMatchObject({ referencesEnabled: false, activeReferenceAssetIds: [] });
+    expect(screen.queryByRole('button', { name: '全选参考' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '添加本话角色定位：女主' }));
+    expect(screen.getByDisplayValue('1girl')).toBeTruthy();
   });
 
   it('applies a storyboard plan atomically to the current page and undoes in one step', async () => {
@@ -3682,9 +3608,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     vi.spyOn(comicPageEngine, 'resolveComicPageOperation').mockReturnValue({
       operation: 'text-to-image',
       lockConfig: { strength: 0.65, noise: 0 } as never,
-      usedImg2ImgRefFallback: false,
-      img2ImgStrength: 0.85,
-      img2ImgNoise: 0.05,
     });
     vi.spyOn(comicPageEngine, 'buildComicPageZoneRequest').mockReturnValue({
       operation: 'text-to-image',

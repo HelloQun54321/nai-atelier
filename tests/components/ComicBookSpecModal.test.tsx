@@ -141,7 +141,7 @@ describe('ComicBookSpecModal', () => {
     fireEvent.click(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' }));
   });
 
-  it('adds cast members from character chains and submits spec.castMembers on create', () => {
+  it('从角色库仅导入角色词、负面词与来源，不继承绑定的精准参考', () => {
     const styleChain = {
       id: 'style-1',
       name: '测试画风',
@@ -179,17 +179,17 @@ describe('ComicBookSpecModal', () => {
 
     expect((within(dialog).getByPlaceholderText('角色名') as HTMLInputElement).value).toBe('银发女主');
     expect((within(dialog).getByPlaceholderText('外貌/服装英文词') as HTMLInputElement).value).toBe('1girl, silver hair, blue eyes');
-    expect(dialog.querySelector('img')?.getAttribute('src')).toContain('/api/character-references/asset-1/thumbnail');
+    expect(within(dialog).queryByRole('button', { name: /参考图/ })).toBeNull();
 
     fireEvent.click(within(dialog).getByRole('button', { name: '创建作品' }));
     const payload = onConfirm.mock.calls[0][0] as { spec: ComicBookSpec };
+    expect(payload.spec.castMembers?.[0]).not.toHaveProperty('reference');
     expect(payload.spec.castMembers).toEqual([
       expect.objectContaining({
         characterChainId: 'char-1',
         label: '银发女主',
         prompt: '1girl, silver hair, blue eyes',
         negativePrompt: 'bad hands',
-        reference: expect.objectContaining({ assetId: 'asset-1', type: 'character' }),
       }),
     ]);
   });
@@ -210,7 +210,7 @@ describe('ComicBookSpecModal', () => {
     ]);
   });
 
-  it('clears a bound cast reference and deletes cast members before saving in edit mode', () => {
+  it('编辑规格时可删除角色并保留其余角色词', () => {
     const initialSpec: ComicBookSpec = {
       ...buildDefaultComicBookSpec('manga-portrait'),
       castMembers: [
@@ -218,7 +218,6 @@ describe('ComicBookSpecModal', () => {
           id: 'cast-1',
           label: '银发女主',
           prompt: 'silver hair',
-          reference: { assetId: 'asset-1', type: 'character', strength: 1, fidelity: 1 },
         },
         { id: 'cast-2', label: '黑发少年', prompt: 'black hair' },
       ],
@@ -226,9 +225,6 @@ describe('ComicBookSpecModal', () => {
     const { onConfirm } = renderModal({ mode: 'edit', initialTitle: '雨夜便利店', initialSpec });
     const dialog = screen.getByRole('dialog', { name: '作品规格设置' });
 
-    expect(dialog.querySelector('img')?.getAttribute('src')).toContain('/api/character-references/asset-1/thumbnail');
-    fireEvent.click(within(dialog).getByRole('button', { name: '清除参考图：银发女主' }));
-    expect(dialog.querySelector('img')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: '删除出场角色：黑发少年' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '保存规格' }));
 

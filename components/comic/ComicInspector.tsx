@@ -51,9 +51,6 @@ interface ComicInspectorProps {
   onForceEmptySeedChange?: (enabled: boolean) => void;
   notify?: (message: string, type?: 'success' | 'error') => void;
   bookCastMembers?: ComicBookCastMember[];
-  onToggleCastReference?: (member: ComicBookCastMember) => void;
-  onApplyAllCastReferences?: (members: ComicBookCastMember[]) => void;
-  onOpenBookSpec?: () => void;
   onSelectTab: (tab: ComicInspectorTab) => void;
   onSelect: (selection: ComicSelection) => void;
   onQuickAddPanel: () => void;
@@ -68,7 +65,7 @@ interface ComicInspectorProps {
   onBeginPanelSliderEdit?: () => void;
   onCommitPanelSliderEdit?: (panelId: string) => void;
   onGeneratePage: () => void;
-  onRedrawPanel: (panelId: string) => void;
+  onRedrawPanel: (panelId: string, strength: number) => void;
   onUploadPageImage: (file: File) => void;
   onSelectPageHistoryImage: (item: LocalGenItem) => void;
   onRestoreOriginalPageImage: () => void;
@@ -121,9 +118,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onForceEmptySeedChange,
   notify,
   bookCastMembers,
-  onToggleCastReference,
-  onApplyAllCastReferences,
-  onOpenBookSpec,
   onSelectTab,
   onSelect,
   onQuickAddPanel,
@@ -277,10 +271,13 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   const pagePlan = useMemo(() => planComicPageZones(draft), [draft]);
   const pageZoneHardExceeded = pagePlan.overallLevel === 'hard-exceeded';
   const generating = Boolean(generatingMode);
-  const generateDisabled = generating || !canGenerate || pageZoneHardExceeded;
+  const missingFrames = draft.aiPage.layoutLockMode !== 'txt2img' && pagePlan.totalPanels === 0;
+  const generateDisabled = generating || !canGenerate || pageZoneHardExceeded || missingFrames;
   const primaryLabel = hasPageImage ? t('重新生成整页') : t('生成整页');
   const generateProgressText = generationStageText || t('生成中…');
-  const generateDisabledReason = pageZoneHardExceeded
+  const generateDisabledReason = missingFrames
+    ? t('当前页面还没有分镜格')
+    : pageZoneHardExceeded
     ? t('分镜或定位点过多（超过 24 槽上限），请先减少定位点')
     : (canGenerate ? undefined : t('请先填写全页画风或分镜描述'));
 
@@ -322,10 +319,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onNegativeOpenChange={setStyleNegativeOpen}
             advancedOpen={styleAdvancedOpen}
             onAdvancedOpenChange={setStyleAdvancedOpen}
-            bookCastMembers={bookCastMembers}
-            onToggleCastReference={onToggleCastReference}
-            onApplyAllCastReferences={onApplyAllCastReferences}
-            onOpenBookSpec={onOpenBookSpec}
           />
         )}
 

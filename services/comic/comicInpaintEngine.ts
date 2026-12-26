@@ -1,20 +1,19 @@
 import type { CharacterParams, NAIParams } from '../../types';
 import {
   dataUrlToBlob,
-  getFocusedImageEditGeometry,
-  type ImageEditRect,
   type PreparedImageEdit,
 } from '../imageEdit';
-import { getDefaultStepsForModel, isNaiMediumModel } from '../naiModels';
+import { getDefaultStepsForModel, getNaiModelFixedSettings } from '../naiModels';
 import type { NaiRuntimeConfig } from '../naiRuntime';
+import { clampAnchorCoord, getPanelBoundingBox } from './comicGeometry';
 import {
-  clampAnchorCoord,
-  matchFreeOpusResolution,
-} from './comicGeometry';
-import {
-  buildReversePixelLockMaskAlpha,
   panelToLayoutGuide,
+  prepareZoneInfillPanel,
   quantizeCoverageBlockMaskRgba,
+  resolveInfillMaskGeometryParams,
+  strokeInfillFrame,
+  tracePolygon,
+  type ZoneInfillPanel,
 } from './comicLayoutTemplateRenderer';
 import {
   EXPLICIT_BACKGROUND_REGEX,
@@ -28,25 +27,22 @@ import {
 import {
   assembleV5TextSafePrompt,
   buildComicBubbleSlotPrompt,
-  cleanCommaList,
   COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS,
   COMIC_CLEAN_VECTOR_NEGATIVE_TAGS,
   COMIC_CLEAN_VECTOR_POSITIVE_TAGS,
+  normalizeComicDialogueText,
   resolveComicBubblePromptTags,
   resolveComicQualityPreset,
   resolveComicTailDirection,
   sanitizeComicNegativeConflicts,
+  withComicInfillBorderSuppression,
 } from './comicPromptShared';
-import {
-  resolveComicGenerationReferences,
-  resolveComicReferenceCapabilities,
-} from './comicReferences';
+import { resolveComicGenerationReferences } from './comicReferences';
 import type {
   ComicAnchor,
   ComicDialogueMode,
   ComicPageDraft,
   ComicPanel,
-  ComicPoint,
 } from './comicTypes';
 
 export const COMIC_PANEL_INPAINT_DEFAULT_STRENGTH = 0.88;
@@ -66,10 +62,7 @@ export interface CompiledComicPanelInpaintRequest {
   warnings: string[];
   strength: number;
   noise: 0;
-  focused: boolean;
   rect: ComicPanelInpaintRect;
-  focusedRect: ImageEditRect;
-  skippedPreciseRefs: boolean;
 }
 
 const roundCoord = (value: number): number => Math.round((Number.isFinite(value) ? value : 0) * 1000) / 1000;
@@ -117,7 +110,7 @@ const resolveStrength = (value: number | undefined): number => {
   const raw = typeof value === 'number' && Number.isFinite(value)
     ? value
     : COMIC_PANEL_INPAINT_DEFAULT_STRENGTH;
-  return Math.max(0.4, Math.min(0.99, raw));
+  return Math.max(0, Math.min(1, raw));
 };
 
 const findNearestSpeakerAnchor = (
@@ -184,24 +177,12 @@ const compileAnchorCaption = (
   };
 };
 
-const resolvePanelRawPoints = (panel: ComicPanel): ComicPoint[] => (
-  panel.points && panel.points.length >= 3
-    ? panel.points
-    : [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }]
-);
-
-/**
- * 编译单格「逆向像素锁局部重绘」V5 请求：
- * - 只针对当前 ComicPanel，消费旋转后的多边形与包围盒；
- * - 绝不加入 `single panel` / `multiple views` 等跨格防裂词（局部蒙版已限定单格，防裂词会干扰单格构图）；
- * - 精准参考按模型 inpainting 能力判断，关闭能力时返回 `skippedPreciseRefs: true`。
- */
+/** 单格仅借用整页上下文，不带参考图和跨格防裂词。 */
 export const buildComicPanelInpaintRequest = (
   page: ComicPageDraft,
   panel: ComicPanel,
   options?: {
     strength?: number;
-    focused?: boolean;
     baseWidth?: number;
     baseHeight?: number;
     forceEmptySeed?: boolean;
@@ -231,7 +212,6 @@ export const buildComicPanelInpaintRequest = (
     width: roundCoord((rectBottomRight.x - rectTopLeft.x) / baseWidth),
     height: roundCoord((rectBottomRight.y - rectTopLeft.y) / baseHeight),
   };
-  const focused = options?.focused !== false;
   const strength = resolveStrength(options?.strength);
   const dialogueMode: ComicDialogueMode = page.dialogueMode === 'ai-bubble' ? 'ai-bubble' : 'clean-vector';
   const warnings: string[] = [];
@@ -266,7 +246,7 @@ export const buildComicPanelInpaintRequest = (
   const cappedAnchors = keptAnchors.slice(0, COMIC_ANCHOR_HARD_LIMIT);
   const enabledBubbleAnchors = enabledAnchors.filter(anchor => anchor.kind === 'bubble');
   const hasTextBubble = dialogueMode === 'ai-bubble'
-    && enabledBubbleAnchors.some(anchor => Boolean(anchor.bubbleText?.trim()));
+    && enabledBubbleAnchors.some(anchor => Boolean(normalizeComicDialogueText(anchor.bubbleText)));
 
   const modeFramingTags: string[] = [];
   const negParts: string[] = [
@@ -319,51 +299,21 @@ export const buildComicPanelInpaintRequest = (
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
-  const isMedium = isNaiMediumModel(page.v5Model);
-  const steps = isMedium ? 14 : (page.steps || getDefaultStepsForModel(page.v5Model));
-  const targetRes = focused
-    ? matchFreeOpusResolution(page.width * pageRect.width, page.height * pageRect.height)
-    : matchFreeOpusResolution(page.width, page.height);
-
-  // 围绕页面格框向外扩 12% 上下文边距，再经 cover 视口映射到底图原图像素坐标。
-  const padX = pageRect.width * 0.12;
-  const padY = pageRect.height * 0.12;
-  const fx = Math.max(0, pageRect.x - padX);
-  const fy = Math.max(0, pageRect.y - padY);
-  const fw = Math.min(1 - fx, pageRect.width + padX * 2);
-  const fh = Math.min(1 - fy, pageRect.height + padY * 2);
-  const focusedTopLeft = toBasePixel(fx, fy);
-  const focusedBottomRight = toBasePixel(fx + fw, fy + fh);
-  const focusedRect: ImageEditRect = {
-    x: Math.round(focusedTopLeft.x),
-    y: Math.round(focusedTopLeft.y),
-    width: Math.max(64, Math.round(focusedBottomRight.x - focusedTopLeft.x)),
-    height: Math.max(64, Math.round(focusedBottomRight.y - focusedTopLeft.y)),
-  };
-
-  const capabilities = resolveComicReferenceCapabilities(page.v5Model, options?.runtime);
-  const preciseRefsRequested = Boolean(
-    page.characterReferences?.enabled
-    && page.characterReferences.slots.length > 0,
-  );
-  const skippedPreciseRefs = preciseRefsRequested && !capabilities.preciseInpainting;
-  if (skippedPreciseRefs) {
-    warnings.push('当前模型局部重绘不支持精准参考，已自动跳过');
-  }
-
+  const fixed = getNaiModelFixedSettings(page.v5Model, options?.runtime ?? undefined);
+  const steps = fixed?.steps ?? (page.steps || getDefaultStepsForModel(page.v5Model));
   const effectiveSeed = options?.forceEmptySeed ? undefined : page.seed;
   const params: NAIParams = {
     model: page.v5Model,
-    width: targetRes.width,
-    height: targetRes.height,
+    width: baseWidth,
+    height: baseHeight,
     steps,
     scale: page.scale || 5,
-    sampler: isMedium ? 'k_euler_ancestral' : (page.sampler || 'k_euler_ancestral'),
+    sampler: fixed?.sampler ?? (page.sampler || 'k_euler_ancestral'),
     noiseSchedule: page.noiseSchedule || 'karras',
-    cfgRescale: isMedium ? 0 : (page.cfgRescale ?? 0),
+    cfgRescale: fixed ? 0 : (page.cfgRescale ?? 0),
     variety: page.variety === true,
     qualityPresetId: quality.qualityPresetId,
-    ucPresetId: isMedium ? 'heavy' : (page.ucPresetId || 'light'),
+    ucPresetId: fixed?.ucPresetId ?? (page.ucPresetId || 'light'),
     ...(effectiveSeed !== undefined ? { seed: effectiveSeed } : {}),
     ...resolveComicGenerationReferences(page, { inpainting: true, runtime: options?.runtime }),
     useCoords: Boolean(panel.useCoords) && characters.length > 0,
@@ -372,16 +322,13 @@ export const buildComicPanelInpaintRequest = (
 
   return {
     prompt: assembleV5TextSafePrompt(promptParts),
-    negative: cleanCommaList(negParts.filter(Boolean).join(', ')),
+    negative: withComicInfillBorderSuppression(negParts.join(', ')),
     params,
     guard,
     warnings,
     strength,
     noise: 0,
-    focused,
     rect,
-    focusedRect,
-    skippedPreciseRefs,
   };
 };
 
@@ -407,130 +354,146 @@ export const loadImageAsDataUrl = async (url: string): Promise<{ dataUrl: string
   return { dataUrl: canvas.toDataURL('image/png'), width, height };
 };
 
-const canvasToPngBlob = async (canvas: HTMLCanvasElement): Promise<Blob> => {
-  if (typeof canvas.toBlob === 'function') {
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(v => resolve(v), 'image/png'));
-    if (blob) return blob;
-  }
-  return dataUrlToBlob(canvas.toDataURL('image/png'));
-};
-
-/**
- * 构建单格「旋转多边形 1/8 二值块掩码 + 逆向像素锁」局部重绘原料：
- * - Focused 时按 getFocusedImageEditGeometry 裁剪放大；
- * - 以旋转后多边形绘制 4px 外扩描边掩码，1/8 块量化后生成严格二值蒙版；
- * - compositeMask 中 mask=0 像素 alpha=0（整页/邻格 100% 比特保留原图），重绘内缘 2px 羽化。
- */
-export const prepareComicPanelInpaintEdit = async (input: {
-  baseDataUrl: string;
+interface PanelInpaintInput {
   baseWidth: number;
   baseHeight: number;
   panel: ComicPanel;
+  panels: ComicPanel[];
   pageWidth: number;
   pageHeight: number;
-  focused: boolean;
-  focusedRect?: ImageEditRect;
-}): Promise<PreparedImageEdit> => {
-  const originalImage = await dataUrlToBlob(input.baseDataUrl);
-  const bitmap = await createImageBitmap(originalImage);
-  const focusedGeometry = input.focused && input.focusedRect
-    ? getFocusedImageEditGeometry(input.baseWidth, input.baseHeight, input.focusedRect, undefined)
-    : undefined;
-  const crop = focusedGeometry?.crop ?? { x: 0, y: 0, width: input.baseWidth, height: input.baseHeight };
-  const reqW = focusedGeometry?.requestWidth ?? input.baseWidth;
-  const reqH = focusedGeometry?.requestHeight ?? input.baseHeight;
+  strength: number;
+  isFlashback: boolean;
+}
 
-  // 1. 请求分辨率底图：Focused 时裁剪放大，全页模式使用原底图。
-  const reqImgCanvas = document.createElement('canvas');
-  reqImgCanvas.width = reqW;
-  reqImgCanvas.height = reqH;
-  const rCtx = reqImgCanvas.getContext('2d');
-  if (!rCtx) {
-    bitmap.close();
-    throw new Error('无法初始化局部重绘底图画布');
-  }
-  rCtx.imageSmoothingQuality = 'high';
-  rCtx.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, reqW, reqH);
-  bitmap.close();
+/** 在整页坐标系中确定目标格、保护带与掩码，强度只决定是否清空格内旧图。 */
+export const planComicPanelInpaint = (input: PanelInpaintInput) => {
+  const { baseWidth: width, baseHeight: height, pageWidth, pageHeight, isFlashback } = input;
+  const { offX, offY, visW, visH } = computePageCoverViewport(width, height, pageWidth, pageHeight);
+  // 单格没有相邻重绘区域，统一使用常规格缝的外扩与量化参数。
+  const params = resolveInfillMaskGeometryParams(14);
+  const mapPanel = (panel: ComicPanel) => {
+    const region = prepareZoneInfillPanel(
+      panelToLayoutGuide(panel, pageWidth, pageHeight),
+      { x: 0, y: 0, width: 1, height: 1 },
+      visW, visH, params, isFlashback,
+    );
+    if (!region) return undefined;
+    // 先在整页判定出血，再把裁好的多边形与回贴坐标同步映射到原图可见区。
+    region.pts = region.pts.map(({ x, y }) => ({ x: offX + x, y: offY + y }));
+    region.spec.points = region.pts.map(({ x, y }) => [
+      Math.min(1, Math.max(0, x / width)), Math.min(1, Math.max(0, y / height)),
+    ]);
+    return region;
+  };
+  const target = mapPanel(input.panel);
+  if (!target) throw new Error('单格重绘失败');
 
-  // 2. 在请求分辨率下绘制旋转后的多边形掩码（白=重绘，黑=保留）。
-  const interiorCanvas = document.createElement('canvas');
-  interiorCanvas.width = reqW;
-  interiorCanvas.height = reqH;
-  const mCtx = interiorCanvas.getContext('2d');
-  if (!mCtx) throw new Error('无法初始化局部重绘掩码画布');
-  mCtx.fillStyle = '#000000';
-  mCtx.fillRect(0, 0, reqW, reqH);
-
-  const mapOrigPxToReq = (ox: number, oy: number) => ({
-    x: ((ox - crop.x) / Math.max(1, crop.width)) * reqW,
-    y: ((oy - crop.y) / Math.max(1, crop.height)) * reqH,
+  // 包围盒只作粗筛，保护区最终由合成器按真实多边形、边框和叠框光环裁定。
+  const paddedBounds = ({ pts, spec }: ZoneInfillPanel) => {
+    const box = getPanelBoundingBox(pts, 1, 1);
+    const pad = Math.max(spec.borderWidth / 2, spec.insetHaloPx ?? 0) + 3;
+    return { left: box.minX - pad, top: box.minY - pad, right: box.maxX + pad, bottom: box.maxY + pad };
+  };
+  const bounds = paddedBounds(target);
+  const targetIndex = input.panels.findIndex(panel => panel.id === input.panel.id);
+  const protectedPanels = input.panels.flatMap((panel, index) => {
+    if (panel.id === input.panel.id) return [];
+    // 叠框在所有主格之上；重绘叠框时不能用其下方的主格或较低叠框覆盖新图。
+    if (input.panel.inset) {
+      const z = (panel.zIndex || 0) - (input.panel.zIndex || 0);
+      if (!panel.inset || z < 0 || (z === 0 && index < targetIndex)) return [];
+    }
+    const other = mapPanel(panel);
+    if (!other) return [];
+    const box = paddedBounds(other);
+    if (box.right < bounds.left || box.bottom < bounds.top || box.left > bounds.right || box.top > bounds.bottom) return [];
+    return [other.spec];
   });
 
-  const viewport = computePageCoverViewport(input.baseWidth, input.baseHeight, input.pageWidth, input.pageHeight);
-  const guide = panelToLayoutGuide(input.panel, input.pageWidth, input.pageHeight);
-  const points = guide.points && guide.points.length >= 3
-    ? guide.points
-    : resolvePanelRawPoints(input.panel);
-  const pts = points.map(pt => mapOrigPxToReq(
-    viewport.offX + pt.x * viewport.visW,
-    viewport.offY + pt.y * viewport.visH,
-  ));
-  if (pts.length >= 3) {
-    mCtx.save();
-    mCtx.beginPath();
-    pts.forEach((pt, index) => {
-      if (index === 0) mCtx.moveTo(pt.x, pt.y);
-      else mCtx.lineTo(pt.x, pt.y);
-    });
-    mCtx.closePath();
-    mCtx.fillStyle = '#ffffff';
-    mCtx.fill();
-    mCtx.strokeStyle = '#ffffff';
-    mCtx.lineWidth = 4;
-    mCtx.lineJoin = 'miter';
-    mCtx.stroke();
-    mCtx.restore();
+  return {
+    target,
+    protectedPanels,
+    params,
+    guideColor: isFlashback ? '#ffffff' : '#0a0a0a',
+    clearInterior: resolveStrength(input.strength) >= 0.98,
+  };
+};
+
+/** 单格始终保留原生整页上下文，合成时以未加保护带的成品为底，只替换目标多边形。 */
+export const prepareComicPanelInpaintEdit = async (
+  input: PanelInpaintInput & { baseDataUrl: string },
+): Promise<PreparedImageEdit> => {
+  const { baseWidth: width, baseHeight: height, isFlashback } = input;
+  const { target, protectedPanels, params, guideColor, clearInterior } = planComicPanelInpaint(input);
+  const image = document.createElement('canvas');
+  const mask = document.createElement('canvas');
+  image.width = mask.width = width;
+  image.height = mask.height = height;
+  const ctx = image.getContext('2d');
+  const maskCtx = mask.getContext('2d');
+  if (!ctx) throw new Error('无法初始化局部重绘底图画布');
+  if (!maskCtx) throw new Error('无法初始化局部重绘掩码画布');
+  const originalImage = await dataUrlToBlob(input.baseDataUrl);
+  const bitmap = await createImageBitmap(originalImage);
+  try {
+    ctx.drawImage(bitmap, 0, 0, width, height);
+  } finally {
+    bitmap.close();
   }
 
-  // 3. 1/8 严格二值块量化 + 2px 内缘羽化逆向像素锁。
-  const intImg = mCtx.getImageData(0, 0, reqW, reqH);
-  const { maskBinary, maskRgba } = quantizeCoverageBlockMaskRgba(intImg.data, reqW, reqH, 0.3);
-
-  const reqMaskCanvas = document.createElement('canvas');
-  reqMaskCanvas.width = reqW;
-  reqMaskCanvas.height = reqH;
-  const rmCtx = reqMaskCanvas.getContext('2d');
-  if (!rmCtx) throw new Error('无法写入重绘掩码画布');
-  const rmData = rmCtx.createImageData(reqW, reqH);
-  rmData.data.set(maskRgba);
-  rmCtx.putImageData(rmData, 0, 0);
-
-  const revAlpha = buildReversePixelLockMaskAlpha(maskBinary, reqW, reqH, 2);
-  const compCanvas = document.createElement('canvas');
-  compCanvas.width = reqW;
-  compCanvas.height = reqH;
-  const cCtx = compCanvas.getContext('2d');
-  if (!cCtx) throw new Error('无法写入逆向像素锁回贴蒙版');
-  const compImg = cCtx.createImageData(reqW, reqH);
-  for (let i = 0; i < reqW * reqH; i++) {
-    const p = i * 4;
-    compImg.data[p] = 255;
-    compImg.data[p + 1] = 255;
-    compImg.data[p + 2] = 255;
-    compImg.data[p + 3] = revAlpha[i];
+  // 对称描边只保留外半边，微调时格内连边缘笔触都保留。
+  ctx.save();
+  tracePolygon(ctx, target.pts);
+  ctx.rect(0, 0, width, height);
+  ctx.clip('evenodd');
+  strokeInfillFrame(ctx, target, guideColor, params.guideOutPx * 2);
+  ctx.restore();
+  if (clearInterior) {
+    tracePolygon(ctx, target.pts);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    strokeInfillFrame(ctx, target, guideColor, params.seamWidth * 2);
   }
-  cCtx.putImageData(compImg, 0, 0);
+
+  tracePolygon(maskCtx, target.pts);
+  maskCtx.fillStyle = '#ffffff';
+  maskCtx.fill();
+  const seal = clearInterior && !isFlashback && target.spec.borderWidth > 0
+    ? maskCtx.getImageData(0, 0, width, height).data
+    : undefined;
+  strokeInfillFrame(maskCtx, target, '#ffffff', params.maskExpandPx * 2);
+  const coverage = maskCtx.getImageData(0, 0, width, height);
+  const { maskBinary, maskRgba } = quantizeCoverageBlockMaskRgba(coverage.data, width, height, params.covThreshold);
+  coverage.data.set(maskRgba);
+  maskCtx.putImageData(coverage, 0, 0);
+
+  // 只封住整格清空后被量化漏掉的白点，回忆页的保护色与清空色相同。
+  if (seal) {
+    const base = ctx.getImageData(0, 0, width, height);
+    for (let i = 0; i < maskBinary.length; i++) {
+      const p = i * 4;
+      if (maskBinary[i] || seal[p + 3] <= 127) continue;
+      base.data[p] = base.data[p + 1] = base.data[p + 2] = 10;
+      base.data[p + 3] = 255;
+    }
+    ctx.putImageData(base, 0, 0);
+  }
 
   return {
-    image: focusedGeometry ? reqImgCanvas.toDataURL('image/png') : input.baseDataUrl,
-    mask: reqMaskCanvas.toDataURL('image/png'),
+    image: image.toDataURL('image/png'),
+    mask: mask.toDataURL('image/png'),
     originalImage,
-    compositeMask: await canvasToPngBlob(compCanvas),
-    requestWidth: reqW,
-    requestHeight: reqH,
-    sourceWidth: input.baseWidth,
-    sourceHeight: input.baseHeight,
-    focusedGeometry,
+    panelTrimComposition: {
+      mode: 'single-panel-patch',
+      basePageImage: input.baseDataUrl,
+      gutterColor: isFlashback ? '#08080a' : '#ffffff',
+      isFlashback,
+      panels: [target.spec],
+      protectedPanels,
+    },
+    requestWidth: width,
+    requestHeight: height,
+    sourceWidth: width,
+    sourceHeight: height,
   };
 };

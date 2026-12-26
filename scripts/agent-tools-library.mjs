@@ -44,7 +44,6 @@ const COMIC_CANVAS_COMMANDS = [
   'reorder_comic_pages',
   'delete_comic_page',
   'update_comic_cast',
-  'apply_comic_cast_references',
   'apply_comic_template',
   'apply_comic_storyboard',
   'edit_comic_panel',
@@ -60,12 +59,12 @@ const comicRandomSuffix = () => randomBytes(3).toString('hex');
 const isComicObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
 const COMIC_PAPER_LAYOUT_PRESETS = {
-  'manga-portrait': { width: 832, height: 1216, readingDirection: 'rtl', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 3, borderColor: '#111827' },
-  'manga-spread': { width: 1216, height: 832, readingDirection: 'rtl', marginX: 0.035, marginY: 0.035, gutterX: 14, gutterY: 14, borderWidth: 3, borderColor: '#111827' },
+  'manga-portrait': { width: 832, height: 1216, readingDirection: 'rtl', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 2, borderColor: '#111827' },
+  'manga-spread': { width: 1216, height: 832, readingDirection: 'rtl', marginX: 0.035, marginY: 0.035, gutterX: 14, gutterY: 14, borderWidth: 2, borderColor: '#111827' },
   'webtoon-strip': { width: 832, height: 2048, readingDirection: 'ltr', marginX: 0.03, marginY: 0.03, gutterX: 12, gutterY: 22, borderWidth: 2, borderColor: '#111827' },
   'webtoon-vertical': { width: 832, height: 2048, readingDirection: 'ltr', marginX: 0.03, marginY: 0.03, gutterX: 12, gutterY: 22, borderWidth: 2, borderColor: '#111827' },
-  'square-page': { width: 1024, height: 1024, readingDirection: 'ltr', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 3, borderColor: '#111827' },
-  'square-1024': { width: 1024, height: 1024, readingDirection: 'ltr', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 3, borderColor: '#111827' },
+  'square-page': { width: 1024, height: 1024, readingDirection: 'ltr', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 2, borderColor: '#111827' },
+  'square-1024': { width: 1024, height: 1024, readingDirection: 'ltr', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 2, borderColor: '#111827' },
 };
 
 const normalizeComicPageDialogueMode = value =>
@@ -1266,7 +1265,7 @@ export function createLibraryAgentTools(ctx) {
     {
       name: 'manage_comic_studio',
       label: '管理漫画工坊',
-      description: '管理漫画作品与漫画工坊：list_books/get_book/create_book/update_book/delete_book 维护书架，管理漫画字体；canvas_command 提供统一格子画布操作（多格=分格，单满页格=整页图，不假设旧 AI 整页模式、后端素材库或贴纸/独立图片图层）：读取当前状态/模板/锚点/本话出场角色表/当前页/画布预览，页级管理（add_comic_page/duplicate_comic_page/reorder_comic_pages/delete_comic_page/switch_comic_page），更新本话角色表与装配精准参考（apply_comic_cast_references 为收费参考，须先明确告知并按需装配），套用模板/分镜格/锚点/排版嵌字，以及受控整页生图 generate_comic_page（生图后用 inspect_comic_canvas 审图再嵌气泡）。plan_storyboard 只返回规划，须经用户确认后用 canvas_command(apply_comic_storyboard) 一次写入统一格子画布；add_comic_anchor 传 castId 可自动带入角色词。画布命令用 command 指定命令，payload 传参数；先 read_comic_page 取得 pageId、图层 ID 和命令参数。视觉排版先 inspect_comic_canvas({hideLettering:true})，再 layout_comic_bubbles({pageId,ids,avoid,speakers})。',
+      description: '管理漫画作品与漫画工坊：list_books/get_book/create_book/update_book/delete_book 维护书架，管理漫画字体；canvas_command 提供统一格子画布操作（多格=分格，单满页格=整页图，不假设旧 AI 整页模式、后端素材库或贴纸/独立图片图层）：读取当前状态/模板/锚点/本话出场角色表/当前页/画布预览，页级管理（add_comic_page/duplicate_comic_page/reorder_comic_pages/delete_comic_page/switch_comic_page），更新本话角色表，套用模板/分镜格/锚点/排版嵌字，以及受控整页生图 generate_comic_page（生图后用 inspect_comic_canvas 审图再嵌气泡）。plan_storyboard 只返回规划，须经用户确认后用 canvas_command(apply_comic_storyboard) 一次写入统一格子画布；add_comic_anchor 传 castId 可自动带入角色词。画布命令用 command 指定命令，payload 传参数；先 read_comic_page 取得 pageId、图层 ID 和命令参数。视觉排版先 inspect_comic_canvas({hideLettering:true})，再 layout_comic_bubbles({pageId,ids,avoid,speakers})。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('list_books'), Type.Literal('get_book'), Type.Literal('create_book'), Type.Literal('update_book'), Type.Literal('delete_book'),
@@ -1277,10 +1276,10 @@ export function createLibraryAgentTools(ctx) {
         id: Type.Optional(Type.String()),
         name: Type.Optional(Type.String()),
         payload: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
-          description: '附加参数对象（顶层同名可选字段会合并覆盖 payload）。plan_storyboard：{ storyPrompt（必填）, targetPanelCount（2..8）, width, height, dialogueMode（clean-vector|ai-bubble）, castCharacters（[{ name, prompt }]）, existingGuidePanels（[{ label, x, y, width, height, points? }]）, preserveExistingLayout（bool）}；create_book：{ title?, description?, spec?, pages?（缺省自动生成单格首页）}；update_book：{ title?, description?, spec?（合并原 spec 字段，含 castMembers）, pages?（缺省保留现有页）}；apply_comic_template：{ templateId（必填）, custom（bool）, scope（full|top|bottom|left|right）}；apply_comic_storyboard：直接传 plan_storyboard 返回对象（含 title/layoutHint/guidePanels/anchors）；list_comic_templates：{ category }；list_comic_cast：{}；update_comic_cast：{ castMembers（[{ id?, characterChainId?, label, prompt, negativePrompt?, reference? }]）}；apply_comic_cast_references：{ castIds?, pageId? }；页管理：{ pageId?, pageNumber? }；add_comic_anchor：{ kind（character | bubble，背景/环境写进画格 prompt）, label, prompt, x, y, bubbleText?, castId?（传 castId 自动带入角色词）}；generate_comic_page：{ pageId?, requestId?, operation?, layoutLockMode? }。',
+          description: '附加参数对象（顶层同名可选字段会合并覆盖 payload）。plan_storyboard：{ storyPrompt（必填）, targetPanelCount（2..8）, width, height, dialogueMode（clean-vector|ai-bubble）, castCharacters（[{ name, prompt }]）, existingGuidePanels（[{ label, x, y, width, height, points? }]）, preserveExistingLayout（bool）}；create_book：{ title?, description?, spec?, pages?（缺省自动生成单格首页）}；update_book：{ title?, description?, spec?（合并原 spec 字段，含 castMembers）, pages?（缺省保留现有页）}；apply_comic_template：{ templateId（必填）, custom（bool）, scope（full|top|bottom|left|right）}；apply_comic_storyboard：直接传 plan_storyboard 返回对象（含 title/layoutHint/guidePanels/anchors）；list_comic_templates：{ category }；list_comic_cast：{}；update_comic_cast：{ castMembers（[{ id?, characterChainId?, label, prompt, negativePrompt? }]）}；页管理：{ pageId?, pageNumber? }；add_comic_anchor：{ kind（character | bubble，背景/环境写进画格 prompt）, label, prompt, x, y, bubbleText?, castId?（传 castId 自动带入角色词）}；generate_comic_page：{ pageId?, requestId?, operation?, layoutLockMode? }。',
         })),
         command: Type.Optional(Type.Union(COMIC_CANVAS_COMMANDS.map(cmd => Type.Literal(cmd)), {
-          description: 'canvas_command 命令名：只读 get_comic_studio_state（当前漫画页/分镜格/画布尺寸/模板数量）、list_comic_templates（内置与自定义分镜模板列表）、list_comic_anchors（当前页锚点列表）、list_comic_cast（本话出场角色表）、read_comic_page（当前页、图层与命令参数）、switch_comic_page（按 pageNumber/pageId 切页）、inspect_comic_canvas（漫画画布预览）；页管理 add_comic_page（新增页）、duplicate_comic_page（复制页）、reorder_comic_pages（调整页序）、delete_comic_page（删除页）；角色表与参考 update_comic_cast（更新本话出场角色表）、apply_comic_cast_references（按角色表装配精准参考）；编排与画布 apply_comic_template（套用模板）、apply_comic_storyboard（一次写入 plan_storyboard 规划）、edit_comic_panel（切模式/选格/填词）、add_comic_anchor（新增定位点，支持 castId 自动带入角色词；kind 仅支持 character | bubble，背景/环境写进画格 prompt）、update_comic_anchor（更新锚点）、apply_comic_layout（嵌字）、style_comic_bubbles（调整气泡样式）、layout_comic_bubbles（智能气泡排版）；受控整页生图 generate_comic_page（遵循只读拦截/标准确认/完全访问直行，生成后用 inspect_comic_canvas 审图再嵌气泡）。',
+          description: 'canvas_command 命令名：只读 get_comic_studio_state（当前漫画页/分镜格/画布尺寸/模板数量）、list_comic_templates（内置与自定义分镜模板列表）、list_comic_anchors（当前页锚点列表）、list_comic_cast（本话出场角色表）、read_comic_page（当前页、图层与命令参数）、switch_comic_page（按 pageNumber/pageId 切页）、inspect_comic_canvas（漫画画布预览）；页管理 add_comic_page（新增页）、duplicate_comic_page（复制页）、reorder_comic_pages（调整页序）、delete_comic_page（删除页）；角色表 update_comic_cast（更新本话出场角色表）；编排与画布 apply_comic_template（套用模板）、apply_comic_storyboard（一次写入 plan_storyboard 规划）、edit_comic_panel（切模式/选格/填词）、add_comic_anchor（新增定位点，支持 castId 自动带入角色词；kind 仅支持 character | bubble，背景/环境写进画格 prompt）、update_comic_anchor（更新锚点）、apply_comic_layout（嵌字）、style_comic_bubbles（调整气泡样式）、layout_comic_bubbles（智能气泡排版）；受控整页生图 generate_comic_page（遵循只读拦截/标准确认/完全访问直行，生成后用 inspect_comic_canvas 审图再嵌气泡）。',
         })),
         storyPrompt: Type.Optional(Type.String({ description: 'plan_storyboard：本页剧情大纲或分镜台本（与 payload.storyPrompt 等价）' })),
         targetPanelCount: Type.Optional(Type.Number({ minimum: 2, maximum: 8, description: 'plan_storyboard：目标分镜格数（2~8）' })),

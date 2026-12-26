@@ -367,11 +367,14 @@ describe('comicPromptBuilder V5 guardrails', () => {
     expect(compiled.params.cfgRescale).toBe(0);
   });
 
-  it('passes precise references to V5 text generation while keeping vibe references reserved behind capability', () => {
+  it('漫画旧草稿只恢复画风选择，按框线出图时不提交参考', () => {
     const draft = createInitialComicDraft('single-splash');
     draft.characterReferences = {
       enabled: true,
-      slots: [{ assetId: 'ref-1', assetName: '女主参考', type: 'character', strength: 1, fidelity: 1 }],
+      slots: [
+        { assetId: 'ref-1', assetName: '女主参考', type: 'character', strength: 1, fidelity: 1 },
+        { assetId: 'style-1', type: 'style', strength: 1, fidelity: 1 },
+      ],
     };
     draft.vibes = {
       enabled: true,
@@ -379,15 +382,13 @@ describe('comicPromptBuilder V5 guardrails', () => {
       slots: [{ vibeId: 'vibe-1', encodingId: 'enc-1', informationExtracted: 0.6, strength: 0.6 }],
     };
 
-    // 手动分镜走 V5 文生图：精准参考随参数下发；氛围参考接口保留但当前 V5 能力关闭不发送
     const manual = buildComicPanelGenerationInput(draft, draft.panels[0]);
-    expect(manual.params.characterReferences?.enabled).toBe(true);
-    expect(manual.params.characterReferences?.slots[0]?.assetId).toBe('ref-1');
+    expect(manual.params.characterReferences).toBeUndefined();
     expect(manual.params.vibes).toBeUndefined();
-
-    // 草稿归一化保存/恢复保留两类参考字段，供后续开放氛围参考直接接上
     const restored = normalizeComicDraft(JSON.parse(JSON.stringify(draft)));
-    expect(restored.characterReferences?.slots[0]?.assetId).toBe('ref-1');
+    expect(restored.characterReferences?.slots.map(slot => slot.assetId)).toEqual(['style-1']);
+    restored.aiPage.layoutLockMode = 'txt2img';
+    expect(buildComicPanelGenerationInput(restored, restored.panels[0]).params.characterReferences).toEqual(restored.characterReferences);
     expect(restored.vibes?.slots[0]?.vibeId).toBe('vibe-1');
   });
 });
@@ -1138,27 +1139,25 @@ describe('V5 img2img hard-lock layout template renderer upgrades', () => {
         src[idx + 3] = 255;
       }
     }
-    const narrowParams = resolveInfillMaskGeometryParams(14);
-    expect(narrowParams).toEqual({
+    const regularParams = resolveInfillMaskGeometryParams(14);
+    expect(regularParams).toEqual({
       guideOutPx: 8,
-      maskExpandPx: 2,
-      covThreshold: 0.3,
-      borderWidth: 6,
+      seamWidth: 2,
+      maskExpandPx: 2.5,
+      covThreshold: 0.24,
+      borderWidth: 2,
     });
+    expect(resolveInfillMaskGeometryParams(12)).toEqual(regularParams);
+    expect(resolveInfillMaskGeometryParams(24)).toEqual(regularParams);
     expect(resolveInfillMaskGeometryParams(10)).toEqual({
       guideOutPx: 6,
+      seamWidth: 2,
       maskExpandPx: 1,
-      covThreshold: 0.3,
-      borderWidth: 4,
-    });
-    expect(resolveInfillMaskGeometryParams(24)).toEqual({
-      guideOutPx: 8,
-      maskExpandPx: 3,
       covThreshold: 0.28,
-      borderWidth: 8,
+      borderWidth: 2,
     });
 
-    const { maskBinary, maskRgba } = quantizeCoverageBlockMaskRgba(src, w, h, narrowParams.covThreshold);
+    const { maskBinary, maskRgba } = quantizeCoverageBlockMaskRgba(src, w, h, regularParams.covThreshold);
     // 绝不允许出现灰阶像素或半透明像素
     for (let i = 0; i < w * h; i++) {
       const p = i * 4;
@@ -1748,7 +1747,7 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       gutterX: 14,
       gutterY: 14,
       gutterLinked: true,
-      borderWidth: 3,
+      borderWidth: 2,
       borderColor: '#111827',
     });
     expect(getPaperPresetLayoutDefaults('manga-spread')).toEqual({
@@ -1760,7 +1759,7 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       gutterX: 14,
       gutterY: 14,
       gutterLinked: true,
-      borderWidth: 3,
+      borderWidth: 2,
       borderColor: '#111827',
     });
     expect(getPaperPresetLayoutDefaults('webtoon-vertical')).toEqual({
@@ -1785,7 +1784,7 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       gutterX: 14,
       gutterY: 14,
       gutterLinked: true,
-      borderWidth: 3,
+      borderWidth: 2,
       borderColor: '#111827',
     });
     expect(getPaperPresetLayoutDefaults('square-1024')).toEqual(getPaperPresetLayoutDefaults('square-page'));
@@ -1809,7 +1808,7 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       gutterX: 14,
       gutterY: 14,
       gutterLinked: true,
-      borderWidth: 3,
+      borderWidth: 2,
       borderColor: '#111827',
       backgroundColor: '#ffffff',
     });
@@ -1846,7 +1845,7 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       gutterX: 14,
       gutterY: 14,
       gutterLinked: true,
-      borderWidth: 3,
+      borderWidth: 2,
       borderColor: '#111827',
       backgroundColor: '#ffffff',
     });
@@ -1868,7 +1867,7 @@ describe('comicBookshelf 按纸张画幅的默认版式', () => {
       gutterX: 14,
       gutterY: 14,
       gutterLinked: true,
-      borderWidth: 3,
+      borderWidth: 2,
       borderColor: '#111827',
       backgroundColor: '#ffffff',
     });

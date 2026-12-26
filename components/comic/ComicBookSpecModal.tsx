@@ -1,10 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { ArrowDownUp, BookOpen, ImageOff, ImagePlus, Link2, Plus, Search, SlidersHorizontal, Trash2, Unlink2, X } from 'lucide-react';
+import { ArrowDownUp, BookOpen, Link2, Plus, Search, SlidersHorizontal, Trash2, Unlink2 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import { createUuid } from '../../services/id';
-import { readActiveNaiKey } from '../../services/naiKeyStorage';
-import type { CharacterReferenceSelection, NAIParams, PromptChain } from '../../types';
+import type { PromptChain } from '../../types';
 import { getPaperPresetLayoutDefaults } from '../../services/comic/comicBookshelf';
 import { COMIC_PAPER_PRESETS } from '../../services/comic/comicGeometry';
 import type {
@@ -16,7 +14,6 @@ import type {
 } from '../../services/comic/comicTypes';
 import { CloseButton, SegmentedControl, ToolbarButton } from '../DesignSystem';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
-import { ReferenceWorkspace } from '../reference/ReferenceWorkspace';
 import { SETTINGS_INPUT_CLASS, SettingsDisclosure } from '../SettingsUI';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import {
@@ -37,36 +34,6 @@ const COMIC_LINK_BUTTON_CLASS = (linked: boolean) => `inline-flex h-5 w-5 flex-n
 const CAST_MEMBER_LIMIT = 24;
 const CAST_MEMBER_INPUT_CLASS = 'mobile-touch h-9 min-w-0 w-full rounded-lg border border-gray-200 bg-white px-2 text-xs text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[var(--nai-accent)] focus:ring-1 focus:ring-[color-mix(in_srgb,var(--nai-accent)_35%,transparent)] dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100';
 const CAST_HEADER_BUTTON_CLASS = 'inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200/80 bg-white px-2 text-micro font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800';
-
-const buildCastReferenceParams = (
-  spec: ComicBookSpec,
-  reference?: CharacterReferenceSelection,
-): NAIParams => ({
-  model: 'nai-diffusion-5-full',
-  width: Math.max(64, Math.round(spec.width) || 1024),
-  height: Math.max(64, Math.round(spec.height) || 1024),
-  steps: 23,
-  scale: 5,
-  sampler: 'k_euler_ancestral',
-  ...(reference ? { characterReferences: { enabled: true, slots: [{ ...reference }] } } : {}),
-});
-
-const CastReferenceThumb: React.FC<{ assetId: string }> = ({ assetId }) => {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [assetId]);
-  if (failed) return <ImageOff className="h-4 w-4 text-gray-400" aria-hidden="true" />;
-  return (
-    <img
-      src={`/api/character-references/${encodeURIComponent(assetId)}/thumbnail`}
-      alt=""
-      className="h-full w-full object-cover"
-      onError={() => setFailed(true)}
-    />
-  );
-};
-
-const noopCastReferenceMarkChange = () => {};
-const noopCastReferenceNotify = () => {};
 
 export interface ComicBookSpecModalProps {
   open: boolean;
@@ -103,8 +70,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
   const [reorderNow, setReorderNow] = useState(false);
   const [characterPickerOpen, setCharacterPickerOpen] = useState(false);
   const [characterQuery, setCharacterQuery] = useState('');
-  const [referencePickerMemberId, setReferencePickerMemberId] = useState<string | null>(null);
-  const [referencePickerParams, setReferencePickerParams] = useState<NAIParams | null>(null);
   const prevOpenRef = useRef(false);
 
   // 每次由关到开时同步外部传入的标题与规格，并重置手动标记
@@ -118,28 +83,20 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
     setReorderNow(false);
     setCharacterPickerOpen(false);
     setCharacterQuery('');
-    setReferencePickerMemberId(null);
-    setReferencePickerParams(null);
   }, [open, initialTitle, initialSpec, mode]);
 
-  // Esc 关闭（嵌套画风弹窗打开时由其自身处理）
+  // 只在当前弹窗位于最上层时处理 Esc。
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (referencePickerMemberId) {
-        event.preventDefault();
-        setReferencePickerMemberId(null);
-        setReferencePickerParams(null);
-        return;
-      }
       if (!isTopmostModal(dialogRef.current)) return;
       event.preventDefault();
       onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, dialogRef, onClose, referencePickerMemberId]);
+  }, [open, dialogRef, onClose]);
 
   const availableCharacterChains = useMemo(
     () => (characterChains ?? (chains ?? []).filter(chain => {
@@ -181,7 +138,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
 
   const addCastMemberFromChain = (chain: PromptChain) => {
     if (reachedCastLimit) return;
-    const reference = chain.params?.characterReferences?.slots?.[0];
     updateCastMembers(prev => [
       ...prev,
       {
@@ -190,7 +146,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
         label: chain.name,
         prompt: [chain.basePrompt, chain.variableValues?.subject].filter(Boolean).join(', '),
         negativePrompt: chain.negativePrompt || '',
-        ...(reference ? { reference: { ...reference } } : {}),
       },
     ]);
     setCharacterPickerOpen(false);
@@ -201,42 +156,8 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
     updateCastMembers(prev => prev.map(member => (member.id === memberId ? { ...member, ...patch } : member)));
   };
 
-  const applyCastMemberReference = (memberId: string, reference?: CharacterReferenceSelection) => {
-    updateCastMembers(prev => prev.map(member => {
-      if (member.id !== memberId) return member;
-      return {
-        id: member.id,
-        label: member.label,
-        prompt: member.prompt,
-        ...(member.characterChainId ? { characterChainId: member.characterChainId } : {}),
-        ...(member.negativePrompt ? { negativePrompt: member.negativePrompt } : {}),
-        ...(reference ? { reference: { ...reference } } : {}),
-      };
-    }));
-  };
-
   const removeCastMember = (memberId: string) => {
     updateCastMembers(prev => prev.filter(member => member.id !== memberId));
-    if (referencePickerMemberId === memberId) {
-      setReferencePickerMemberId(null);
-      setReferencePickerParams(null);
-    }
-  };
-
-  const openCastReferencePicker = (member: ComicBookCastMember) => {
-    setReferencePickerMemberId(member.id);
-    setReferencePickerParams(buildCastReferenceParams(spec, member.reference));
-  };
-
-  const closeCastReferencePicker = () => {
-    setReferencePickerMemberId(null);
-    setReferencePickerParams(null);
-  };
-
-  const handleCastReferenceParams = (next: NAIParams) => {
-    setReferencePickerParams(next);
-    if (!referencePickerMemberId) return;
-    applyCastMemberReference(referencePickerMemberId, next.characterReferences?.slots?.[0]);
   };
 
   const submit = () => {
@@ -520,38 +441,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
                   const memberDisplayName = member.label.trim() || t('角色 {0}', [index + 1]);
                   return (
                     <div key={member.id} className="flex min-w-0 items-center gap-1.5">
-                      <div className="relative h-9 w-9 flex-none">
-                        <button
-                          type="button"
-                          {...COMIC_CONTROL_PROPS}
-                          data-control-size="compact"
-                          aria-label={t('选择角色参考图：{0}', [memberDisplayName])}
-                          title={member.reference ? t('更换角色参考图') : t('绑定角色参考图')}
-                          onClick={() => openCastReferencePicker(member)}
-                          className={`flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg transition-colors ${
-                            member.reference
-                              ? 'border border-gray-200 bg-gray-100 hover:border-[var(--nai-accent)] dark:border-gray-700 dark:bg-gray-900'
-                              : 'border border-dashed border-gray-300 text-gray-400 hover:border-[var(--nai-accent)] hover:text-[var(--nai-accent)] dark:border-gray-600'
-                          }`}
-                        >
-                          {member.reference ? (
-                            <CastReferenceThumb assetId={member.reference.assetId} />
-                          ) : (
-                            <ImagePlus className="h-4 w-4" aria-hidden="true" />
-                          )}
-                        </button>
-                        {member.reference && (
-                          <button
-                            type="button"
-                            aria-label={t('清除参考图：{0}', [memberDisplayName])}
-                            title={t('清除参考图')}
-                            onClick={() => applyCastMemberReference(member.id)}
-                            className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm transition-colors hover:border-red-300 hover:text-red-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
-                          >
-                            <X className="h-2.5 w-2.5" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
                       <div className="grid min-w-0 flex-1 grid-cols-2 gap-1">
                         <input
                           type="text"
@@ -824,36 +713,6 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
         </div>
       </div>
     </div>
-    {referencePickerMemberId && referencePickerParams && createPortal(
-      <div
-        className="ui-backdrop-enter fixed inset-0 z-[2500] flex items-center justify-center bg-black/55 p-2 backdrop-blur-sm sm:p-4"
-        onMouseDown={event => { if (event.target === event.currentTarget) closeCastReferencePicker(); }}
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('参考选择')}
-          className="appearance-panel flex max-h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
-        >
-          <div className="flex flex-none items-center justify-between gap-3 border-b border-gray-200/80 px-4 py-2.5 dark:border-gray-800">
-            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{t('参考选择')}</span>
-            <CloseButton size="sm" label="关闭" onClick={closeCastReferencePicker} />
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
-            <ReferenceWorkspace
-              params={referencePickerParams}
-              setParams={handleCastReferenceParams}
-              markChange={noopCastReferenceMarkChange}
-              apiKey={readActiveNaiKey()}
-              notify={noopCastReferenceNotify}
-              visible
-              initialTab="precise"
-            />
-          </div>
-        </div>
-      </div>,
-      document.body,
-    )}
     </ImagePreviewPortal>
   );
 };

@@ -86,6 +86,15 @@ describe('comicPromptShared 12-shape map & bubble appearance recipe', () => {
     expect(cleanCommaList('  a , ,  b   c , ')).toBe('a, b c');
   });
 
+  it('仅剥离整句配对引号，保留正文引号、逗号和空行', () => {
+    expect(assembleV5TextSafePrompt(['speech bubble, Text: “今晚\r\n\r\n月亮, 真美”'], {
+      explicitText: '"今晚\n\n月亮, 真美"',
+    })).toBe('speech bubble\nText: 今晚\n\n月亮, 真美');
+    expect(assembleV5TextSafePrompt([], { explicitText: 'Text: “他说"好"。”' })).toBe('Text: 他说"好"。');
+    expect(assembleV5TextSafePrompt([], { explicitText: '“没说完' })).toBe('Text: “没说完');
+    expect(assembleV5TextSafePrompt([], { explicitText: '"不成对”' })).toBe('Text: "不成对”');
+  });
+
   it('only strips quality preset no-text when ai-bubble has dialogue text', () => {
     expect(resolveComicQualityPreset('standard', 'ai-bubble', true)).toEqual({
       qualityPresetId: 'none',

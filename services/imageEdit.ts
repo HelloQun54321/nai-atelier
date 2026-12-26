@@ -1,4 +1,5 @@
 import { CharacterParams, ImageEditCanvasExpansion, ImageEditOperation, ImageToImageSizeMode } from '../types';
+import type { PanelTrimComposition } from './comic/comicPanelTrim.mjs';
 
 export const IMAGE_EDIT_MODEL_SUFFIX = '-inpainting';
 export const IMAGE_EDIT_MIN_DIMENSION = 64;
@@ -662,6 +663,7 @@ export interface PreparedImageEdit {
   mask?: string;
   originalImage: Blob;
   compositeMask?: Blob;
+  panelTrimComposition?: PanelTrimComposition;
   requestWidth: number;
   requestHeight: number;
   sourceWidth: number;
@@ -777,7 +779,11 @@ export const prepareImageEdit = async (edit: {
 };
 
 /** 将 NovelAI 编辑结果按预处理的羽化蒙版合成回原图，Focused 结果会先缩回原选区；只消费原图、羽化蒙版与聚焦几何。 */
-export const composeImageEditResult = async (result: Blob, prepared: Pick<PreparedImageEdit, 'originalImage' | 'compositeMask' | 'focusedGeometry'>) => {
+export const composeImageEditResult = async (result: Blob, prepared: Pick<PreparedImageEdit, 'originalImage' | 'compositeMask' | 'focusedGeometry' | 'panelTrimComposition'>) => {
+  if (prepared.panelTrimComposition) {
+    const { composeTrimmedPanelsCanvas } = await import('./comic/comicPanelTrimCanvas');
+    return composeTrimmedPanelsCanvas(result, prepared.panelTrimComposition, prepared.originalImage);
+  }
   if (!prepared.compositeMask) return result;
   const baseBitmap = await loadBitmap(prepared.originalImage);
   const resultBitmap = await loadBitmap(result);

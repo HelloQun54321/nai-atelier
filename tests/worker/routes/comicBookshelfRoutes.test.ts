@@ -223,15 +223,6 @@ describe('comicBookshelfRoutes D1 persistence & recycle-bin reference protection
         prompt: 'short hair, red scarf',
         negativePrompt: 'bad hands',
         characterChainId: 'chain-hero',
-        reference: {
-          assetId: 'ref-1',
-          type: 'character',
-          strength: 1.25,
-          fidelity: 0.8,
-          assetName: '主角参考',
-          preferSameOutfit: true,
-          informationExtracted: 0.9,
-        },
       },
       { id: 'cast_3', label: '配角', prompt: 'glasses' },
     ]);
@@ -577,7 +568,7 @@ describe('comic-templates D1 persistence (/api/comic-templates)', () => {
     expect(putBody.library.customTemplates[0].panels[0].points).toHaveLength(4);
     expect(putBody.library.customTemplates[1].panels[0].name).toBe('第 1 格');
     expect(putBody.library.customTemplates[1].panels[0].zIndex).toBe(1);
-    expect(putBody.library.customTemplates[1].panels[0].borderWidth).toBe(3);
+    expect(putBody.library.customTemplates[1].panels[0].borderWidth).toBe(2);
     expect(putBody.library.prefs).toEqual({
       pinnedIds: ['custom_a', 'builtin-1'],
       hiddenIds: ['builtin-2'],

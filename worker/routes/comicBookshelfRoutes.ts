@@ -84,7 +84,7 @@ const cleanComicTemplatePanel = (value: unknown, index: number): NormalizedComic
     points,
     rotation: isFiniteNumber(value.rotation) ? value.rotation : 0,
     zIndex: isFiniteNumber(value.zIndex) ? value.zIndex : index + 1,
-    borderWidth: isFiniteNumber(value.borderWidth) && value.borderWidth >= 0 ? value.borderWidth : 3,
+    borderWidth: isFiniteNumber(value.borderWidth) && value.borderWidth >= 0 ? value.borderWidth : 2,
   };
   if (value.bleed === true) panel.bleed = true;
   if (value.inset === true) panel.inset = true;

@@ -32,6 +32,29 @@ export const sanitizeComicNegativeConflicts = (negative: string): string => {
   return cleanCommaList(result);
 };
 
+export const COMIC_INFILL_BORDER_SUPPRESSION_NEGATIVE_TAGS =
+  'white border, border, frame, picture frame, panel border, double border, black border, comic border, margin, inner border, thick border';
+
+/** 仅给局部重绘补齐抑制词，其他手写词的重复次数与顺序保持不变。 */
+export const withComicInfillBorderSuppression = (negative: string): string => {
+  const tags = COMIC_INFILL_BORDER_SUPPRESSION_NEGATIVE_TAGS.split(', ');
+  const remaining = new Set(tags);
+  const original = cleanCommaList(negative).split(', ').filter(tag => {
+    const key = tag.toLowerCase();
+    return tag && (!tags.includes(key) || remaining.delete(key));
+  });
+  return [...original, ...remaining].join(', ');
+};
+
+/** 台词只去掉包裹整句的引号，保留正文内引号、标点和手动断行。 */
+export const normalizeComicDialogueText = (raw?: string): string => {
+  const text = (raw || '').replace(/\r\n?/g, '\n').trim().replace(/^text:(?!:)\s*/i, '');
+  if (text.length >= 2 && (
+    (text.startsWith('"') && text.endsWith('"')) || (text.startsWith('“') && text.endsWith('”'))
+  )) return text.slice(1, -1).trim();
+  return text;
+};
+
 /**
  * V5 `Text:` 提示词语法硬约束：
  * 使用 `splitNaiTextPrompt` / `joinNaiTextPrompt` 拆分所有片段中的 `Text:` 画面字，
@@ -50,11 +73,12 @@ export const assembleV5TextSafePrompt = (
     const { description, text } = splitNaiTextPrompt(trimmed);
     const cleanedDesc = description.trim();
     if (cleanedDesc) descriptions.push(cleanedDesc);
-    if (text.trim()) textClauses.push(text.trim());
+    const literal = normalizeComicDialogueText(text);
+    if (literal) textClauses.push('Text: ' + literal);
   }
-  if (options?.explicitText?.trim()) {
-    const rawExplicit = options.explicitText.trim();
-    const clause = /^text:/i.test(rawExplicit) ? rawExplicit : `Text: ${rawExplicit}`;
+  const explicit = normalizeComicDialogueText(options?.explicitText);
+  if (explicit) {
+    const clause = 'Text: ' + explicit;
     if (!textClauses.includes(clause)) textClauses.push(clause);
   }
   const mergedDesc = cleanCommaList(descriptions.join(', '));
@@ -201,7 +225,7 @@ export const buildComicBubbleSlotPrompt = (input: {
   literalText?: string;
   baseNegative?: string;
 }): { prompt: string; negative: string } => {
-  const literalText = (input.literalText || '').trim();
+  const literalText = normalizeComicDialogueText(input.literalText);
   const prefix = (input.prefixParts || []).filter((part): part is string => Boolean(part && part.trim()));
   const suffix = (input.suffixParts || []).filter((part): part is string => Boolean(part && part.trim()));
   if (literalText) {
@@ -211,7 +235,7 @@ export const buildComicBubbleSlotPrompt = (input: {
         input.shapeTags,
         COMIC_TEXT_BUBBLE_CAPTION,
         ...suffix,
-      ], { explicitText: literalText }),
+      ], { explicitText: input.literalText }),
       negative: mergeComicBubbleNegativeTags(input.baseNegative, { empty: false }),
     };
   }

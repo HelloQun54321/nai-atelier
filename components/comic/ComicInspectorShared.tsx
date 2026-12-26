@@ -6,7 +6,6 @@ import type {
   ComicAnchor,
   ComicAnchorKind,
   ComicBubbleShape,
-  ComicPageDraft,
   ComicV5ModelId,
 } from '../../services/comic/comicTypes';
 import type { PromptChain } from '../../types';
@@ -68,19 +67,6 @@ export const COMIC_ACTIVE_CONTROL_CLASS = 'border-[color-mix(in_srgb,var(--nai-a
 
 const COMIC_PROMPT_POPUP_STYLE_ID = 'comic-prompt-completion-popup-max-height';
 const COMIC_PROMPT_POPUP_STYLE = 'body:has([data-comic-prompt-field] textarea[aria-expanded="true"]) > [role="listbox"] { max-height: min(180px, 45dvh) !important; }';
-
-/** 精准参考启用且按框线出图，但当前模型单格重绘不支持精准参考时，提前提示整页/单格行为差异。 */
-export const isComicPreciseReferenceInfillFallback = (
-  draft: Pick<ComicPageDraft, 'characterReferences' | 'aiPage' | 'panels'>,
-  referenceCapabilities: { precise: boolean; preciseInpainting: boolean },
-): boolean => (
-  referenceCapabilities.precise
-  && !referenceCapabilities.preciseInpainting
-  && draft.characterReferences?.enabled === true
-  && (draft.characterReferences.slots?.length ?? 0) > 0
-  && (draft.panels?.length ?? 0) > 0
-  && draft.aiPage?.layoutLockMode !== 'txt2img'
-);
 
 /** 递归判断节点中是否存在实际可渲染内容，避免空数组或 [false, false] 撑出空分区底部留白。 */
 const hasRenderableChildren = (node: React.ReactNode): boolean => {

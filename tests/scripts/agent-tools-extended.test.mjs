@@ -285,7 +285,6 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
     'reorder_comic_pages',
     'delete_comic_page',
     'update_comic_cast',
-    'apply_comic_cast_references',
     'apply_comic_template',
     'apply_comic_storyboard',
     'edit_comic_panel',
@@ -312,7 +311,7 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
   for (const rwCmd of [
     'apply_comic_template', 'apply_comic_storyboard', 'add_comic_anchor', 'update_comic_anchor',
     'add_comic_page', 'duplicate_comic_page', 'reorder_comic_pages', 'delete_comic_page',
-    'update_comic_cast', 'apply_comic_cast_references', 'generate_comic_page', 'unknown_cmd',
+    'update_comic_cast', 'generate_comic_page', 'unknown_cmd',
   ]) {
     await assert.rejects(() => comicTool.execute('rw', { action: 'canvas_command', command: rwCmd }), /只读权限/);
   }

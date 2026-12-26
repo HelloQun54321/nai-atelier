@@ -230,7 +230,7 @@ export const createSingleFramePanel = (
     rotation: 0,
     zIndex: 1,
     borderColor: options?.borderColor || '#111827',
-    borderWidth: options?.borderWidth ?? 3,
+    borderWidth: options?.borderWidth ?? DEFAULT_COMIC_PREFERENCES.defaultBorderWidth,
     backgroundColor: '#ffffff',
     prompt: '',
     negativePrompt: '',

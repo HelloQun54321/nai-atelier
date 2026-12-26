@@ -26,8 +26,7 @@ import {
   COMIC_ANCHOR_SOFT_LIMIT,
   evaluateAnchorGuard,
 } from '../../services/comic/comicPromptBuilder';
-import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
-import { useNaiRuntime } from '../../services/naiRuntime';
+import { COMIC_PANEL_INPAINT_DEFAULT_STRENGTH } from '../../services/comic/comicInpaintEngine';
 import type {
   ComicAnchor,
   ComicAnchorKind,
@@ -53,7 +52,6 @@ import {
   ComicPromptField,
   NEGATIVE_LIBRARY_FIELD,
   POSITIVE_LIBRARY_FIELD,
-  isComicPreciseReferenceInfillFallback,
 } from './ComicInspectorShared';
 
 interface ComicInspectorManualPanelTabProps {
@@ -73,7 +71,7 @@ interface ComicInspectorManualPanelTabProps {
   onUpdatePanel: (panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit?: boolean) => void;
   onDeletePanel: (panelId: string) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
-  onRedrawPanel: (panelId: string) => void;
+  onRedrawPanel: (panelId: string, strength: number) => void;
   onUploadPageImage: (file: File) => void;
   onOpenPageHistoryPicker: () => void;
   onRestoreOriginalPageImage: () => void;
@@ -116,7 +114,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onCommitPanelSliderEdit,
 }) => {
   const personalLibrary = usePromptLibrary();
-  const runtime = useNaiRuntime();
+  const [redrawStrength, setRedrawStrength] = useState(COMIC_PANEL_INPAINT_DEFAULT_STRENGTH);
   const anchorRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [expandedAnchorId, setExpandedAnchorId] = useState<string>('');
   const [negOpen, setNegOpen] = useState(false);
@@ -132,10 +130,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const panelMenuBtnRef = useRef<HTMLButtonElement>(null);
   const promptMenuBtnRef = useRef<HTMLButtonElement>(null);
   const activePanelId = activePanel?.id;
-  const preciseReferenceInfillFallback = isComicPreciseReferenceInfillFallback(
-    draft,
-    resolveComicReferenceCapabilities(draft.v5Model, runtime),
-  );
   const isAiFreeLayout = draft.aiPage?.layoutLockMode === 'txt2img';
 
   useEffect(() => {
@@ -263,20 +257,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           <ComicMiniIconButton size="sm" label={t('新增分镜格')} onClick={onQuickAddPanel}>
             <Plus />
           </ComicMiniIconButton>
-          {activePanel && (
-            <>
-              <span aria-hidden="true" className="mx-1 h-3.5 w-px flex-none bg-gray-200 dark:bg-gray-800" />
-              <ComicMiniIconButton
-                size="sm"
-                label={hasPageImage ? t('重绘本格') : t('先生成整页后可局部重绘本格')}
-                title={hasPageImage && preciseReferenceInfillFallback ? t('重绘本格（单格重绘暂不带精准参考）') : undefined}
-                disabled={!hasPageImage || generating}
-                onClick={() => onRedrawPanel(activePanel.id)}
-              >
-                <RefreshCw aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
-              </ComicMiniIconButton>
-            </>
-          )}
           <ComicMiniIconButton
             ref={pageImageMenuBtnRef}
             size="sm"
@@ -321,6 +301,32 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           }}
         />
       </div>
+      {activePanel && hasPageImage && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-gray-200/60 px-3 py-1.5 text-xs dark:border-gray-800/60">
+          <label className="flex min-w-0 flex-1 items-center gap-2 text-gray-600 dark:text-gray-300">
+            <span className="shrink-0">{t('重绘强度')}</span>
+            <input
+              type="range"
+              aria-label={t('重绘强度')}
+              min={0}
+              max={1}
+              step={0.01}
+              value={redrawStrength}
+              disabled={generating}
+              onChange={event => setRedrawStrength(event.currentTarget.valueAsNumber)}
+              className="h-7 min-w-12 flex-1 cursor-pointer accent-[var(--nai-accent)] disabled:opacity-50"
+            />
+            <span className="font-medium tabular-nums">{redrawStrength.toFixed(2)}</span>
+          </label>
+          <ToolbarButton
+            disabled={generating}
+            onClick={() => onRedrawPanel(activePanel.id, redrawStrength)}
+          >
+            <RefreshCw aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
+            <span>{t('重绘本格')}</span>
+          </ToolbarButton>
+        </div>
+      )}
       {pageImageMenuOpen && (
         <AnchoredToolbarPopover
           anchorRef={pageImageMenuBtnRef}
@@ -822,8 +828,9 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             <button
               type="button"
               className={TOOLBAR_MENU_CLASS}
+              disabled={generating}
               onClick={() => {
-                onRedrawPanel(activePanel.id);
+                onRedrawPanel(activePanel.id, redrawStrength);
                 setPanelMenuOpen(false);
               }}
             >

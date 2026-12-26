@@ -1,5 +1,6 @@
 import type { LocalGenItem, ImageEditMetadata } from '../types';
 import type { ImageEditFocusedGeometry } from '../services/imageEdit';
+import type { PanelTrimComposition } from '../services/comic/comicPanelTrim.mjs';
 import type { GenerationTasks } from './generationTasks.mjs';
 import type { CloudQueueStatus } from '../services/cloudQueue';
 
@@ -8,7 +9,9 @@ export type GenerationJobStage = 'checking_pool' | 'checking_quota' | 'preparing
 export interface GenerationJobDescriptor {
   payload: { model: string; action: 'generate' | 'img2img' | 'infill'; parameters: Record<string, unknown>; input?: string };
   history: Pick<LocalGenItem, 'prompt' | 'negativePrompt' | 'params'> & Partial<Pick<LocalGenItem, 'basePrompt' | 'subjectPrompt' | 'modules' | 'sourceChainId' | 'sourceChainName' | 'sourceChainType'>> & { edit?: ImageEditMetadata };
-  composition?: { originalImage: string; compositeMask: string; focusedGeometry?: ImageEditFocusedGeometry };
+  composition?:
+    | { originalImage: string; compositeMask: string; focusedGeometry?: ImageEditFocusedGeometry; panelTrimComposition?: never }
+    | { panelTrimComposition: PanelTrimComposition; originalImage?: never; compositeMask?: never; focusedGeometry?: never };
   editMask?: string;
   randomSeed: boolean;
   stream: boolean;

@@ -1035,7 +1035,7 @@ test('漫画域转发当前页、切页、分镜与排版，校验写入回执�
   for (const cmd of [
     'style_comic_bubbles', 'layout_comic_bubbles', 'apply_comic_storyboard', 'generate_comic_page',
     'add_comic_page', 'duplicate_comic_page', 'reorder_comic_pages', 'delete_comic_page',
-    'update_comic_cast', 'apply_comic_cast_references',
+    'update_comic_cast',
   ]) {
     await assert.rejects(run(cmd), /只读/);
   }

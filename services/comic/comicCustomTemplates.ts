@@ -105,7 +105,7 @@ const cloneCustomTemplatePanels = (
     points: panel.points.map(pt => ({ x: pt.x, y: pt.y })),
     rotation: panel.rotation || 0,
     zIndex: panel.zIndex || 1,
-    borderWidth: panel.borderWidth ?? 3,
+    borderWidth: panel.borderWidth ?? 2,
     ...(panel.bleed ? { bleed: true } : {}),
     ...(panel.inset ? { inset: true } : {}),
     ...(panel.borderless ? { borderless: true } : {}),
@@ -385,7 +385,7 @@ export const instantiateCustomTemplatePanels = (template: ComicCustomTemplate): 
       rotation: item.rotation || 0,
       zIndex: item.zIndex || idx + 1,
       borderColor: '#111827',
-      borderWidth: item.borderless === true ? 0 : (item.borderWidth ?? 3),
+      borderWidth: item.borderless === true ? 0 : (item.borderWidth ?? 2),
       backgroundColor: item.fillColor || '#ffffff',
       ...(item.bleed ? { bleed: true } : {}),
       ...(item.inset ? { inset: true } : {}),
@@ -438,7 +438,7 @@ const parseImportedPanel = (
   if (!isFiniteNumber(rotation)) throw importError(`${where}旋转角度无效`);
   const zIndex = raw.zIndex === undefined ? panelIndex + 1 : raw.zIndex;
   if (!isFiniteNumber(zIndex)) throw importError(`${where}层级无效`);
-  const borderWidth = raw.borderWidth === undefined ? 3 : raw.borderWidth;
+  const borderWidth = raw.borderWidth === undefined ? 2 : raw.borderWidth;
   if (!isFiniteNumber(borderWidth) || borderWidth < 0) throw importError(`${where}边框宽度无效`);
   for (const key of ['bleed', 'inset', 'borderless', 'speedlines'] as const) {
     if (raw[key] !== undefined && typeof raw[key] !== 'boolean') {

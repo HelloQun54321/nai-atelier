@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import type { CharacterReferenceSelection, LocalGenItem, PromptChain } from '../../types';
+import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import {
   estimateImageEditCost,
@@ -105,7 +105,7 @@ import {
 } from '../../services/comic/comicLayers';
 import { convertBubblesToAnchors, resolveBubbleConvertedAnchor } from '../../services/comic/comicBubbleMode';
 import { COMIC_ANCHOR_HARD_LIMIT } from '../../services/comic/comicPromptBuilder';
-import { resolveComicReferenceCapabilities } from '../../services/comic/comicReferences';
+import { filterComicStyleReferences } from '../../services/comic/comicReferences';
 import {
   buildComicPageZoneRequest,
   planComicPageZones,
@@ -132,10 +132,7 @@ import {
   type ComicInpaintModelStatus,
 } from '../../services/comicInpaintService';
 import { api } from '../../services/api';
-import {
-  renderComicZoneInfillTemplate,
-  renderComicZoneLayoutTemplate,
-} from '../../services/comic/comicLayoutTemplateRenderer';
+import { renderComicZoneInfillTemplate } from '../../services/comic/comicLayoutTemplateRenderer';
 import {
   exportComicBookAsZip,
   exportComicBookProjectJson,
@@ -399,8 +396,6 @@ export interface ComicStudioProps {
 const defaultPanelSelection = (panels: ComicPageDraft['panels']): ComicSelection => (
   panels[0] ? { kind: 'panel', id: panels[0].id } : null
 );
-
-const COMIC_CAST_REFERENCE_SLOT_LIMIT = 16;
 
 interface ComicPageMutationSummary {
   bookId: string;
@@ -1302,20 +1297,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       if (useOverlay) {
         if (current.panels.length >= COMIC_PANEL_SOFT_MAX) return null;
         const maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
-        const created: ComicPanel = {
+        const created = {
+          ...createCleanPanel(points, maxZ + 1, `叠框 ${current.panels.length + 1}`),
           id: createdId,
-          name: `叠框 ${current.panels.length + 1}`,
-          points: points.map(pt => ({ x: pt.x, y: pt.y })),
-          rotation: 0,
-          zIndex: maxZ + 1,
-          borderColor: comicPrefs.defaultBorderColor || '#111827',
-          borderWidth: 0,
-          backgroundColor: '#f8fafc',
           inset: true,
-          prompt: '',
-          negativePrompt: '',
-          anchors: [],
-          useCoords: true,
         };
         return { ...current, panels: [...current.panels, created] };
       }
@@ -1437,34 +1422,15 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     commitBaselineEdit(baseline, nextDraft);
   }, [comicPrefs, commitBaselineEdit, createCleanPanel]);
 
-  // 叠框开关：开启时记住原边框粗细，关闭时恢复，避免丢失用户设置的边框宽度
-  const overlayBorderWidthRef = useRef<Map<string, number>>(new Map());
+  // 叠框只改变层级，保留自选线宽和无框状态。
   const handleTogglePanelOverlay = useCallback((panelId: string) => {
-    const restoredMemory = overlayBorderWidthRef.current;
     applyDraftChange(current => {
       const maxZ = current.panels.reduce((acc, p) => Math.max(acc, p.zIndex), 0);
       return {
         ...current,
-        panels: current.panels.map(p => {
-          if (p.id !== panelId) return p;
-          const nextInset = !p.inset;
-          if (nextInset) {
-            if (p.borderWidth > 0) restoredMemory.set(panelId, p.borderWidth);
-            return {
-              ...p,
-              inset: true,
-              zIndex: maxZ + 1,
-              borderWidth: 0,
-            };
-          }
-          const restored = restoredMemory.get(panelId);
-          restoredMemory.delete(panelId);
-          return {
-            ...p,
-            inset: false,
-            borderWidth: restored && restored > 0 ? restored : 3,
-          };
-        }),
+        panels: current.panels.map(panel => panel.id === panelId
+          ? { ...panel, inset: !panel.inset, zIndex: panel.inset ? panel.zIndex : maxZ + 1 }
+          : panel),
       };
     }, true);
   }, [applyDraftChange]);
@@ -1473,10 +1439,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     applyDraftChange(current => ({
       ...current,
       panels: current.panels.map(p => (
-        p.id === panelId ? { ...p, borderWidth: p.borderWidth === 0 ? 3 : 0 } : p
+        p.id === panelId ? { ...p, borderWidth: p.borderWidth === 0 ? (comicPrefs.defaultBorderWidth || 2) : 0 } : p
       )),
     }), true);
-  }, [applyDraftChange]);
+  }, [applyDraftChange, comicPrefs.defaultBorderWidth]);
 
   const handleUploadImageToPanel = useCallback(async (panelId: string, file: File) => {
     try {
@@ -1963,21 +1929,19 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   const handleApplyStyleChain = useCallback((chain: PromptChain) => {
     const skippedCharacters = (chain.params?.characters || []).filter(c => c.enabled !== false && c.prompt.trim()).length;
-    const referenceCaps = resolveComicReferenceCapabilities(draftRef.current.v5Model);
     const target = draftRef.current;
     const hasExistingOverrides = Boolean(
       target.globalBasePrompt.trim()
       || target.globalNegativePrompt.trim()
-      || (target.characterReferences?.slots?.length ?? 0) > 0
-      || (target.vibes?.slots?.length ?? 0) > 0,
+      || Boolean(filterComicStyleReferences(target.characterReferences)),
     );
     applyDraftChange(current => ({
       ...current,
       styleChainId: chain.id,
       globalBasePrompt: chain.basePrompt || '',
       globalNegativePrompt: chain.negativePrompt || '',
-      characterReferences: chain.params?.characterReferences ? structuredClone(chain.params.characterReferences) : undefined,
-      vibes: referenceCaps.vibe && chain.params?.vibes ? structuredClone(chain.params.vibes) : undefined,
+      characterReferences: structuredClone(filterComicStyleReferences(chain.params?.characterReferences)),
+      vibes: undefined,
     }), true);
     notify(
       `${skippedCharacters > 0
@@ -2392,22 +2356,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   // 估算当前整页（含自动拆分区）总费用，与右侧操作台生成条保持一致。
   const estimatedCost = useMemo(() => {
     const plan = planComicPageZones(draft);
-    const resolvedOp = resolveComicPageOperation(draft);
     const opusTier = novelaiSubscription.info?.tier ?? 3;
     const exhausted = novelaiSubscription.info?.usage?.isNegative === true;
     let total = 0;
     for (const zone of plan.zones) {
-      const compiled = buildComicPageZoneRequest(draft, zone, plan.zones.length, {
-        operation: resolvedOp.operation,
-        forceEmptySeed,
-      });
-      if (resolvedOp.operation === 'text-to-image') {
-        total += estimateV45GenerationCost(compiled.params, opusTier >= 3, exhausted);
-      } else if (resolvedOp.operation === 'inpaint') {
-        total += estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, exhausted);
-      } else {
-        total += estimateImageEditCost(compiled.params, 'image-to-image', resolvedOp.img2ImgStrength, false, opusTier, exhausted);
-      }
+      const compiled = buildComicPageZoneRequest(draft, zone, plan.zones.length, { forceEmptySeed });
+      total += compiled.operation === 'text-to-image'
+        ? estimateV45GenerationCost(compiled.params, opusTier >= 3, exhausted)
+        : estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, exhausted);
     }
     return total;
   }, [draft, forceEmptySeed, novelaiSubscription.info]);
@@ -2465,7 +2421,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         const currentDraft = draftRef.current;
         const runtime = await getNaiRuntimeConfig().catch(() => null);
         const plan = planComicPageZones(currentDraft);
-        const resolvedOp = resolveComicPageOperation(currentDraft, runtime);
+        const resolvedOp = resolveComicPageOperation(currentDraft);
+        if (resolvedOp.operation === 'inpaint' && !plan.totalPanels) {
+          return fail(t('当前页面还没有分镜格'));
+        }
         zoneCount = plan.zones.length;
         if (plan.overallLevel === 'hard-exceeded') {
           return fail(t('当前页面分镜或定位点过多，已超出单页生成上限，请先精简后再生成'));
@@ -2486,7 +2445,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         const compiledZones = plan.zones.map(zone => ({
           zone,
           compiled: buildComicPageZoneRequest(currentDraft, zone, plan.zones.length, {
-            operation: resolvedOp.operation,
             sharedSeed: effectiveSeed,
             forceEmptySeed,
             runtime,
@@ -2501,10 +2459,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           if (compiled.operation === 'text-to-image') {
             return estimateV45GenerationCost(compiled.params, opusTier >= 3, usageExhausted);
           }
-          if (compiled.operation === 'inpaint') {
-            return estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, usageExhausted);
-          }
-          return estimateImageEditCost(compiled.params, 'image-to-image', compiled.img2ImgStrength, false, opusTier, usageExhausted);
+          return estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, usageExhausted);
         };
 
         let submitKey = readActiveApiKey();
@@ -2566,9 +2521,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           if (!approved) return cancelled(totalCost, zoneCount);
         }
 
-        if (resolvedOp.usedImg2ImgRefFallback) {
-          notify('V5 局部重绘暂不支持精准参考，本次已自动使用图生图锁框以保留你的精准参考', 'success');
-        }
         if (plan.autoSplitTriggered) {
           notify(`当前页面分镜或定位点较多，已自动拆分为 ${plan.zones.length} 区生成并无缝拼合`, 'success');
         }
@@ -2626,25 +2578,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                 },
                 history,
               }, infillTpl.preparedEdit);
-            } else if (compiled.operation === 'image-to-image') {
-              const tpl = renderComicZoneLayoutTemplate(currentDraft, { resolution: zone.resolution, rect: zone.rect }, { seed: effectiveSeed });
-              descriptor = await buildGenerationJobDescriptor({
-                operation: 'image-to-image',
-                prompt: compiled.prompt,
-                negative: compiled.negative,
-                params: compiled.params,
-                approvedCost: zoneCost,
-                stream: generationStreamPreview,
-                forceEmptySeed,
-                apiKey: submitKey,
-                estimatedCost: zoneCost,
-                edit: {
-                  image: tpl.dataUrl,
-                  strength: compiled.img2ImgStrength,
-                  noise: compiled.img2ImgNoise,
-                },
-                history,
-              });
             } else {
               descriptor = await buildGenerationJobDescriptor({
                 operation: 'text-to-image',
@@ -2748,6 +2681,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               currentDraft.height,
               stitchBg,
               currentDraft.gutterPx,
+              resolvedOp.operation === 'inpaint',
             );
             const zoneHistoryIds = [z0.historyId, z1.historyId].filter((id): id is string => Boolean(id));
             let finalImg: ComicAiGeneratedPageImage;
@@ -2864,8 +2798,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     return runGeneration();
   }, [commitPageUpdate, confirmAction, forceEmptySeed, generatingMode, generationStreamPreview, notify, novelaiSubscription, revokeRemovedFallbackUrls, runComicGenerationOnce, trackFallbackBlobUrl]);
 
-  // 核心：单格逆向像素锁重绘（以当前整页成图为底图，仅重绘目标格并回贴）
-  const handleRedrawPanel = useCallback(async (panelId: string) => {
+  // 保留整页上下文，仅将目标格等比修边后回贴。
+  const handleRedrawPanel = useCallback(async (panelId: string, strength: number) => {
     if (generationInFlightRef.current || generatingMode) {
       notify(t('当前已有分镜格或整页正在生成，请等待完成'), 'error');
       return;
@@ -2890,7 +2824,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return;
     }
     const compiled = buildComicPanelInpaintRequest(currentDraft, panel, {
-      focused: true,
+      strength,
       baseWidth: loaded.width,
       baseHeight: loaded.height,
       forceEmptySeed,
@@ -2900,22 +2834,17 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       notify(t('单次生图最多 24 个定位点，请先精简定位点'), 'error');
       return;
     }
-    if (compiled.skippedPreciseRefs) {
-      notify('当前 V5 局部重绘暂不支持精准参考，本次重绘使用提示词与周边画面上下文', 'success');
-    }
-
     const pageWidth = loaded.width;
     const pageHeight = loaded.height;
-    const focusedRect = compiled.focused ? compiled.focusedRect : null;
     let submitKey = readActiveApiKey();
     const opusBaseCost = estimateImageEditCost(
       compiled.params,
       'inpaint',
       compiled.strength,
-      compiled.focused,
+      false,
       3,
       false,
-      { width: pageWidth, height: pageHeight, focusedRect },
+      { width: pageWidth, height: pageHeight },
     );
     const poolCheck = await prepareGenerationWithPool({
       model: compiled.params.model,
@@ -2942,10 +2871,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       compiled.params,
       'inpaint',
       compiled.strength,
-      compiled.focused,
+      false,
       opusTier,
       exhausted,
-      { width: pageWidth, height: pageHeight, focusedRect },
+      { width: pageWidth, height: pageHeight },
     );
 
     if (cost > 0) {
@@ -2974,10 +2903,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         baseWidth: loaded.width,
         baseHeight: loaded.height,
         panel,
+        panels: currentDraft.panels,
         pageWidth: currentDraft.width,
         pageHeight: currentDraft.height,
-        focused: compiled.focused,
-        focusedRect: compiled.focusedRect,
+        strength: compiled.strength,
+        isFlashback: currentDraft.aiPage.gutterStyle === 'black-flashback',
       });
       const descriptor = await buildGenerationJobDescriptor({
         operation: 'inpaint',
@@ -2994,8 +2924,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           mask: preparedInpaint.mask,
           strength: compiled.strength,
           noise: 0,
-          focused: compiled.focused,
-          focusedRect: compiled.focusedRect,
+          focused: false,
         },
         history: {
           basePrompt: compiled.prompt,
@@ -4067,62 +3996,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     () => chains.filter(chain => chain.type === 'character'),
     [chains],
   );
-  const handleToggleCastReference = useCallback((member: ComicBookCastMember) => {
-    const reference = member.reference;
-    const assetId = reference?.assetId;
-    if (!reference || !assetId) return;
-    applyDraftChange(current => {
-      const existing = current.characterReferences;
-      const currentSlots = existing?.slots ? [...existing.slots] : [];
-      const isActive = existing?.enabled === true && currentSlots.some(slot => slot.assetId === assetId);
-      if (isActive) {
-        const nextSlots = currentSlots.filter(slot => slot.assetId !== assetId);
-        return {
-          ...current,
-          characterReferences: {
-            enabled: nextSlots.length > 0,
-            slots: nextSlots,
-          },
-        };
-      }
-      const withoutDuplicate = currentSlots.filter(slot => slot.assetId !== assetId);
-      const nextSlots = [...withoutDuplicate, structuredClone(reference)].slice(0, COMIC_CAST_REFERENCE_SLOT_LIMIT);
-      return {
-        ...current,
-        characterReferences: {
-          enabled: true,
-          slots: nextSlots,
-        },
-      };
-    }, true);
-  }, [applyDraftChange]);
-  const handleApplyAllCastReferences = useCallback((members: ComicBookCastMember[]) => {
-    applyDraftChange(current => {
-      if (!members.length) {
-        return current.characterReferences === undefined
-          ? current
-          : { ...current, characterReferences: undefined };
-      }
-      const seen = new Set<string>();
-      const slots: NonNullable<ComicPageDraft['characterReferences']>['slots'] = [];
-      for (const member of members) {
-        const reference = member.reference;
-        const assetId = reference?.assetId;
-        if (!reference || !assetId || seen.has(assetId)) continue;
-        seen.add(assetId);
-        slots.push(structuredClone(reference));
-        if (slots.length >= COMIC_CAST_REFERENCE_SLOT_LIMIT) break;
-      }
-      return {
-        ...current,
-        characterReferences: {
-          enabled: slots.length > 0,
-          slots,
-        },
-      };
-    }, true);
-  }, [applyDraftChange]);
-
   const activeSession = activeSessionRef.current;
   const handleInspectorResizeStart = (event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
@@ -4789,31 +4662,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useAgentCommand({
     name: 'list_comic_cast',
     label: '读取本话出场角色表',
-    description: '读取当前漫画作品的本话出场角色表与当前页已启用的精准参考资产。',
+    description: '读取当前漫画作品的本话出场角色表。',
     parameters: { type: 'object', properties: {} },
     readOnly: true,
     scope: () => comicAgentScopeRef.current,
     execute: () => {
       const book = getLatestActiveBook();
       const castMembers = normalizeComicBookCastMembers(book?.spec?.castMembers);
-      const currentDraft = draftRef.current;
-      const referencesEnabled = currentDraft.characterReferences?.enabled === true;
-      const activeReferenceAssetIds = referencesEnabled
-        ? (currentDraft.characterReferences?.slots || []).map(slot => slot.assetId).filter(Boolean)
-        : [];
-      return {
-        bookId: book?.id || activeBookIdRef.current,
-        castMembers,
-        activeReferenceAssetIds,
-        referencesEnabled,
-      };
+      return { bookId: book?.id || activeBookIdRef.current, castMembers };
     },
   });
 
   useAgentCommand({
     name: 'update_comic_cast',
     label: '更新本话出场角色表',
-    description: '按 upsert/replace/remove 更新当前作品的本话出场角色表并落盘，成员可带精准参考快照。',
+    description: '按 upsert/replace/remove 更新当前作品的角色名称和正负面提示词。',
     parameters: {
       type: 'object',
       properties: {
@@ -4866,82 +4729,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const nextBooks = booksRef.current.map(item => (item.id === book.id ? updatedBook : item));
       persistBooks(nextBooks, updatedBook);
       return { ok: true, bookId: book.id, castCount: nextMembers.length, castMembers: nextMembers };
-    },
-  });
-
-  useAgentCommand({
-    name: 'apply_comic_cast_references',
-    label: '装配本话角色精准参考',
-    description: '按角色表显式装配或清空当前页精准参考（收费参考，须先告知用户并按需装配）。',
-    parameters: {
-      type: 'object',
-      properties: {
-        castIds: { type: 'array', items: { type: 'string' }, description: '要装配的角色 id；省略时取全表有参考图的成员' },
-        mode: { type: 'string', enum: ['replace', 'merge', 'clear'], description: '默认 replace' },
-      },
-    },
-    scope: () => comicAgentScopeRef.current,
-    execute: (args) => {
-      const rawMode = typeof args.mode === 'string' && args.mode.trim() ? args.mode.trim() : 'replace';
-      if (rawMode !== 'replace' && rawMode !== 'merge' && rawMode !== 'clear') {
-        throw new Error(`不支持的参考装配模式「${rawMode}」，仅支持 replace / merge / clear`);
-      }
-      if (rawMode === 'clear') {
-        flushSync(() => applyDraftChange(current => (
-          current.characterReferences === undefined ? current : { ...current, characterReferences: undefined }
-        ), true));
-        return { ok: true, pageId: draftRef.current.id, enabled: false, slotCount: 0, assetIds: [] };
-      }
-      const castMembers = normalizeComicBookCastMembers(getLatestActiveBook()?.spec?.castMembers);
-      let selected: ComicBookCastMember[];
-      if (args.castIds !== undefined) {
-        if (!Array.isArray(args.castIds) || args.castIds.some(id => typeof id !== 'string' || !id.trim())) {
-          throw new Error('castIds 必须为角色 id 字符串数组');
-        }
-        selected = [];
-        for (const rawId of args.castIds as string[]) {
-          const id = rawId.trim();
-          const member = castMembers.find(item => item.id === id || item.label === id);
-          if (!member) throw new Error(`未找到本话角色「${id}」，请先调用 list_comic_cast 核对`);
-          selected.push(member);
-        }
-      } else {
-        selected = castMembers.filter(member => Boolean(member.reference?.assetId));
-      }
-      const selectedRefs: CharacterReferenceSelection[] = [];
-      const seenAssets = new Set<string>();
-      for (const member of selected) {
-        const reference = member.reference;
-        const assetId = reference?.assetId;
-        if (!reference || !assetId || seenAssets.has(assetId)) continue;
-        seenAssets.add(assetId);
-        selectedRefs.push(structuredClone(reference));
-        if (selectedRefs.length >= COMIC_CAST_REFERENCE_SLOT_LIMIT) break;
-      }
-      const currentDraft = draftRef.current;
-      let nextSlots: CharacterReferenceSelection[];
-      if (rawMode === 'merge') {
-        const byAssetId = new Map<string, CharacterReferenceSelection>();
-        for (const slot of currentDraft.characterReferences?.slots || []) {
-          if (slot.assetId) byAssetId.set(slot.assetId, structuredClone(slot));
-        }
-        for (const reference of selectedRefs) byAssetId.set(reference.assetId, reference);
-        nextSlots = [...byAssetId.values()].slice(0, COMIC_CAST_REFERENCE_SLOT_LIMIT);
-      } else {
-        nextSlots = selectedRefs.slice(0, COMIC_CAST_REFERENCE_SLOT_LIMIT);
-      }
-      const enabled = nextSlots.length > 0;
-      flushSync(() => applyDraftChange(current => ({
-        ...current,
-        characterReferences: enabled ? { enabled: true, slots: nextSlots } : undefined,
-      }), true));
-      return {
-        ok: true,
-        pageId: draftRef.current.id,
-        enabled,
-        slotCount: nextSlots.length,
-        assetIds: nextSlots.map(slot => slot.assetId),
-      };
     },
   });
 
@@ -5614,9 +5401,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onForceEmptySeedChange={onForceEmptySeedChange}
                   notify={notify}
                   bookCastMembers={bookCastMembers}
-                  onToggleCastReference={handleToggleCastReference}
-                  onApplyAllCastReferences={handleApplyAllCastReferences}
-                  onOpenBookSpec={() => setBookSpecModal({ mode: 'edit', bookId: activeBookId })}
                   onSelectTab={setInspectorTab}
                   onSelect={handleSelectWithTab}
                   onQuickAddPanel={() => handleAddPanel(rectToPolygon(0.18, 0.22, 0.64, 0.32))}
@@ -5631,7 +5415,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onBeginPanelSliderEdit={handleBeginPanelSliderEdit}
                   onCommitPanelSliderEdit={handleCommitPanelSliderEdit}
                   onGeneratePage={() => void handleGeneratePage()}
-                  onRedrawPanel={id => void handleRedrawPanel(id)}
+                  onRedrawPanel={(id, strength) => void handleRedrawPanel(id, strength)}
                   onUploadPageImage={file => void handleUploadPageImage(file)}
                   onSelectPageHistoryImage={handleSelectPageHistoryImage}
                   onRestoreOriginalPageImage={handleRestoreOriginalPageImage}

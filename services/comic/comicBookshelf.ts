@@ -1,5 +1,4 @@
 import type { ComicBookCastMember, ComicBookSpec, ComicPageDraft, ComicStudioPreferences } from './comicTypes';
-import type { CharacterReferenceSelection } from '../../types';
 import {
   COMIC_PAPER_PRESETS,
   normalizeComicCreationMode,
@@ -70,34 +69,6 @@ export const comicBookStorageKey = (userId: string, bookId: string) => `${comicB
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
-const CAST_REFERENCE_TYPES: Record<CharacterReferenceSelection['type'], true> = {
-  character: true,
-  style: true,
-  costume: true,
-  character_style: true,
-  delta: true,
-};
-
-const normalizeCastMemberReference = (value: unknown): CharacterReferenceSelection | undefined => {
-  if (!isRecord(value)) return undefined;
-  const assetId = typeof value.assetId === 'string' ? value.assetId.trim() : '';
-  if (!assetId) return undefined;
-  const reference: CharacterReferenceSelection = {
-    assetId,
-    type: typeof value.type === 'string' && CAST_REFERENCE_TYPES[value.type as CharacterReferenceSelection['type']] === true
-      ? value.type as CharacterReferenceSelection['type']
-      : 'character_style',
-    strength: typeof value.strength === 'number' && Number.isFinite(value.strength) ? value.strength : 1,
-    fidelity: typeof value.fidelity === 'number' && Number.isFinite(value.fidelity) ? value.fidelity : 1,
-  };
-  if (typeof value.assetName === 'string' && value.assetName.trim()) reference.assetName = value.assetName.trim();
-  if (typeof value.preferSameOutfit === 'boolean') reference.preferSameOutfit = value.preferSameOutfit;
-  if (typeof value.informationExtracted === 'number' && Number.isFinite(value.informationExtracted)) {
-    reference.informationExtracted = value.informationExtracted;
-  }
-  return reference;
-};
-
 /** 清洗本话出场角色表：仅保留对象项，清洗字段、去重同 id 并最多保留 24 人。 */
 export const normalizeComicBookCastMembers = (raw: unknown): ComicBookCastMember[] => {
   if (!Array.isArray(raw)) return [];
@@ -115,14 +86,12 @@ export const normalizeComicBookCastMembers = (raw: unknown): ComicBookCastMember
     const prompt = typeof item.prompt === 'string' ? item.prompt.trim().slice(0, 2000) : '';
     const negativePrompt = typeof item.negativePrompt === 'string' ? item.negativePrompt.trim().slice(0, 1000) : '';
     const characterChainId = typeof item.characterChainId === 'string' ? item.characterChainId.trim() : '';
-    const reference = normalizeCastMemberReference(item.reference);
     castMembers.push({
       id,
       label,
       prompt,
       ...(negativePrompt ? { negativePrompt } : {}),
       ...(characterChainId ? { characterChainId } : {}),
-      ...(reference ? { reference } : {}),
     });
   }
   return castMembers;
@@ -176,7 +145,7 @@ const PAPER_PRESET_LAYOUT_DEFAULTS: Record<string, ComicPaperLayoutDefaults> = {
     gutterX: 14,
     gutterY: 14,
     gutterLinked: true,
-    borderWidth: 3,
+    borderWidth: 2,
     borderColor: '#111827',
   },
   'manga-spread': {
@@ -188,7 +157,7 @@ const PAPER_PRESET_LAYOUT_DEFAULTS: Record<string, ComicPaperLayoutDefaults> = {
     gutterX: 14,
     gutterY: 14,
     gutterLinked: true,
-    borderWidth: 3,
+    borderWidth: 2,
     borderColor: '#111827',
   },
   // 竖条漫在几何预设中为 webtoon-strip；兼容历史/外部传入的 webtoon-vertical 别名。
@@ -225,7 +194,7 @@ const PAPER_PRESET_LAYOUT_DEFAULTS: Record<string, ComicPaperLayoutDefaults> = {
     gutterX: 14,
     gutterY: 14,
     gutterLinked: true,
-    borderWidth: 3,
+    borderWidth: 2,
     borderColor: '#111827',
   },
   // 历史 ID 兼容（方形画幅正确 ID 为 square-page）。
@@ -238,7 +207,7 @@ const PAPER_PRESET_LAYOUT_DEFAULTS: Record<string, ComicPaperLayoutDefaults> = {
     gutterX: 14,
     gutterY: 14,
     gutterLinked: true,
-    borderWidth: 3,
+    borderWidth: 2,
     borderColor: '#111827',
   },
 };

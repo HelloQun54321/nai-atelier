@@ -12,6 +12,30 @@ import { GenerationJobs } from '../../worker/generationJobs.mjs';
 const png = async (width, height, rgba) => sharp({ create: { width, height, channels: 4, background: { r: rgba[0], g: rgba[1], b: rgba[2], alpha: rgba[3] / 255 } } }).png().toBuffer();
 const uri = bytes => 'data:image/png;base64,' + bytes.toString('base64');
 
+test('单格回贴只使用未改动的原页作底图，缺失底页时在发起生成前拒绝请求', async () => {
+  const source = await png(96, 96, [30, 70, 115, 255]);
+  const panelTrimComposition = {
+    mode: 'single-panel-patch', gutterColor: '#fff',
+    panels: [{ id: 'p', borderWidth: 2, points: [[0.1, 0.1], [0.5, 0.1], [0.5, 0.9], [0.1, 0.9]] }],
+  };
+  const jobs = createDesktopGenerationJobs({ tasks: new GenerationTasks({ intervalSeconds: 0 }), estimate: async () => 0 });
+  const descriptor = {
+    payload: { model: 'synthetic', action: 'infill', parameters: { n_samples: 1 } },
+    history: { prompt: 'synthetic', params: {}, edit: { operation: 'inpaint' } },
+    composition: { panelTrimComposition }, approvedCost: 0,
+  };
+  assert.throws(() => jobs.start('key', 'synthetic-comic-guard-0001', 1, undefined, descriptor, {}), /图片原料/);
+  const base = await png(96, 96, [245, 240, 222, 255]);
+  for (const basePageImage of [base.toString('base64'), uri(base)]) {
+    const result = await composeGenerationOutput(source, { panelTrimComposition: { ...panelTrimComposition, basePageImage } });
+    assert.equal(result.mime, 'image/png');
+    const data = await sharp(result.bytes).raw().toBuffer();
+    const at = x => [...data.subarray(4 * (96 * 48 + x), 4 * (96 * 48 + x + 1))];
+    assert.deepEqual(at(28), [30, 70, 115, 255]);
+    assert.deepEqual(at(72), [245, 240, 222, 255]);
+  }
+});
+
 test('首个完整 final 立即交付保存，流尾继续消费且迟到预览不能覆盖成图', async () => {
   const image = await png(8, 8, [10, 20, 30, 255]);
   let controller, delivered, resolved = false;
