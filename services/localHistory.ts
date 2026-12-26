@@ -2,6 +2,7 @@
 import { ImageEditMetadata, LocalGenItem, NAIParams } from '../types';
 import { api } from './api';
 import { createUuid } from './id';
+import { relatedHistoryIds, trajectoryRow } from './labTrajectory';
 import { buildBrowserHistoryOrder, historyBrowseParams, isSystemManagedHistorySource, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
 export { isSystemManagedHistorySource } from './historyBrowse';
 
@@ -986,6 +987,14 @@ class LocalHistoryService {
      * @param pageSize 每页数量
      * @returns 当前页的记录数组
      */
+    async getTrajectoryIds(id: string): Promise<string[]> {
+        if (await this.isRemoteEnabled()) {
+            const result = await api.get('/local-history?trajectoryId=' + encodeURIComponent(id), { cache: 'no-store' });
+            return Array.isArray(result.ids) ? result.ids : [];
+        }
+        return relatedHistoryIds((await this.getAll()).map(trajectoryRow), id);
+    }
+
     async getBrowseOrder(query: HistoryBrowseQuery): Promise<HistoryBrowseOrder> {
         if (await this.isRemoteEnabled()) {
             return api.get(`/local-history/browse?${historyBrowseParams(query)}`, { cache: 'no-store' });

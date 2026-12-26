@@ -443,8 +443,19 @@ export interface Inspiration {
 
 export type InspirationUpdates = Partial<Inspiration> & { addBoardIds?: string[]; removeBoardIds?: string[] };
 
+/** 实验室创作轨迹只引用历史，不保存图片、密钥或另一份配方。 */
+export interface LabTrajectoryLink {
+  groupId: string;
+  parentId?: string;
+  assistant?: boolean;
+  /** 区分无历史来源的上传底图和不同蒙版，不含图片原文。 */
+  baseMark?: string;
+  maskMark?: string;
+}
+
 // Local Generation History Item
 export interface LocalGenItem {
+  trajectory?: LabTrajectoryLink;
   id: string;
   imageUrl: string; // Base64
   isFavorite?: boolean;

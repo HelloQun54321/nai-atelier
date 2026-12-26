@@ -200,3 +200,18 @@ describe('历史浏览查询（隔离 SQLite，无真实资产）', () => {
     expect((await afterUpdate.json())[0].title).toBe('灵感一改');
   });
 });
+
+it('轨迹按实际来源跨组读取，隔离其他用户、回收站与无关历史，内部关联不混入模型参数', async () => {
+  const set = sqlite.prepare('UPDATE local_generation_history SET params = ? WHERE id = ?');
+  set.run(JSON.stringify({ _local_edit: { operation: 'inpaint', parentHistoryId: 'row-000' } }), 'row-001');
+  const trajectory = { groupId: 'edit', parentId: 'row-001' };
+  for (const id of ['row-002', 'row-003', 'private-other']) set.run(JSON.stringify({ _local_trajectory: trajectory }), id);
+  const request = new Request('http://localhost/api/local-history?trajectoryId=row-003');
+  const result = await handleHistoryRoute({ request, url: new URL(request.url), path: '/api/local-history',
+    method: 'GET', db, currentUser: { id: 'owner' }, env: { LOCAL_HISTORY_ENABLED: 'true', BUCKET: bucket } } as unknown as RouteContext);
+  expect((await result!.json() as { ids: string[] }).ids.sort()).toEqual(['row-000', 'row-001', 'row-002', 'row-003']);
+  const response = await invoke('', { ids: ['row-002'] });
+  const { items: [item] } = await response.json() as { items: LocalGenItem[] };
+  expect(item.trajectory).toEqual(trajectory);
+  expect(item.params).not.toHaveProperty('_local_trajectory');
+});

@@ -33,6 +33,7 @@ import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
 import { dataUrlToBlob, prepareImageEdit, type PreparedImageEdit } from '../services/imageEdit';
 import { useConfirmDialog } from './ConfirmDialog';
 import { SmartImage } from './SmartImage';
+import { useTrajectoryOrigins } from './chain/useTrajectoryOrigins';
 import { createUuid } from '../services/id';
 import { vibeService } from '../services/vibeService';
 import { characterReferenceService } from '../services/characterReferenceService';
@@ -538,6 +539,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     };
 
     const sourceChainId = chain.id;
+    const trajectory = useTrajectoryOrigins(sourceChainId);
     const activeGenerationMode = workspaceSession.activeMode;
     const sectionedActive = sectionedPrompt && activeGenerationMode === 'text-to-image';
     const showReference = sectionedActive ? categoryTab === 'reference' : mobileEditorTab === 'reference';
@@ -1447,6 +1449,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             if (!item || lastSeriesPreviewRef.current === item.id) return;
             lastSeriesPreviewRef.current = item.id;
             sessionGeneratedIdsRef.current.add(item.id);
+            trajectory.record(session.token, item);
             previewSelectionRevisionRef.current += 1;
             setPreviewHistory(previous => [item, ...previous.filter(saved => saved.id !== item.id)]);
             if (item.edit && !keepPreview) setImageEditPreviewImage(item.imageUrl);
@@ -1556,6 +1559,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             }
         }
         updateWorkspace(previous => ({ ...previous, activeMode: operation, edits: { ...previous.edits, [operation]: draft } }));
+        trajectory.choose(operation, parentHistoryId ? previewHistory.find(item => item.id === parentHistoryId) : undefined);
         setImageEditMaskData(restoredMask);
         return merged?.preserved;
     };
@@ -1903,6 +1907,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             }
             setModules(merged.next.modules);
             setActiveModules(merged.next.activeModules);
+            trajectory.choose('text-to-image');
             clearPresetSources();
             markChange();
             notify(`已将完整提示词导入全局提示词，并恢复角色与生成参数${formatLockedNoticeSuffix(merged.preserved)}。`);
@@ -2555,6 +2560,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         setActiveModules(merged.next.activeModules);
         setNegativePrompt(merged.next.negativePrompt);
         setParams(merged.next.params);
+        trajectory.choose('text-to-image', data.parentHistoryId ? previewHistory.find(item => item.id === data.parentHistoryId) : undefined);
         clearPresetSources();
         markChange();
         const charCount = data.params?.characters?.length || 0;
@@ -2689,6 +2695,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             cancelPendingMaskSave();
             editBaseResolveRevisionRef.current += 1;
             const preserved = await resetEditOperation(activeEditOperation);
+            trajectory.choose(activeEditOperation);
             setImageEditBaseImage(null);
             setImageEditPreviewImage(null);
             setImageEditMaskData(undefined);
@@ -2763,6 +2770,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 activeModules: merged.next.activeModules,
             }));
         }
+        trajectory.choose('text-to-image');
         clearPresetSources();
         setGeneratedImage(null);
         setPreviewMode('cover');
@@ -3009,6 +3017,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             assertSubmitKey();
             // 确认或准备期间关闭偏好后，不再投递尚未提交的多张/排队任务。
             assertGenerationPreference(count, options?.placement);
+            const tracked = isPlayground && !artistSampleTarget
+                ? await trajectory.prepare(descriptor, Boolean(options?.agent)) : undefined;
+            assertSubmitKey();
+            assertGenerationPreference(count, options?.placement);
             const { session, settle } = beginGenerationSeries({
                 scope: chain.id,
                 key: submitKey,
@@ -3016,12 +3028,13 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 agent: Boolean(options?.agent),
                 placement: options?.placement,
                 isolatedKey: Boolean(options?.isolatedKey || (options?.keyOverride && options.keyOverride !== apiKey)),
-                descriptor: { ...descriptor, ...(options?.autoApproveCost ? { autoApproveCost: true } : {}) },
+                descriptor: { ...(tracked?.job ?? descriptor), ...(options?.autoApproveCost ? { autoApproveCost: true } : {}) },
             });
+            tracked?.track(session.token);
             const sampleTargetId = !descriptor.history.edit ? artistSampleTarget?.id : undefined;
             if (sampleTargetId) artistSampleJobsRef.current.set(session.token, sampleTargetId);
             if (!options?.placement) generationSeriesRef.current = session;
-            const result = await settle;
+            const result = await settle.finally(() => trajectory.finish(session.token));
             if (!result.success && result.outcome !== 'cancelled' && /429|502|503|限流|并发|超时/.test(String(result.error || ''))) {
                 reportPoolKeyCooldown(submitKey);
             }

@@ -10,6 +10,7 @@ import { parseImageData, parseUploadedImage, exactArrayBuffer, ensureVibeSchema,
 import { deleteR2File, deleteR2Files, processImageUpload } from './settingsRoutes';
 import { matchesIfNoneMatch } from './aitagRoutes';
 import { normalizeChainTags } from '../../services/chainTags';
+import { readTrajectoryLink, relatedHistoryIds, type TrajectoryRow } from '../../services/labTrajectory';
 import { shuffleHistoryIds } from '../../services/historyBrowse';
 import { applyCollectionBoardUpdates, getCollectionBoardIds, normalizeCollectionTagNames } from '../../services/inspirationUtils';
 import type { Inspiration } from '../../types';
@@ -294,7 +295,7 @@ export function mapLocalHistoryRow(row: any) {
   const storedParams = parseStoredJson(row.params, {});
   const mappedParams = storedParams && typeof storedParams === 'object'
     ? (() => {
-      const { _local_edit: _ignoredEdit, ...rest } = storedParams;
+      const { _local_edit: _ignoredEdit, _local_trajectory: _trajectory, ...rest } = storedParams;
       return rest;
     })()
     : {};
@@ -309,6 +310,7 @@ export function mapLocalHistoryRow(row: any) {
     negativePrompt: row.negative_prompt || '',
     params: mappedParams,
     edit: sanitizeLocalHistoryEdit(storedParams?._local_edit),
+    trajectory: readTrajectoryLink(storedParams?._local_trajectory),
     ...(generationDurationMs !== undefined ? { generationDurationMs } : {}),
     ...(hasStructuredPrompt ? {
       basePrompt: row.base_prompt || '',
@@ -957,6 +959,19 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
     }
 
     if (path === '/api/local-history' && method === 'GET') {
+      const trajectoryId = url.searchParams.get('trajectoryId');
+      if (trajectoryId) {
+        // 仅在打开轨迹时读取关系，不加载整库提示词和图片。使用中的历史一律受当前用户约束。
+        if (trajectoryId.length > 200) return error('Invalid history ID', 400);
+        const result = await db.prepare(`
+          SELECT id, json_extract(params, '$._local_trajectory.groupId') AS groupId,
+            COALESCE(json_extract(params, '$._local_trajectory.parentId'),
+                     json_extract(params, '$._local_edit.parentHistoryId')) AS parentId
+          FROM local_generation_history
+          WHERE user_id = ? AND json_valid(params)
+        `).bind(currentUser.id).all<TrajectoryRow>();
+        return json({ ids: relatedHistoryIds(result.results, trajectoryId) });
+      }
       const sourceChainId = url.searchParams.get('sourceChainId');
       if (sourceChainId) {
         const limit = clampInt(url.searchParams.get('limit'), 80, 1, 200);
@@ -1077,7 +1092,8 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       }
       // 以图片真实尺寸为准覆盖宽高；保留 steps/scale/sampler/seed 等其他生成参数
       const rawParams = body.params && typeof body.params === 'object' && !Array.isArray(body.params) ? body.params : {};
-      const { _local_edit: rawLegacyEdit, ...restRawParams } = rawParams;
+      const { _local_edit: rawLegacyEdit, _local_trajectory: storedLink, ...restRawParams } = rawParams;
+      const trajectory = readTrajectoryLink(body.trajectory ?? storedLink);
       const normalizedEdit = sanitizeLocalHistoryEdit(body.edit)
         ?? (importing ? sanitizeLocalHistoryEdit(rawLegacyEdit) : undefined);
       const editWithAvailability = normalizedEdit
@@ -1088,6 +1104,7 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
         width,
         height,
         ...(editWithAvailability ? { _local_edit: editWithAvailability } : {}),
+        ...(trajectory ? { _local_trajectory: trajectory } : {}),
       };
       // 提示词库归属识别：命中后记关联、允许时改写主来源。
       // 识别/写入失败只记日志，历史保存本身不能因为关联推断而失败。

@@ -8,7 +8,7 @@ export type GenerationJobState = 'waiting' | 'preparing' | 'generating' | 'savin
 export type GenerationJobStage = 'checking_pool' | 'checking_quota' | 'preparing_references';
 export interface GenerationJobDescriptor {
   payload: { model: string; action: 'generate' | 'img2img' | 'infill'; parameters: Record<string, unknown>; input?: string };
-  history: Pick<LocalGenItem, 'prompt' | 'negativePrompt' | 'params'> & Partial<Pick<LocalGenItem, 'basePrompt' | 'subjectPrompt' | 'modules' | 'sourceChainId' | 'sourceChainName' | 'sourceChainType'>> & { edit?: ImageEditMetadata };
+  history: Pick<LocalGenItem, 'prompt' | 'negativePrompt' | 'params'> & Partial<Pick<LocalGenItem, 'trajectory' | 'basePrompt' | 'subjectPrompt' | 'modules' | 'sourceChainId' | 'sourceChainName' | 'sourceChainType'>> & { edit?: ImageEditMetadata };
   composition?:
     | { originalImage: string; compositeMask: string; focusedGeometry?: ImageEditFocusedGeometry; panelTrimComposition?: never }
     | { panelTrimComposition: PanelTrimComposition; originalImage?: never; compositeMask?: never; focusedGeometry?: never };
