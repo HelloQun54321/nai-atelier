@@ -11,6 +11,10 @@ export interface ComicAgentSnapshot {
   v5Model: string;
   selection: { kind: string; panelId?: string; id?: string } | null;
   panelCount: number;
+  hasPageImage?: boolean;
+  hasStoryboard?: boolean;
+  /** 仅用户主动选中的画格，排除进入页面时的默认选中。 */
+  explicitPanelId?: string;
   panels: Array<{ id: string; index: number; hasImage: boolean; anchorCount: number }>;
   bubbleCount: number;
   textCount: number;

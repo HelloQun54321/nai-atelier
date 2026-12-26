@@ -93,10 +93,11 @@ export const ComicBreakoutList: React.FC<{
 };
 
 export const ComicBreakoutControls: React.FC<{
+  panelNumber: number;
   layer: ComicBreakoutLayer;
   actions: ComicBreakoutActions;
   onBack: () => void;
-}> = ({ layer, actions, onBack }) => {
+}> = ({ panelNumber, layer, actions, onBack }) => {
   const sides = layer.allowBreakoutSides ?? { top: true };
   return (
     <div className="comic-scroll-area min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3 text-xs">
@@ -106,7 +107,10 @@ export const ComicBreakoutControls: React.FC<{
         </ComicMiniIconButton>
         <Thumbnail layer={layer} />
         <div className="min-w-0 flex-1">
-          <h3 className="font-semibold text-gray-900 dark:text-gray-100">{t('破格前景')}</h3>
+          <h3 className="flex flex-wrap items-center gap-x-1.5 font-semibold text-gray-900 dark:text-gray-100">
+            <span className="text-[var(--nai-accent)]">{t('第 {0} 格', [panelNumber])}</span>
+            {t('破格前景')}
+          </h3>
           <div className="mt-0.5 truncate text-gray-500 dark:text-gray-400" title={layer.prompt}>{layer.prompt}</div>
         </div>
         {layer.visible === false && (
@@ -133,7 +137,7 @@ export const ComicBreakoutControls: React.FC<{
           { value: 'none', label: t('无白边') },
         ]}
       />
-      <div className="flex [&>div]:w-full">
+      <div className="flex [&>div]:w-full [&>div]:flex-wrap">
         <ComicSideButtons
           kind="breakout"
           value={sides}

@@ -10,6 +10,7 @@ import {
   rectToPolygon,
 } from './comicGeometry';
 import { syncComicLayerStack } from './comicLayers';
+import { isComicTextFitBox } from './comicTextLayout';
 import type { ComicAiPagePlan, ComicAiZoneSplitMode, ComicBreakoutLayer, ComicPageDraft } from './comicTypes';
 
 const COMIC_DRAFT_STORAGE_KEY = 'nai_comic_studio_draft_v1';
@@ -264,7 +265,10 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
     ),
     strokes: Array.isArray(raw.strokes) ? raw.strokes : [],
     bubbles: preserveObjectItems<ComicPageDraft['bubbles'][number]>(raw.bubbles),
-    texts: preserveObjectItems<ComicPageDraft['texts'][number]>(raw.texts),
+    texts: preserveObjectItems<ComicPageDraft['texts'][number]>(raw.texts).map(item => {
+      if (item?.fitBox !== undefined && !isComicTextFitBox(item.fitBox)) delete item.fitBox;
+      return item;
+    }),
     stickers: preserveObjectItems<ComicPageDraft['stickers'][number]>(raw.stickers),
     drawingLayers: Array.isArray(raw.drawingLayers) ? raw.drawingLayers as ComicPageDraft['drawingLayers'] : undefined,
     imageLayers: Array.isArray(raw.imageLayers)

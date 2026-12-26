@@ -1,0 +1,134 @@
+// @vitest-environment jsdom
+import React from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ComicInspector } from '../../components/comic/ComicInspector';
+import { ComicBreakoutDialog } from '../../components/comic/ComicBreakoutDialog';
+import { createInitialComicDraft } from '../../services/comic/comicGeometry';
+import type { ComicBreakoutLayer } from '../../services/comic/comicTypes';
+
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function setupPage() {
+  const draft = createInitialComicDraft('classic-4-121', { newPageLayout: 'classic-4-121' });
+  draft.panels[1].prompt = 'rain';
+  const noop = () => {};
+  return {
+    draft, activeTab: 'panel', selection: { kind: 'panel', id: draft.panels[1].id },
+    chains: [], activeTool: 'select', brushColor: '#fff', brushSize: 8,
+    generatingMode: null, generatingPanelId: null, generationStageText: '', estimatedCost: 0,
+    onSelectTab: noop, onSelect: noop, onQuickAddPanel: noop, onUpdateDraft: noop,
+    onDialogueModeChange: noop, onApplyStyleChain: noop, onUpdatePanel: noop,
+    onDeletePanel: noop, onBringPanelOrder: noop, onGeneratePage: vi.fn(),
+    onGenerationPreview: vi.fn(), onRedrawPanel: vi.fn(), onCancelGeneration: noop,
+    onUploadPageImage: noop, onSelectPageHistoryImage: noop, onRestoreOriginalPageImage: noop,
+    onClearPageImage: noop, onUpdateBubble: noop, onDeleteBubble: noop, onUpdateText: noop,
+    onDeleteText: noop, fontCatalog: { fonts: [], customFonts: [], serverReachable: false },
+    downloadingFontId: null, onDownloadFont: noop, onDeleteFont: noop, onUploadCustomFont: noop, onBrushColorChange: noop,
+    onBrushSizeChange: noop, onSelectTool: noop, onClearBrushStrokes: noop,
+    breakoutActions: { onRegenerateBreakout: vi.fn(), onChangeBreakout: noop, onDeleteBreakout: noop },
+  } satisfies React.ComponentProps<typeof ComicInspector>;
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+
+describe('漫画生成范围', () => {
+  it('空白页仅整页生成，成稿后预览与实际重绘都指向当前格，切格清理预览', () => {
+    const props = setupPage();
+    const { draft, onGenerationPreview, onRedrawPanel, onGeneratePage } = props;
+    const { rerender } = render(<ComicInspector {...props} />);
+    expect(screen.queryByRole('button', { name: /重绘/ })).toBeNull();
+    fireEvent.mouseEnter(button('生成整页'));
+    expect(onGenerationPreview).toHaveBeenLastCalledWith('page');
+    fireEvent.mouseLeave(button('生成整页'));
+    expect(onGenerationPreview).toHaveBeenLastCalledWith(null);
+    fireEvent.click(button('生成整页'));
+    expect(onGeneratePage).toHaveBeenCalledTimes(1);
+
+    draft.aiPage.generatedPageImage = { url: '/page.png', width: draft.width, height: draft.height };
+    rerender(<ComicInspector {...props} />);
+    const redraw = button('重绘第 2 格');
+    fireEvent.focus(redraw);
+    expect(onGenerationPreview).toHaveBeenLastCalledWith({ panelId: draft.panels[1].id });
+    fireEvent.blur(redraw);
+    expect(onGenerationPreview).toHaveBeenLastCalledWith(null);
+    fireEvent.pointerDown(redraw, { pointerType: 'touch' });
+    expect(onGenerationPreview).toHaveBeenLastCalledWith({ panelId: draft.panels[1].id });
+    fireEvent.pointerCancel(redraw);
+    expect(onGenerationPreview).toHaveBeenLastCalledWith(null);
+    expect(onRedrawPanel).not.toHaveBeenCalled();
+    fireEvent.click(redraw);
+    expect(onRedrawPanel).toHaveBeenCalledWith(draft.panels[1].id, 0.88);
+    fireEvent.mouseEnter(redraw);
+    rerender(<ComicInspector {...props} selection={{ kind: 'panel', id: draft.panels[0].id }} />);
+    expect(onGenerationPreview).toHaveBeenLastCalledWith(null);
+    fireEvent.mouseEnter(button('重新生成整页'));
+    expect(onGenerationPreview).toHaveBeenLastCalledWith('page');
+    fireEvent.click(button('重新生成整页'));
+    expect(onGeneratePage).toHaveBeenCalledTimes(2);
+    expect(onRedrawPanel).toHaveBeenCalledTimes(1);
+  });
+
+  it('窄屏画格菜单沿用当前重绘强度，取消或确认后清理预览', () => {
+    vi.stubGlobal('innerWidth', 375);
+    const props = setupPage();
+    const { draft, onGenerationPreview, onRedrawPanel } = props;
+    draft.aiPage.generatedPageImage = { url: '/page.png', width: draft.width, height: draft.height };
+    render(<ComicInspector {...props} />);
+    fireEvent.change(screen.getByRole('slider', { name: '重绘强度' }), { target: { value: '0.73' } });
+    const openMenu = () => {
+      fireEvent.click(button('分镜格更多操作'));
+      const menu = screen.getByRole('dialog', { name: '分镜格操作' });
+      return within(menu).getByRole('button', { name: '重绘第 2 格' });
+    };
+    fireEvent.mouseEnter(openMenu());
+    expect(onGenerationPreview).toHaveBeenLastCalledWith({ panelId: draft.panels[1].id });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onGenerationPreview).toHaveBeenLastCalledWith(null);
+    expect(onRedrawPanel).not.toHaveBeenCalled();
+    fireEvent.click(openMenu());
+    expect(onRedrawPanel).toHaveBeenCalledWith(draft.panels[1].id, 0.73);
+    expect(onGenerationPreview).toHaveBeenLastCalledWith(null);
+  });
+
+  it('前景重生成只操作所属格的前景，所属格丢失也不触发整页生成', () => {
+    const props = setupPage();
+    const { draft, breakoutActions, onGenerationPreview, onGeneratePage } = props;
+    const layer: ComicBreakoutLayer = {
+      id: 'foreground', homePanelId: draft.panels[1].id, imageUrl: '/foreground.png',
+      x: 0.5, y: 0.5, scale: 1, rotation: 0, rimMode: 'smart', rimWidthPx: 2.5, prompt: 'cat',
+    };
+    draft.aiPage.breakoutLayers = [layer];
+    const selection = { kind: 'breakout', id: layer.id } as const;
+    const { rerender } = render(<ComicInspector {...props} selection={selection} />);
+    fireEvent.mouseEnter(button('重新生成破格前景'));
+    fireEvent.click(button('重新生成破格前景'));
+    expect(breakoutActions.onRegenerateBreakout).toHaveBeenCalledWith(layer);
+    expect(onGenerationPreview).not.toHaveBeenCalled();
+    const orphaned = { ...draft, panels: [{ ...draft.panels[0], prompt: 'sky' }] };
+    rerender(<ComicInspector {...props} draft={orphaned} selection={selection} />);
+    fireEvent.click(button('重新生成破格前景'));
+    expect(breakoutActions.onRegenerateBreakout).toHaveBeenCalledTimes(1);
+    expect(onGeneratePage).not.toHaveBeenCalled();
+  });
+
+  it('角色短词与原词仅部分重合时也能完整带入，重复点选不叠词', () => {
+    const onSubmit = vi.fn();
+    render(<ComicBreakoutDialog
+      panelNumber={2} initial={{ prompt: 'catgirl' }} busy={false} progress=""
+      cast={[{ id: 'cat', label: '斑点', prompt: 'cat', negativePrompt: 'collar' }]}
+      onSubmit={onSubmit} onClose={vi.fn()} onStop={vi.fn()}
+    />);
+    fireEvent.click(button('斑点'));
+    fireEvent.click(button('斑点'));
+    fireEvent.click(button('生成透明前景'));
+    expect(onSubmit).toHaveBeenCalledWith({ prompt: 'cat, catgirl', negativePrompt: 'collar' });
+  });
+});

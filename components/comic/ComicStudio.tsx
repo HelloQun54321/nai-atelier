@@ -123,9 +123,11 @@ import {
 import {
   cleanComicBubbleAtPoint,
   cleanComicBubbleInRect,
+  detectComicEmptyBubbleAtPoint,
   renderLamaEraseInputs,
   type ComicBubbleCleanCanvasResult,
 } from '../../services/comic/comicBubbleCleaner';
+import { matchComicDialogue } from '../../services/comic/comicDialogueMatch';
 import {
   deleteComicInpaintModel,
   eraseComicRegionWithLama,
@@ -207,7 +209,7 @@ import { ComicCanvas } from './ComicCanvas';
 import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
 import { ComicConflictDialog } from './ComicConflictDialog';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
-import { ComicPageStrip } from './ComicPageStrip';
+import { ComicPageStrip, ComicPageThumbVisual } from './ComicPageStrip';
 import { ComicToolRail } from './ComicToolRail';
 import { ComicTemplateManagerModal } from './ComicTemplateManagerModal';
 import { ComicToolbar } from './ComicToolbar';
@@ -400,6 +402,14 @@ const defaultPanelSelection = (panels: ComicPageDraft['panels']): ComicSelection
   panels[0] ? { kind: 'panel', id: panels[0].id } : null
 );
 
+type TextPlacement = NonNullable<ComicBubbleCleanCanvasResult['textPlacement']>;
+type PlacementEdit = {
+  kind: 'bubble' | 'text';
+  id: string;
+  token: number;
+  candidates?: string[];
+};
+
 interface ComicPageMutationSummary {
   bookId: string;
   pageId: string;
@@ -543,7 +553,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [draft.dialogueMode, activeTool]);
   const [drawPanelAsOverlay, setDrawPanelAsOverlay] = useState(false);
   const [comicPrefs, setComicPrefs] = useState<ComicStudioPreferences>(() => loadComicPreferences());
-  const [pageHistoryRequestToken, setPageHistoryRequestToken] = useState(0);
+  const [generationPreview, setGenerationPreview] = useState<'page' | { panelId: string } | null>(null);
+  const explicitPanelSelection = useRef<ComicSelection>(null);
   const [selection, setSelection] = useState<ComicSelection>(() => defaultPanelSelection(draft.panels));
   const [inspectorTab, setInspectorTab] = useState<ComicInspectorTab>(() => (
     draft.globalBasePrompt.trim() ? 'panel' : 'style'
@@ -613,6 +624,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const [brushSize, setBrushSize] = useState(20);
   const brushOpacity = 1;
   const [autoAddTextAfterClean, setAutoAddTextAfterClean] = useState(true);
+  const [inlineEditRequest, setInlineEditRequest] = useState<PlacementEdit | null>(null);
+  const placementRef = useRef<{ edit: PlacementEdit; page: ComicPageDraft } | null>(null);
+  const placementSequence = useRef(0);
+  const textLookup = useRef(0);
+  useEffect(() => {
+    // 异步查找空泡时改换工具、页面或底图，放弃已过期的点击。
+    return () => { textLookup.current += 1; };
+  }, [activeTool, draft.id, draft.aiPage.generatedPageImage?.url]);
   const [cleaningInProgress, setCleaningInProgress] = useState(false);
   const cleaningInFlightRef = useRef(false);
   const [lamaStatus, setLamaStatus] = useState<ComicInpaintModelStatus | null>(null);
@@ -717,6 +736,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [draft.dialogueMode, draft.aiPage.breakoutLayers, draft.panels, selection]);
 
   const handleSelectWithTab = useCallback((next: ComicSelection) => {
+    // 首格的默认选中只负责显示属性，不能把助手的整页建议变成单格建议。
+    explicitPanelSelection.current = next?.kind === 'panel' || next?.kind === 'panel-anchor' ? next : null;
     setSelection(next);
     if (!next) return;
     if (next.kind === 'panel' || next.kind === 'panel-anchor' || next.kind === 'breakout') {
@@ -1067,7 +1088,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     };
   }, [fitCanvasToViewport]);
 
-  const applyDraftChange = useCallback((updater: (current: ComicPageDraft) => ComicPageDraft, commit = true) => {
+  const applyDraftChange = useCallback((
+    updater: (current: ComicPageDraft) => ComicPageDraft,
+    commit = true,
+    mergePlacement?: ComicPageDraft,
+  ) => {
     dirtyBeforeServerLoadRef.current = true;
     hasUnsavedEditsRef.current = true;
     editSequenceRef.current += 1;
@@ -1080,7 +1105,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     draftRef.current = next;
     latestComicDraftRef.current = next;
     if (commit) {
-      const nextUndo = [...undoStackRef.current.slice(-(MAX_UNDO_STACK - 1)), current];
+      // 只合并紧邻放置或洗白的第一次录入。期间发生过其他编辑时独立记一次撤销。
+      const nextUndo = current === mergePlacement && undoStackRef.current.length
+        ? undoStackRef.current
+        : [...undoStackRef.current.slice(-(MAX_UNDO_STACK - 1)), current];
       undoStackRef.current = nextUndo;
       redoStackRef.current = [];
       setUndoStack(nextUndo);
@@ -1428,6 +1456,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       commitBaselineEdit(baseline, current, hasSameDraftAnchorCoords);
       return;
     }
+    if (!baseline || baseline.id !== current.id || hasSameDraftPanelGeometry(baseline, current)) return;
     let nextDraft = current;
     const activePanel = current.panels.find(p => p.id === panelId);
     if (comicPrefs.autoAvoidPanels && activePanel && !activePanel.inset && !activePanel.locked) {
@@ -1500,39 +1529,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       )),
     }), true);
   }, [applyDraftChange, comicPrefs.defaultBorderWidth]);
-
-  const handleUploadImageToPanel = useCallback(async (panelId: string, file: File) => {
-    try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error(t('读取图片文件失败')));
-        reader.readAsDataURL(file);
-      });
-      if (!dataUrl) return;
-      let width = 832;
-      let height = 1216;
-      try {
-        const dims = await new Promise<{ w: number; h: number }>((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => resolve({ w: img.naturalWidth || 832, h: img.naturalHeight || 1216 });
-          img.onerror = () => reject(new Error('load failed'));
-          img.src = dataUrl;
-        });
-        width = dims.w;
-        height = dims.h;
-      } catch {
-        // 回退默认像素维度
-      }
-      handleUpdatePanel(panelId, p => ({
-        ...p,
-        image: { url: dataUrl, width, height, offsetX: 0, offsetY: 0, scale: 1 },
-      }), true);
-      notify(t('已载入图片到分镜格'));
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('读取图片文件失败'), 'error');
-    }
-  }, [handleUpdatePanel, notify]);
 
   const handleBatchUpdatePanels = useCallback((updates: Array<{ id: string; points: ComicPoint[] }>, commit = false) => {
     if (updates.length === 0) return;
@@ -1708,7 +1704,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         tailX: b.tailX * sx,
         tailY: b.tailY * sy,
       })),
-      texts: current.texts.map(item => ({ ...item, x: item.x * sx, y: item.y * sy })),
+      texts: current.texts.map(item => ({
+        ...item, x: item.x * sx, y: item.y * sy,
+        ...(item.fitBox && { fitBox: {
+          cx: item.fitBox.cx * sx, cy: item.fitBox.cy * sy,
+          width: item.fitBox.width * sx, height: item.fitBox.height * sy,
+        } }),
+      })),
       stickers: current.stickers.map(item => ({
         ...item,
         x: item.x * sx,
@@ -2061,6 +2063,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const dy = Math.min(0.95 - source.y, 0.03);
     const clone: ComicTextItem = {
       ...structuredClone(source),
+      fitBox: undefined,
       id: createUuid(),
       x: source.x + dx,
       y: source.y + dy,
@@ -2087,7 +2090,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       v: 'select',
       r: 'draw-panel',
       c: 'slice',
-      m: 'frame-image',
       b: 'bubble',
       t: 'text',
     };
@@ -2274,6 +2276,32 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [notify]);
 
+  const editNewLettering = useCallback((kind: PlacementEdit['kind'], id: string, candidates?: string[]) => {
+    const edit = { kind, id, token: ++placementSequence.current, candidates };
+    placementRef.current = { edit, page: draftRef.current };
+    handleSelectWithTab({ kind, id });
+    setInlineEditRequest(edit);
+  }, [handleSelectWithTab]);
+
+  const closePlacementEdit = useCallback((token: number) => {
+    if (placementRef.current?.edit.token !== token) return;
+    placementRef.current = null;
+    setInlineEditRequest(null);
+  }, []);
+
+  const editLettering = useCallback((kind: PlacementEdit['kind'], id: string, text: string, commit = true) => {
+    const placed = placementRef.current;
+    const merge = placed?.edit.kind === kind && placed.edit.id === id ? placed.page : undefined;
+    applyDraftChange(cur => {
+      if (kind === 'bubble') {
+        if (!cur.bubbles.some(b => b.id === id && b.text !== text)) return cur;
+        return { ...cur, bubbles: cur.bubbles.map(b => b.id === id ? { ...b, text } : b) };
+      }
+      if (!cur.texts.some(item => item.id === id && item.text !== text)) return cur;
+      return { ...cur, texts: cur.texts.map(item => item.id === id ? { ...item, text } : item) };
+    }, commit, merge);
+  }, [applyDraftChange]);
+
   const handleAddBubbleAt = useCallback((pt: ComicPoint) => {
     if (draft.dialogueMode === 'ai-bubble') return;
     const shapeMeta = getBubbleShapeMeta(defaultBubbleShape);
@@ -2287,7 +2315,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       hasTail: shapeMeta.supportsTail,
       tailX: Math.min(0.95, pt.x + 0.08),
       tailY: Math.min(0.95, pt.y + 0.12),
-      text: '输入台词…',
+      text: '',
       writingMode: defaultBubbleWritingMode,
       fontFamily: preferredMangaFontId,
       fontSize: 22,
@@ -2298,9 +2326,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       rotation: 0,
     };
     applyDraftChange(cur => ({ ...cur, bubbles: [...cur.bubbles, created] }), true);
-    handleSelectWithTab({ kind: 'bubble', id: created.id });
+    editNewLettering('bubble', created.id);
     setActiveTool('select');
-  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.dialogueMode, handleSelectWithTab, preferredMangaFontId]);
+  }, [applyDraftChange, defaultBubbleShape, defaultBubbleWritingMode, draft.dialogueMode, editNewLettering, preferredMangaFontId]);
 
   const handleConvertBubblesToAnchors = useCallback((bubbleIds?: string[]) => {
     let convertedCount = 0;
@@ -2348,24 +2376,41 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (skippedCount > 0) notify(t('{0} 个气泡未能转换', [skippedCount]), 'error');
   }, [applyDraftChange, confirmAction, notify]);
 
-  const handleAddTextAt = useCallback((pt: ComicPoint) => {
-    const created: ComicTextItem = {
+  // 普通文字、空泡嵌字、洗字后补写共用排版与原文选择。
+  const createLettering = useCallback((page: ComicPageDraft, pt: ComicPoint, placement?: TextPlacement) => {
+    const { text, candidates } = placement ? matchComicDialogue(page, placement) : { text: '', candidates: [] };
+    const item: ComicTextItem = {
       id: createUuid(),
-      x: pt.x,
-      y: pt.y,
-      text: '砰！',
-      writingMode: 'horizontal',
+      x: placement?.cx ?? pt.x,
+      y: placement?.cy ?? pt.y,
+      text,
+      writingMode: placement?.writingMode ?? 'horizontal',
       fontFamily: defaultFontId || fontCatalog.fonts.find(f => f.id === 'smiley-sans' && f.installed)?.id || preferredMangaFontId,
-      fontSize: 38,
+      fontSize: placement?.fontSize ?? 38,
       color: '#111827',
       strokeColor: '#ffffff',
       rotation: 0,
-      bold: true,
+      bold: !placement,
+      ...(placement && { fitBox: {
+        cx: placement.cx, cy: placement.cy, width: placement.width, height: placement.height,
+      } }),
     };
-    applyDraftChange(cur => ({ ...cur, texts: [...cur.texts, created] }), true);
-    handleSelectWithTab({ kind: 'text', id: created.id });
+    return { item, candidates };
+  }, [defaultFontId, fontCatalog.fonts, preferredMangaFontId]);
+
+  const handleAddTextAt = useCallback(async (pt: ComicPoint) => {
+    const page = draftRef.current;
+    const url = page.aiPage.generatedPageImage?.url;
+    const request = ++textLookup.current;
+    const placement = url
+      ? await detectComicEmptyBubbleAtPoint(url, pt, page.width, page.height)
+      : null;
+    if (request !== textLookup.current || page !== draftRef.current) return;
+    const { item, candidates } = createLettering(page, pt, placement ?? undefined);
+    applyDraftChange(cur => ({ ...cur, texts: [...cur.texts, item] }));
+    editNewLettering('text', item.id, candidates);
     setActiveTool('select');
-  }, [applyDraftChange, defaultFontId, fontCatalog.fonts, handleSelectWithTab, preferredMangaFontId]);
+  }, [applyDraftChange, createLettering, editNewLettering]);
 
   // 运行单次生成 series（整页分区 / 单格重绘共用），统一处理费用上涨确认与取消结果。
   const runComicGenerationOnce = useCallback(async (
@@ -2539,14 +2584,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     return total;
   }, [draft, forceEmptySeed, novelaiSubscription.info]);
-
-  const handleWheelScalePanelImage = useCallback((panelId: string, delta: number) => {
-    handleUpdatePanel(panelId, panel => {
-      if (!panel.image) return panel;
-      const nextScale = Math.max(0.5, Math.min(4, Number(((panel.image.scale || 1) + delta).toFixed(2))));
-      return { ...panel, image: { ...panel.image, scale: nextScale } };
-    }, false);
-  }, [handleUpdatePanel]);
 
   // 核心：整页生成（V5 Infill Variant C+ 精准锁框，超限自动拆双区并无缝拼合）
   const handleGeneratePage = useCallback(async (options?: {
@@ -3163,31 +3200,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   // 气泡洗白 / 智能消统一写回：单笔提交保证一次 Ctrl+Z 撤销，并留底首次整页原图
   const commitCleanedPageResult = useCallback(async (
-    originPageId: string,
+    source: ComicPageDraft,
     resultBlob: Blob,
     width: number,
     height: number,
-    textPlacement?: NonNullable<ComicBubbleCleanCanvasResult['textPlacement']>,
+    textPlacement?: TextPlacement,
   ) => {
     const url = await persistComicPageBlob(resultBlob);
-    const createdText: ComicTextItem | null = textPlacement && autoAddTextAfterClean
-      ? {
-        id: createUuid(),
-        x: textPlacement.cx,
-        y: textPlacement.cy,
-        text: '台词',
-        writingMode: textPlacement.writingMode,
-        fontFamily: defaultFontId
-          || fontCatalog.fonts.find(f => f.id === 'smiley-sans' && f.installed)?.id
-          || preferredMangaFontId,
-        fontSize: textPlacement.fontSize,
-        color: '#111827',
-        strokeColor: '#ffffff',
-        rotation: 0,
-        bold: false,
-      }
+    const lettering = textPlacement
+      ? createLettering(source, { x: textPlacement.cx, y: textPlacement.cy }, textPlacement)
       : null;
-    commitPageUpdate(originPageId, cur => {
+    let applied = false;
+    commitPageUpdate(source.id, cur => {
+      if (source.aiPage.generatedPageImage?.url !== cur.aiPage.generatedPageImage?.url
+        || source.width !== cur.width || source.height !== cur.height) return cur;
+      applied = true;
       const next: ComicPageDraft = {
         ...cur,
         aiPage: {
@@ -3198,29 +3225,16 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             : (cur.aiPage.generatedPageImage ? { ...cur.aiPage.generatedPageImage } : undefined),
           zoneImages: undefined,
         },
-        texts: createdText ? [...cur.texts, createdText] : cur.texts,
+        texts: lettering ? [...cur.texts, lettering.item] : cur.texts,
       };
       revokeRemovedFallbackUrls(cur, next);
       return next;
     }, true);
-    if (createdText && draftRef.current.id === originPageId) {
-      handleSelectWithTab({ kind: 'text', id: createdText.id });
-      // 洗白后若焦点仍在输入框内则主动失焦，确保用户立刻按 Ctrl+Z 可一步联合撤销像素与自动新建文字
-      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
-      if (activeEl instanceof HTMLElement && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
-        activeEl.blur();
-      }
+    if (!applied) throw new Error(t('底图已更换，请重新操作'));
+    if (lettering && draftRef.current.id === source.id) {
+      editNewLettering('text', lettering.item.id, lettering.candidates);
     }
-  }, [
-    autoAddTextAfterClean,
-    commitPageUpdate,
-    defaultFontId,
-    fontCatalog.fonts,
-    handleSelectWithTab,
-    persistComicPageBlob,
-    preferredMangaFontId,
-    revokeRemovedFallbackUrls,
-  ]);
+  }, [commitPageUpdate, createLettering, editNewLettering, persistComicPageBlob, revokeRemovedFallbackUrls]);
 
   // 整页底图管理：上传、选历史图、恢复首次原图、清除整页成图
   const handleUploadPageImage = useCallback(async (file: File) => {
@@ -3265,7 +3279,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleCleanBubbleAtPoint = useCallback(async (point: { x: number; y: number }) => {
     if (cleaningInFlightRef.current) return;
     const page = draftRef.current;
-    const originPageId = page.id;
     const imageUrl = page.aiPage.generatedPageImage?.url;
     if (!imageUrl) {
       notify(t('请先生成或上传整页底图后再洗白气泡'), 'error');
@@ -3288,7 +3301,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         return;
       }
       await commitCleanedPageResult(
-        originPageId,
+        page,
         result.blob,
         result.width,
         result.height,
@@ -3306,7 +3319,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleCleanBubbleInRect = useCallback(async (rect: { x: number; y: number; width: number; height: number }) => {
     if (cleaningInFlightRef.current) return;
     const page = draftRef.current;
-    const originPageId = page.id;
     const imageUrl = page.aiPage.generatedPageImage?.url;
     if (!imageUrl) {
       notify(t('请先生成或上传整页底图后再洗白气泡'), 'error');
@@ -3325,7 +3337,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         return;
       }
       await commitCleanedPageResult(
-        originPageId,
+        page,
         result.blob,
         result.width,
         result.height,
@@ -3343,7 +3355,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const handleCommitLamaEraseStroke = useCallback(async (points: ComicPoint[], size: number) => {
     if (cleaningInFlightRef.current) return;
     const page = draftRef.current;
-    const originPageId = page.id;
     const imageUrl = page.aiPage.generatedPageImage?.url;
     if (!imageUrl) {
       notify(t('请先生成或上传整页底图后再使用智能消'), 'error');
@@ -3376,7 +3387,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         page.height,
       );
       const resultBlob = await eraseComicRegionWithLama(imageBlob, maskBlob);
-      await commitCleanedPageResult(originPageId, resultBlob, width, height);
+      await commitCleanedPageResult(page, resultBlob, width, height);
       notify(t('智能消除完成（Ctrl+Z 可撤销）'), 'success');
     } catch (error) {
       notify(error instanceof Error ? error.message : t('智能消除失败'), 'error');
@@ -4262,6 +4273,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           }
         : null,
       panelCount: currentDraft.panels.length,
+      hasPageImage: Boolean(currentDraft.aiPage.generatedPageImage?.url),
+      hasStoryboard: currentDraft.panels.some(panel => panel.prompt.trim() || panel.anchors.some(anchor => anchor.enabled)),
+      explicitPanelId: currentSelection === explicitPanelSelection.current
+        ? (currentSelection?.kind === 'panel' ? currentSelection.id
+          : currentSelection?.kind === 'panel-anchor' ? currentSelection.panelId : undefined)
+        : undefined,
       panels: currentDraft.panels.map((panel, index) => ({
         id: panel.id,
         index: index + 1,
@@ -5438,6 +5455,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             draft={draft}
             activeTool={activeTool}
             drawPanelAsOverlay={drawPanelAsOverlay}
+            autoAvoidPanels={comicPrefs.autoAvoidPanels}
+            generationPreview={generatingMode ? null : generationPreview}
             constrainToMargins={comicPrefs.constrainToMargins}
             showMarginGuides={comicPrefs.showMarginGuides}
             linkedGutterResize={comicPrefs.linkedGutterResize}
@@ -5481,20 +5500,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onBringPanelOrder={handleBringPanelOrder}
             onDuplicatePanel={handleDuplicatePanel}
             onDeletePanel={handleDeletePanel}
-            onUploadImageToPanel={(panelId, file) => {
-              const cur = draftRef.current;
-              const legacyPanelFallback = !cur.aiPage?.generatedPageImage?.url
-                && Boolean(cur.panels.find(p => p.id === panelId)?.image?.url);
-              if (legacyPanelFallback) void handleUploadImageToPanel(panelId, file);
-              else void handleUploadPageImage(file);
-            }}
-            onOpenPanelHistoryPicker={panelId => {
-              setSelection({ kind: 'panel', id: panelId });
-              setInspectorTab('panel');
-              setMobileInspectorOpen(true);
-              setPageHistoryRequestToken(v => v + 1);
-            }}
-            onWheelScalePanelImage={handleWheelScalePanelImage}
             onAddPanel={handleAddPanel}
             onSliceAtLine={handleSliceAtLine}
             onDuplicateSelection={handleDuplicateSelection}
@@ -5508,7 +5513,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               true,
             )}
             onAddBubbleAt={handleAddBubbleAt}
-            onAddTextAt={handleAddTextAt}
+            onAddTextAt={point => void handleAddTextAt(point)}
+            inlineEditRequest={inlineEditRequest}
+            onInlineEditClosed={closePlacementEdit}
             onUpdateBubble={(id, updater, commit = true) => applyDraftChange(cur => ({
               ...cur,
               bubbles: cur.bubbles.map(b => b.id === id ? updater(b) : b),
@@ -5526,10 +5533,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               ...cur,
               bubbles: cur.bubbles.map(b => b.id === id ? { ...b, width, height } : b),
             }), commit)}
-            onEditBubbleText={(id, text, commit = true) => applyDraftChange(cur => ({
-              ...cur,
-              bubbles: cur.bubbles.map(b => b.id === id ? { ...b, text } : b),
-            }), commit)}
+            onEditBubbleText={(id, text, commit) => editLettering('bubble', id, text, commit)}
             onMoveBubbleTail={(id, tailX, tailY, commit = false) => applyDraftChange(cur => ({
               ...cur,
               bubbles: cur.bubbles.map(b => b.id === id ? { ...b, tailX, tailY } : b),
@@ -5538,10 +5542,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               ...cur,
               texts: cur.texts.map(item => item.id === id ? { ...item, x, y } : item),
             }), commit)}
-            onEditFreeText={(id, text, commit = true) => applyDraftChange(cur => ({
-              ...cur,
-              texts: cur.texts.map(item => item.id === id ? { ...item, text } : item),
-            }), commit)}
+            onEditFreeText={(id, text, commit) => editLettering('text', id, text, commit)}
           />
 
           {isMobileViewport && (
@@ -5606,7 +5607,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onSelectPageHistoryImage={handleSelectPageHistoryImage}
                   onRestoreOriginalPageImage={handleRestoreOriginalPageImage}
                   onClearPageImage={handleClearPageImage}
-                  pageHistoryRequestToken={pageHistoryRequestToken}
+                  onGenerationPreview={setGenerationPreview}
                   onCancelGeneration={handleCancelGeneration}
                   onUpdateBubble={(id, updater, commit = true) => applyDraftChange(cur => ({
                     ...cur,
@@ -5662,24 +5663,41 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           );
           if (isMobileViewport) {
             if (!mobileInspectorOpen || typeof document === 'undefined') return null;
+            const ratio = draft.width / draft.height;
             return createPortal(
-              <MobileBottomSheet
-                open={mobileInspectorOpen}
-                title={t('编辑')}
-                onClose={() => setMobileInspectorOpen(false)}
-              >
-                {/* 抵消 MobileBottomSheet 内容区默认 p-4，让检查器内部的滚动区与底部固定生成栏贴边 */}
-                <div className="-m-4 flex h-[min(72dvh,38rem)] min-h-0 flex-col pb-[env(safe-area-inset-bottom)]">
-                  {inspectorNode}
-                </div>
-              </MobileBottomSheet>,
+              <>
+                <MobileBottomSheet
+                  open={mobileInspectorOpen}
+                  title={t('编辑')}
+                  onClose={() => setMobileInspectorOpen(false)}
+                >
+                  {/* 抵消 MobileBottomSheet 内容区默认 p-4，让检查器内部的滚动区与底部固定生成栏贴边 */}
+                  <div className="-m-4 flex h-[min(72dvh,38rem)] min-h-0 flex-col pb-[env(safe-area-inset-bottom)]">
+                    {inspectorNode}
+                  </div>
+                </MobileBottomSheet>
+                {/* 手机上编辑面板挡住画纸，按住生成按钮时在手指上方预览同一范围。 */}
+                {generationPreview && !generatingMode && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none fixed left-1/2 z-[2150] -translate-x-1/2 overflow-hidden rounded-md shadow-xl ring-2 ring-white/80"
+                    style={{
+                      top: 'max(8px, env(safe-area-inset-top))',
+                      width: `min(70vw, ${26 * ratio}dvh, ${14 * ratio}rem)`,
+                      aspectRatio: ratio,
+                    }}
+                  >
+                    <ComicPageThumbVisual page={draft} preview={generationPreview} />
+                  </div>
+                )}
+              </>,
               document.querySelector('.agent-stage') || document.body,
             );
           }
           return (
             <div
               ref={inspectorPaneRef}
-              className="relative hidden h-full flex-none md:flex"
+              className="comic-inspector-pane relative hidden h-full flex-none md:flex"
               style={inspectorWidth !== null
                 ? {
                   width: effectiveInspectorWidth,
@@ -5708,6 +5726,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       {breakoutDialogOpen && (
         <ComicBreakoutModal
           initial={breakoutTarget.layer}
+          panelNumber={draft.panels.findIndex(panel => panel.id === breakoutTarget.panelId) + 1}
           cast={bookCastMembers}
           busy={generatingMode === 'breakout'}
           progress={describeStage(activeSession)}

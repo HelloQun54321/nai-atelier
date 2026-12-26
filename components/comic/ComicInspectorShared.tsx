@@ -233,7 +233,8 @@ export interface ComicGenerateBarProps {
   /** 主按钮禁用态（非生成中时生效） */
   disabled?: boolean;
   /** 主按钮点击回调 */
-  onPrimary: () => void;
+  onPrimary?: () => void;
+  previewEvents?: React.DOMAttributes<HTMLButtonElement>;
   /** 是否处于停止态（生成中时默认为 true，显示「停止」按钮） */
   stopping?: boolean;
   /** 停止按钮文案，默认「停止」 */
@@ -257,6 +258,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   progressText,
   disabled = false,
   onPrimary,
+  previewEvents,
   stopping,
   stopLabel,
   onStop,
@@ -286,7 +288,8 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
         ) : (
           <button
             type="button"
-            disabled={disabled}
+            {...previewEvents}
+            disabled={disabled || !onPrimary}
             title={disabledReason}
             aria-label={primaryLabel}
             onClick={onPrimary}

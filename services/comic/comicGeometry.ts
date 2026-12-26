@@ -359,7 +359,7 @@ export const createInitialComicDraft = (
       marginY,
       gutterX,
       gutterY,
-      readingDirection: prefs ? merged.readingDirection : undefined,
+      readingDirection: merged.readingDirection,
       borderWidth: merged.defaultBorderWidth,
       borderColor: merged.defaultBorderColor,
     });

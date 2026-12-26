@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Image as ImageIcon, Loader2, RotateCw } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { TriangleAlert, Loader2, RotateCw } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import { panelFramePath, resolveComicFrameColor, type ComicSide } from '../../services/comic/comicBleed.mjs';
 import {
@@ -35,12 +35,11 @@ import {
   type ComicSnapGuide,
   type NormalizedBounds,
 } from '../../services/comic/comicSnapping';
-import {
-  buildComicBubbleRenderModel,
-  computeAutoFitFontSize,
-  resolveComicFont,
-  resolveComicTextWeight,
-} from '../../services/comic/comicArtwork';
+import { buildComicBubbleRenderModel } from '../../services/comic/comicArtwork';
+import { AvoidanceGuide, BleedGuide, BreakoutGuide, GenerationGuide } from './ComicCanvasGuides';
+import { isComicTextFitBox, resolveComicBubbleTextLayout, resolveComicTextLayout } from '../../services/comic/comicTextLayout';
+import { ComicCanvasInlineEditor } from './ComicCanvasInlineEditor';
+import { ComicTextArtwork } from './ComicTextArtwork';
 import { resolveBubbleTextBox } from '../../services/comic/comicAssets';
 import {
   resolveActiveDrawingLayerId,
@@ -99,10 +98,27 @@ const simplifyCollinearPoints = (points: ComicPoint[], pageW: number, pageH: num
   return pts;
 };
 
+const samePoints = (a: ComicPoint[], b: ComicPoint[]) =>
+  a.length === b.length && a.every((point, i) => Math.hypot(point.x - b[i].x, point.y - b[i].y) < 1e-8);
+
+function OverflowMark({ x, y, invZ }: { x: number; y: number; invZ: number }) {
+  return (
+    <g transform={`translate(${x} ${y}) scale(${invZ})`} pointerEvents="none">
+      <title>{t('文字溢出')}</title>
+      <circle r={10} fill="#fbbf24" stroke="white" />
+      <TriangleAlert x={-7} y={-7} size={14} color="#111827" />
+    </g>
+  );
+}
+
 interface ComicCanvasProps {
   draft: ComicPageDraft;
   activeTool: ComicTool;
   drawPanelAsOverlay?: boolean;
+  autoAvoidPanels?: boolean;
+  generationPreview?: 'page' | { panelId: string } | null;
+  inlineEditRequest?: { kind: 'bubble' | 'text'; id: string; token: number; candidates?: string[] } | null;
+  onInlineEditClosed?: (token: number) => void;
   constrainToMargins?: boolean;
   showMarginGuides?: boolean;
   linkedGutterResize?: boolean;
@@ -139,9 +155,6 @@ interface ComicCanvasProps {
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
   onDuplicatePanel?: (panelId: string) => void;
   onDeletePanel?: (panelId: string) => void;
-  onUploadImageToPanel?: (panelId: string, file: File) => void;
-  onOpenPanelHistoryPicker?: (panelId: string) => void;
-  onWheelScalePanelImage?: (panelId: string, delta: number) => void;
   onAddPanel: (points: ComicPoint[], asOverlay?: boolean) => void;
   onSliceAtLine: (start: ComicPoint, end: ComicPoint, gutterOverridePx?: number) => void;
   onDuplicateSelection?: () => void;
@@ -169,7 +182,6 @@ type ResizeHandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 type DragAction =
   | { kind: 'pan-viewport'; startClientX: number; startClientY: number; startScrollLeft: number; startScrollTop: number }
   | { kind: 'move-panel'; panelId: string; startPoint: ComicPoint; origPoints: ComicPoint[]; origRotation: number }
-  | { kind: 'pan-image'; panelId: string; startPoint: ComicPoint; origOffsetX: number; origOffsetY: number }
   | { kind: 'vertex'; panelId: string; vertexIndex: number; startPoint: ComicPoint; origPoints: ComicPoint[]; rotation: number }
   | { kind: 'edge'; panelId: string; edgeIndex: number; startPoint: ComicPoint; origPoints: ComicPoint[]; rotation: number; origSiblings?: Array<{ id: string; points: ComicPoint[]; locked?: boolean; inset?: boolean; rotation?: number }> }
   | { kind: 'rotate-panel'; panelId: string; cx: number; cy: number; startAngle: number; origRotation: number }
@@ -188,25 +200,33 @@ type DragAction =
   }
   | { kind: 'draw-panel'; startPoint: ComicPoint; currentPoint: ComicPoint }
   | { kind: 'slice'; startPoint: ComicPoint; currentPoint: ComicPoint }
-  | { kind: 'move-bubble'; id: string; dx: number; dy: number; origX: number; origY: number; origRotation: number }
+  | { kind: 'move-bubble'; id: string; dx: number; dy: number; preview?: ComicPoint }
   | { kind: 'resize-bubble'; id: string; handle: ResizeHandleDir; startPoint: ComicPoint; origX: number; origY: number; origW: number; origH: number }
   | { kind: 'rotate-bubble'; id: string; cx: number; cy: number; startAngle: number; origRotation: number }
   | { kind: 'gesture-bubble'; id: string; origX: number; origY: number; origRotation: number; startCenter: ComicPoint; startAngle: number }
   | { kind: 'move-bubble-tail'; id: string }
-  | { kind: 'move-text'; id: string; dx: number; dy: number }
+  | { kind: 'move-text'; id: string; dx: number; dy: number; preview?: ComicPoint; snapped?: boolean }
   | { kind: 'stroke'; drawingLayerId: string; stroke: ComicStroke }
   | { kind: 'bubble-clean-rect'; start: ComicPoint; current: ComicPoint }
   | { kind: 'lama-erase'; points: ComicPoint[] };
 
-type InlineEditState =
-  | { kind: 'bubble'; id: string; value: string; openedAt?: number }
-  | { kind: 'text'; id: string; value: string; openedAt?: number }
-  | null;
+type InlineEditState = {
+  kind: 'bubble' | 'text';
+  id: string;
+  value: string;
+  pageId: string;
+  token?: number;
+  candidates?: string[];
+};
 
 export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   draft,
   activeTool,
   drawPanelAsOverlay = false,
+  autoAvoidPanels = true,
+  generationPreview,
+  inlineEditRequest,
+  onInlineEditClosed,
   constrainToMargins = true,
   showMarginGuides = true,
   linkedGutterResize = true,
@@ -243,9 +263,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onBringPanelOrder,
   onDuplicatePanel,
   onDeletePanel,
-  onUploadImageToPanel,
-  onOpenPanelHistoryPicker,
-  onWheelScalePanelImage,
   onAddPanel,
   onSliceAtLine,
   onDuplicateSelection,
@@ -278,10 +295,15 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const sampledImageCacheRef = useRef<Map<string, Promise<HTMLImageElement>>>(new Map());
   const lastTapRef = useRef<{ key: string; time: number; x: number; y: number } | null>(null);
   const touchPointsRef = useRef<Map<number, ComicPoint>>(new Map());
-  const panelUploadInputRef = useRef<HTMLInputElement>(null);
-  const panelUploadTargetRef = useRef<string | null>(null);
   const [drag, setDragState] = useState<DragAction | null>(null);
   const activeDragRef = useRef<DragAction | null>(null);
+  // 单击只选中。直到吸附、边界约束后真的发生变化才记录基线，双指切换也共用这一次。
+  const panelDragStarted = useRef(false);
+  const beginPanelChange = () => {
+    if (panelDragStarted.current) return;
+    panelDragStarted.current = true;
+    onBeginPanelDrag?.();
+  };
   const setDrag = (next: DragAction | null) => {
     activeDragRef.current = next;
     setDragState(next);
@@ -292,7 +314,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
   const [hoveredPanelId, setHoveredPanelId] = useState<string | null>(null);
-  const [inlineEdit, setInlineEdit] = useState<InlineEditState>(null);
+  const [inlineEdit, setInlineEdit] = useState<InlineEditState | null>(null);
+  const handledToken = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     setCutHover(null);
@@ -313,22 +336,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     };
   }, [contextMenu]);
 
-  const openInlineEdit = (next: Exclude<InlineEditState, null>) => {
+  const openInlineEdit = (next: Omit<InlineEditState, 'pageId'>) => {
     setDrag(null);
-    setInlineEdit({ ...next, openedAt: Date.now() });
+    setInlineEdit({ ...next, pageId: draft.id });
   };
-
-  useEffect(() => {
-    if (!inlineEdit) return;
-    const frame = window.requestAnimationFrame(() => {
-      const el = inlineTextareaRef.current;
-      if (el) {
-        el.focus();
-        el.select();
-      }
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [inlineEdit?.kind, inlineEdit && 'id' in inlineEdit ? inlineEdit.id : '']);
 
   // 检测画布内元素双击（避免 pointerdown 拖拽捕获吞掉原生 dblclick）
   const checkDoubleTap = (key: string, clientX: number, clientY: number): boolean => {
@@ -406,26 +417,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     };
   }, []);
 
-  // Ctrl/Cmd + 滚轮缩放画布；「格内移图 (M)」或 Alt + 滚轮直接微调选中画格的图内缩放
+  // Ctrl/Cmd + 滚轮缩放画布
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (event: WheelEvent) => {
-      if (
-        (activeTool === 'frame-image' || event.altKey)
-        && draft.creationMode === 'manual'
-        && selection?.kind === 'panel'
-        && !hasPageImage
-        && onWheelScalePanelImage
-      ) {
-        const panel = draft.panels.find(p => p.id === selection.id);
-        if (panel?.image?.url) {
-          event.preventDefault();
-          const delta = event.deltaY < 0 ? 0.08 : -0.08;
-          onWheelScalePanelImage(panel.id, delta);
-          return;
-        }
-      }
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
       const delta = event.deltaY < 0 ? 0.1 : -0.1;
@@ -433,7 +429,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [zoom, onZoomChange, activeTool, draft.creationMode, draft.panels, selection, onWheelScalePanelImage, hasPageImage]);
+  }, [zoom, onZoomChange]);
 
   const toNormalizedPoint = (clientX: number, clientY: number): ComicPoint => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -553,16 +549,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     } catch {
       return '#ffffff';
     }
-  };
-
-  const commitInlineEdit = () => {
-    if (!inlineEdit) return;
-    if (inlineEdit.kind === 'bubble') {
-      onEditBubbleText(inlineEdit.id, inlineEdit.value, true);
-    } else if (inlineEdit.kind === 'text') {
-      onEditFreeText(inlineEdit.id, inlineEdit.value, true);
-    }
-    setInlineEdit(null);
   };
 
   const getEffectiveManualPoly = (panel: Pick<ComicPanel, 'points' | 'rotation'>): ComicPoint[] =>
@@ -729,7 +715,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
     if (isPanningMode || event.button === 1) return;
     if (event.button !== 0) return;
-    if (inlineEdit) commitInlineEdit();
+    if (inlineEdit) inlineTextareaRef.current?.blur();
     const pt = toNormalizedPoint(event.clientX, event.clientY);
 
     // 吸管取色：吸完自动切回画笔；brush 下按住 Alt 点击即时吸色且不进入撤销栈
@@ -745,6 +731,21 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
     if (activeTool === 'bubble-clean') {
       if (cleaningInProgress) return;
+      // 已有嵌字框再次点中时直接修改台词，不再覆盖底图。
+      for (const node of [...layerStack].reverse()) {
+        if (node.kind !== 'text' || !node.refId) continue;
+        const item = textMap.get(node.refId);
+        const box = item?.fitBox;
+        if (!item || !isComicTextFitBox(box) || Math.abs(pt.x - box.cx) > box.width / 2 || Math.abs(pt.y - box.cy) > box.height / 2) continue;
+        const eff = resolveEffectiveLayerProps(node, layerStack);
+        if (!eff.visible || eff.opacity <= 0) continue;
+        event.preventDefault();
+        if (!eff.locked && !inlineEdit) {
+          onSelect({ kind: 'text', id: item.id });
+          openInlineEdit({ kind: 'text', id: item.id, value: item.text });
+        }
+        return;
+      }
       event.preventDefault();
       event.currentTarget.setPointerCapture?.(event.pointerId);
       setDrag({ kind: 'bubble-clean-rect', start: pt, current: pt });
@@ -811,11 +812,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     }
 
     if (activeTool === 'bubble') {
+      event.preventDefault();
       if (draft.dialogueMode !== 'ai-bubble') onAddBubbleAt(pt);
       return;
     }
 
     if (activeTool === 'text') {
+      event.preventDefault();
       onAddTextAt(pt);
       return;
     }
@@ -827,17 +830,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           onSelect({ kind: 'panel', id: panel.id });
           if (!panelsLayerProps.locked && !panel.locked) {
             event.currentTarget.setPointerCapture?.(event.pointerId);
-            // 专门的「格内移图 (M)」或选择工具下按住 Alt 直接平移图内构图
-            if ((activeTool === 'frame-image' || event.altKey) && !hasPageImage && panel.image?.url) {
-              setDrag({
-                kind: 'pan-image',
-                panelId: panel.id,
-                startPoint: pt,
-                origOffsetX: panel.image.offsetX || 0,
-                origOffsetY: panel.image.offsetY || 0,
-              });
-            } else if (activeTool === 'select') {
-              onBeginPanelDrag?.();
+            if (activeTool === 'select') {
               setDrag({
                 kind: 'move-panel',
                 panelId: panel.id,
@@ -966,6 +959,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
     if (drag.kind === 'vertex' || drag.kind === 'edge' || drag.kind === 'move-panel' || drag.kind === 'gesture-panel') {
       const targetPanel = draft.panels.find(p => p.id === drag.panelId);
+      if (!targetPanel) return;
+      if (!panelDragStarted.current && drag.kind !== 'gesture-panel') {
+        const distance = Math.hypot((pt.x - drag.startPoint.x) * displayW, (pt.y - drag.startPoint.y) * displayH);
+        if (distance < (event.pointerType === 'touch' ? 8 : 3)) return;
+      }
       const thresholdPx = (event.pointerType === 'touch' ? 10 : 7) / Math.max(0.25, zoom);
       const snapEnabled = !event.altKey && draft.snapEnabled;
       const siblings = draft.panels.filter(p => p.id !== drag.panelId).map(getEffectiveManualPoly);
@@ -975,9 +973,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         if (touchPointsRef.current.size < 2) return;
         const [a, b] = [...touchPointsRef.current.values()];
         const angle = (Math.atan2((b.y - a.y) * pageH, (b.x - a.x) * pageW) * 180) / Math.PI;
+        rawDelta = { x: (a.x + b.x) / 2 - drag.startCenter.x, y: (a.y + b.y) / 2 - drag.startCenter.y };
+        if (!panelDragStarted.current && Math.abs(angle - drag.startAngle) < 1 &&
+          Math.hypot(rawDelta.x * displayW, rawDelta.y * displayH) < 4) return;
         const snappedAngle = snapComicPanelAngle(rotation + angle - drag.startAngle, siblings, pageW, pageH, false, snapEnabled);
         rotation = Number(snappedAngle.angle.toFixed(1));
-        rawDelta = { x: (a.x + b.x) / 2 - drag.startCenter.x, y: (a.y + b.y) / 2 - drag.startCenter.y };
       } else {
         rawDelta = { x: pt.x - drag.startPoint.x, y: pt.y - drag.startPoint.y };
       }
@@ -1021,6 +1021,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             const axis = guide.a.x === guide.b.x ? 'x' : 'y';
             return linked.primaryPoints.some(pt => pt[axis] === guide.a[axis]);
           }));
+          if (!panelDragStarted.current && samePoints(linked.primaryPoints, drag.origPoints)) return;
+          beginPanelChange();
           onBatchUpdatePanels([
             { id: drag.panelId, points: simplifyCollinearPoints(linked.primaryPoints, pageW, pageH) },
             ...linked.siblingUpdates.map(update => ({
@@ -1057,6 +1059,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         setRotationBadge({ cx: box.cx, cy: box.cy, angle: rotation });
       }
       setSnapGuides(snapped.guides);
+      if (!panelDragStarted.current && rotation === (targetPanel.rotation || 0) && samePoints(nextPoints, drag.origPoints)) return;
+      beginPanelChange();
       onUpdatePanel(drag.panelId, panel => ({ ...panel, points: nextPoints, rotation }), false);
       return;
     }
@@ -1085,27 +1089,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         : anchorCanvasPt;
       const nx = clampAnchorCoord((localPt.x - bounds.minX) / Math.max(0.01, bounds.width));
       const ny = clampAnchorCoord((localPt.y - bounds.minY) / Math.max(0.01, bounds.height));
+      beginPanelChange();
       onUpdatePanel(activeMove.panelId, current => ({
         ...current,
         anchors: current.anchors.map(a => a.id === activeMove.anchorId ? { ...a, x: nx, y: ny } : a),
       }), false);
-      return;
-    }
-
-    if (drag.kind === 'pan-image') {
-      const panel = draft.panels.find(p => p.id === drag.panelId);
-      if (!panel) return;
-      const bounds = getPanelBoundingBox(panel.points, 1, 1);
-      const dx = (pt.x - drag.startPoint.x) / Math.max(0.05, bounds.width);
-      const dy = (pt.y - drag.startPoint.y) / Math.max(0.05, bounds.height);
-      onUpdatePanel(drag.panelId, current => current.image ? ({
-        ...current,
-        image: {
-          ...current.image,
-          offsetX: Math.max(-1.5, Math.min(1.5, drag.origOffsetX + dx)),
-          offsetY: Math.max(-1.5, Math.min(1.5, drag.origOffsetY + dy)),
-        },
-      }) : current, false);
       return;
     }
 
@@ -1116,14 +1104,12 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       const snapped = snapComicPanelAngle(rawRot, siblings, pageW, pageH, event.shiftKey, !event.altKey && draft.snapEnabled);
       const nextRot = Number(snapped.angle.toFixed(1));
       setRotationBadge({ cx: drag.cx * pageW, cy: drag.cy * pageH, angle: nextRot });
+      if (!panelDragStarted.current && nextRot === drag.origRotation) return;
+      beginPanelChange();
       onUpdatePanel(drag.panelId, panel => ({ ...panel, rotation: nextRot }), false);
       return;
     }
 
-    if (drag.kind === 'move-bubble') {
-      onMoveBubble(drag.id, Math.min(0.98, Math.max(0.02, pt.x - drag.dx)), Math.min(0.98, Math.max(0.02, pt.y - drag.dy)), false);
-      return;
-    }
     if (drag.kind === 'resize-bubble') {
       // PS 8 方向自由变换缩放（左右边只改宽，上下边只改高，四角同时改宽高）
       const h = drag.handle;
@@ -1151,8 +1137,32 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       onMoveBubbleTail(drag.id, Math.min(0.99, Math.max(0.01, pt.x)), Math.min(0.99, Math.max(0.01, pt.y)), false);
       return;
     }
-    if (drag.kind === 'move-text') {
-      onMoveText(drag.id, Math.min(0.98, Math.max(0.02, pt.x - drag.dx)), Math.min(0.98, Math.max(0.02, pt.y - drag.dy)), false);
+    if (drag.kind === 'move-text' || drag.kind === 'move-bubble') {
+      const item = drag.kind === 'move-text' ? textMap.get(drag.id) : bubbleMap.get(drag.id);
+      if (!item) return;
+      const x = Math.min(0.98, Math.max(0.02, pt.x - drag.dx));
+      const y = Math.min(0.98, Math.max(0.02, pt.y - drag.dy));
+      const distance = (p: ComicPoint) => Math.hypot((p.x - x) * displayW, (p.y - y) * displayH);
+      if (!drag.preview && distance(item) < (event.pointerType === 'touch' ? 6 : 3)) return;
+      // 拖动只更新画布，整次移动在松手时写入一次。
+      if (drag.kind === 'move-bubble') {
+        setDrag({ ...drag, preview: { x, y } });
+        return;
+      }
+      // 洗过的气泡保留原中心，即使字已移出。
+      let snap: ComicPoint | undefined;
+      if (draft.snapEnabled && !event.altKey) {
+        const box = 'fitBox' in item ? item.fitBox : undefined;
+        const targets = isComicTextFitBox(box) ? [{ x: box.cx, y: box.cy }] : visibleBubbleCenters;
+        let threshold = event.pointerType === 'touch' ? 18 : 12;
+        for (const target of targets) {
+          const dist = distance(target);
+          if (dist > threshold) continue;
+          snap = target;
+          threshold = dist;
+        }
+      }
+      setDrag({ ...drag, preview: snap ?? { x, y }, snapped: Boolean(snap) });
     }
   };
 
@@ -1239,11 +1249,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       );
       setCutHover(null);
       if (distPx >= 1) onSliceAtLine(drag.startPoint, resolved.point);
-    } else if (drag.kind === 'move-panel' || drag.kind === 'vertex' || drag.kind === 'edge') {
-      if (onCommitPanelEdit) {
-        onCommitPanelEdit(drag.panelId);
-      } else {
-        onUpdatePanel(drag.panelId, panel => panel, true);
+    } else if (drag.kind === 'move-panel' || drag.kind === 'vertex' || drag.kind === 'edge'
+      || drag.kind === 'rotate-panel' || drag.kind === 'gesture-panel') {
+      if (panelDragStarted.current) {
+        if (onCommitPanelEdit) onCommitPanelEdit(drag.panelId);
+        else onUpdatePanel(drag.panelId, panel => panel, true);
       }
     } else if (drag.kind === 'move-anchor') {
       if (drag.moved && event?.type === 'pointercancel') {
@@ -1256,17 +1266,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       } else if (drag.moved) {
         if (onCommitPanelEdit) onCommitPanelEdit(drag.panelId, 'anchor');
         else onUpdatePanel(drag.panelId, panel => panel, true);
-      } else if (onCommitPanelEdit) {
-        // 仅按下选中未移动：清空 pointerdown 记录的基线，不入撤销栈
-        onCommitPanelEdit(drag.panelId, 'anchor');
       }
-    } else if (
-      drag.kind === 'rotate-panel'
-      || drag.kind === 'gesture-panel'
-      || drag.kind === 'pan-image'
-    ) {
-      onUpdatePanel(drag.panelId, panel => panel, true);
-    } else if (drag.kind === 'move-bubble' || drag.kind === 'gesture-bubble') {
+    } else if (drag.kind === 'gesture-bubble') {
       const b = draft.bubbles.find(item => item.id === drag.id);
       if (b) onMoveBubble(b.id, b.x, b.y, true);
     } else if (drag.kind === 'resize-bubble') {
@@ -1277,10 +1278,15 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     } else if (drag.kind === 'move-bubble-tail') {
       const b = draft.bubbles.find(item => item.id === drag.id);
       if (b) onMoveBubbleTail(b.id, b.tailX, b.tailY, true);
-    } else if (drag.kind === 'move-text') {
-      const txt = draft.texts.find(item => item.id === drag.id);
-      if (txt) onMoveText(txt.id, txt.x, txt.y, true);
+    } else if (drag.kind === 'move-text' || drag.kind === 'move-bubble') {
+      const item = drag.kind === 'move-text' ? textMap.get(drag.id) : bubbleMap.get(drag.id);
+      if (event?.type !== 'pointercancel' && item && drag.preview &&
+        (item.x !== drag.preview.x || item.y !== drag.preview.y)) {
+        const move = drag.kind === 'move-text' ? onMoveText : onMoveBubble;
+        move(item.id, drag.preview.x, drag.preview.y, true);
+      }
     }
+    panelDragStarted.current = false;
     setDrag(null);
     setSnapGuides([]);
     setRotationBadge(null);
@@ -1291,6 +1297,26 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     : selection?.kind === 'panel-anchor'
       ? draft.panels.find(p => p.id === selection.panelId)
       : undefined;
+
+  const activeBreakout = selection?.kind === 'breakout'
+    ? draft.aiPage?.breakoutLayers?.find(layer => layer.id === selection.id && layer.visible !== false) : undefined;
+  const breakoutPanel = activeBreakout ? draft.panels.find(panel => panel.id === activeBreakout.homePanelId) : undefined;
+
+  const avoidingPanel = useMemo(() => {
+    if (!autoAvoidPanels || !drag) return;
+    if (drag.kind === 'draw-panel' && !drawPanelAsOverlay) {
+      const { startPoint: a, currentPoint: b } = drag;
+      const w = Math.abs(a.x - b.x), h = Math.abs(a.y - b.y);
+      if (w > 0.04 && h > 0.04) return { points: rectToPolygon(Math.min(a.x, b.x), Math.min(a.y, b.y), w, h), rotation: 0 };
+    }
+    if (drag.kind === 'move-panel' || drag.kind === 'edge' || drag.kind === 'vertex'
+      || drag.kind === 'rotate-panel' || drag.kind === 'gesture-panel') {
+      const panel = draft.panels.find(p => p.id === drag.panelId);
+      if (!panel || panel.inset || panel.locked) return;
+      const rotation = 'origRotation' in drag ? drag.origRotation : drag.rotation;
+      if (panel.rotation !== rotation || ('origPoints' in drag && !samePoints(panel.points, drag.origPoints))) return panel;
+    }
+  }, [autoAvoidPanels, draft.panels, drag, drawPanelAsOverlay]);
 
   // 预览 = 执行唯一事实源：仅对真正通过严格有限线段贯穿判定的画格高亮与渲染切缝
   const sliceEvaluations = useMemo(() => {
@@ -1312,15 +1338,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
   const cursorClass = isPanningMode
     ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab')
-    : activeTool === 'frame-image'
-      ? 'cursor-move'
-      : activeTool === 'slice' || activeTool === 'draw-panel' || activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'bubble-clean' || activeTool === 'lama-erase'
-        ? 'cursor-crosshair'
-        : activeTool === 'eyedropper'
-          ? 'cursor-cell'
-          : activeTool === 'bubble' || activeTool === 'text'
-            ? 'cursor-copy'
-            : 'cursor-default';
+    : activeTool === 'slice' || activeTool === 'draw-panel' || activeTool === 'brush' || activeTool === 'eraser' || activeTool === 'bubble-clean' || activeTool === 'lama-erase'
+      ? 'cursor-crosshair'
+      : activeTool === 'eyedropper'
+        ? 'cursor-cell'
+        : activeTool === 'bubble' || activeTool === 'text'
+          ? 'cursor-copy'
+          : 'cursor-default';
 
   const hasRenderedImages = Boolean(pageImageUrl)
     || visibleBreakouts.length > 0
@@ -1333,6 +1357,16 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const drawingMap = useMemo(() => new Map((syncedDraft.drawingLayers || []).map(d => [d.id, d])), [syncedDraft.drawingLayers]);
   const bubbleMap = useMemo(() => new Map(draft.bubbles.map(b => [b.id, b])), [draft.bubbles]);
   const textMap = useMemo(() => new Map(draft.texts.map(t => [t.id, t])), [draft.texts]);
+  const visibleBubbleCenters = useMemo(() => {
+    if (draft.dialogueMode === 'ai-bubble') return [];
+    return layerStack.flatMap(node => {
+      if (node.kind !== 'bubble' || !node.refId) return [];
+      const bubble = bubbleMap.get(node.refId);
+      if (!bubble) return [];
+      const eff = resolveEffectiveLayerProps(node, layerStack);
+      return eff.visible && eff.opacity > 0 ? [{ x: bubble.x, y: bubble.y }] : [];
+    });
+  }, [bubbleMap, draft.dialogueMode, layerStack]);
   const stickerMap = useMemo(() => new Map(draft.stickers.map(s => [s.id, s])), [draft.stickers]);
   const imageLayerMap = useMemo(() => new Map((syncedDraft.imageLayers || []).map(img => [img.id, img])), [syncedDraft.imageLayers]);
 
@@ -1355,47 +1389,30 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     return null;
   }, [bubbleMap, draft.dialogueMode, selection]);
 
-  // 所见即所得原地编辑目标定位（支持正式矢量气泡、自由文字）
-  const inlineEditTarget = useMemo(() => {
-    if (!inlineEdit) return null;
-    if (inlineEdit.kind === 'bubble') {
-      const b = bubbleMap.get(inlineEdit.id);
-      if (!b) return null;
-      const bw = b.width * pageW;
-      const bh = b.height * pageH;
-      const textBox = resolveBubbleTextBox(b, b.x * pageW, b.y * pageH, bw / 2, bh / 2);
-      const fontSize = computeAutoFitFontSize(inlineEdit.value || b.text, b.fontSize, textBox.width, textBox.height, b.writingMode);
-      return {
-        x: textBox.cx / pageW,
-        y: textBox.cy / pageH,
-        width: textBox.width / pageW,
-        height: textBox.height / pageH,
-        fontFamily: resolveComicFont(b.fontFamily).cssFamily,
-        fontSize: Math.max(11, Math.round(fontSize * zoom)),
-        color: b.textColor || '#111827',
-        writingMode: b.writingMode,
-        rotation: b.rotation || 0,
-        transparent: true,
-      };
+  const editableItem = (target: Pick<InlineEditState, 'kind' | 'id'>) => {
+    if (target.kind === 'bubble' && draft.dialogueMode === 'ai-bubble') return;
+    const node = layerStack.find(node => node.kind === target.kind && node.refId === target.id);
+    if (!node) return;
+    const eff = resolveEffectiveLayerProps(node, layerStack);
+    if (eff.locked || !eff.visible || eff.opacity <= 0) return;
+    return target.kind === 'text' ? textMap.get(target.id) : bubbleMap.get(target.id);
+  };
+  const inlineItem = inlineEdit?.pageId === draft.id ? editableItem(inlineEdit) : undefined;
+  const requestedItem = inlineEditRequest && editableItem(inlineEditRequest);
+  useLayoutEffect(() => {
+    // 切页、撤销、外部改写或请求被替换时，丢弃旧编辑器，避免失焦时写回另一页。
+    const next = inlineEditRequest && inlineEditRequest.token !== handledToken.current ? inlineEditRequest : null;
+    if (inlineEdit && (next || inlineItem?.text !== inlineEdit.value ||
+      (inlineEdit.token !== undefined && inlineEdit.token !== inlineEditRequest?.token))) {
+      setInlineEdit(null);
+      if (inlineEdit.token !== undefined) onInlineEditClosed?.(inlineEdit.token);
     }
-    if (inlineEdit.kind === 'text') {
-      const txt = textMap.get(inlineEdit.id);
-      if (!txt) return null;
-      return {
-        x: txt.x,
-        y: txt.y,
-        width: 0.28,
-        height: 0.1,
-        fontFamily: resolveComicFont(txt.fontFamily || 'impact').cssFamily,
-        fontSize: Math.max(12, Math.round(txt.fontSize * zoom)),
-        color: txt.color || '#111827',
-        writingMode: txt.writingMode || 'horizontal',
-        rotation: txt.rotation || 0,
-        transparent: false,
-      };
+    if (next) {
+      handledToken.current = next.token;
+      if (requestedItem) setInlineEdit({ ...next, value: requestedItem.text, pageId: draft.id });
+      else onInlineEditClosed?.(next.token);
     }
-    return null;
-  }, [bubbleMap, inlineEdit, pageH, pageW, textMap, zoom]);
+  }, [draft.id, inlineEdit, inlineItem, inlineEditRequest, requestedItem, onInlineEditClosed]);
 
   return (
     <div
@@ -1442,6 +1459,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             onPointerCancel={e => {
               e.stopPropagation();
               finishDrag(e);
+            }}
+            onLostPointerCapture={event => {
+              if (event.target !== event.currentTarget || !panelDragStarted.current) return;
+              if (event.pointerType === 'touch' && !touchPointsRef.current.has(event.pointerId)) return;
+              finishDrag(event);
             }}
             onDragStart={e => e.preventDefault()}
             onPointerLeave={() => setHoveredPanelId(null)}
@@ -1670,6 +1692,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           </g>
                         );
                       })}
+                      {generationPreview && !generatingPage && !generatingPanelId && (
+                        <GenerationGuide panels={sortedPanels} preview={generationPreview} pageW={pageW} pageH={pageH} />
+                      )}
                       {visibleBreakouts.map(({ layer, panel }) => (
                         <ComicBreakoutArtwork
                           key={layer.id}
@@ -1687,6 +1712,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           onChange={onChangeBreakout}
                         />
                       ))}
+                      {activeBreakout && breakoutPanel && activeTool === 'select' && (
+                        <BreakoutGuide layer={activeBreakout} panel={breakoutPanel} pageW={pageW} pageH={pageH} zoom={zoom} />
+                      )}
                       {generatingPage && !livePagePreviewImage && (
                         <rect x={0} y={0} width={pageW} height={pageH} fill={COMIC_ACCENT_COLOR} fillOpacity={0.1} pointerEvents="none" />
                       )}
@@ -1694,7 +1722,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       {showPanelBadges && sortedPanels.map(panel => {
                         const readingNumber = panelReadingNumberMap.get(panel.id);
                         if (!readingNumber) return null;
-                        const isSelected = selection?.kind === 'panel' && selection.id === panel.id;
+                        const isSelected = (selection?.kind === 'panel' && selection.id === panel.id) || breakoutPanel?.id === panel.id;
                         const effPoly = getEffectiveManualPoly(panel);
                         const bounds = getPanelBoundingBox(effPoly, 1, 1);
                         const badgePx = placeComicPanelBadgePx(effPoly, displayW, displayH, 20, 20);
@@ -1819,8 +1847,14 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 if (layerNode.kind === 'bubble' && layerNode.refId) {
                   // AI 出气泡模式下历史手工气泡不渲染、不可交互，数据保留待切回后期模式恢复
                   if (draft.dialogueMode === 'ai-bubble') return null;
-                  const bubble = bubbleMap.get(layerNode.refId);
-                  if (!bubble) return null;
+                  const source = bubbleMap.get(layerNode.refId);
+                  if (!source) return null;
+                  const position = drag?.kind === 'move-bubble' && drag.id === source.id ? drag.preview : undefined;
+                  const bubble = position ? {
+                    ...source, ...position,
+                    tailX: source.tailX + position.x - source.x,
+                    tailY: source.tailY + position.y - source.y,
+                  } : source;
                   const cx = bubble.x * pageW;
                   const cy = bubble.y * pageH;
                   const rx = (bubble.width * pageW) / 2;
@@ -1849,15 +1883,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                     tx: localTx,
                     ty: localTy,
                   });
-                  const fontMeta = resolveComicFont(bubble.fontFamily);
                   const textBox = resolveBubbleTextBox(bubble, cx, cy, rx, ry);
-                  const fittedSize = computeAutoFitFontSize(
-                    bubble.text,
-                    bubble.fontSize,
-                    textBox.width,
-                    textBox.height,
-                    bubble.writingMode,
-                  );
+                  const layout = resolveComicBubbleTextLayout(bubble, textBox);
 
                   const resizeHandles: Array<{ dir: ResizeHandleDir; hx: number; hy: number; cursor: string }> = [
                     { dir: 'nw', hx: cx - rx, hy: cy - ry, cursor: 'cursor-nwse-resize' },
@@ -1883,7 +1910,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         openInlineEdit({ kind: 'bubble', id: bubble.id, value: bubble.text });
                       }}
                       onPointerDown={event => {
-                        if (isPanningMode || activeTool !== 'select' || eff.locked) return;
+                        if (isPanningMode || activeTool !== 'select' || eff.locked || event.button !== 0) return;
                         event.stopPropagation();
                         onSelect({ kind: 'bubble', id: bubble.id });
                         if (event.detail >= 2 || checkDoubleTap(`bubble:${bubble.id}`, event.clientX, event.clientY)) {
@@ -1892,14 +1919,12 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           return;
                         }
                         const pt = toNormalizedPoint(event.clientX, event.clientY);
+                        stageRef.current?.setPointerCapture?.(event.pointerId);
                         setDrag({
                           kind: 'move-bubble',
                           id: bubble.id,
                           dx: pt.x - bubble.x,
                           dy: pt.y - bubble.y,
-                          origX: bubble.x,
-                          origY: bubble.y,
-                          origRotation: bubble.rotation || 0,
                         });
                       }}
                     >
@@ -1997,30 +2022,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         )}
 
                         {!isInlineEditing && (
-                          <foreignObject x={textBox.x} y={textBox.y} width={textBox.width} height={textBox.height}>
-                            <div
-                              style={{
-                                width: '100%',
-                                height: '100%',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                textAlign: 'center',
-                                color: bubble.textColor,
-                                fontFamily: fontMeta.cssFamily,
-                                fontSize: `${fittedSize}px`,
-                                fontWeight: fontMeta.defaultWeight,
-                                lineHeight: 1.22,
-                                writingMode: bubble.writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
-                                whiteSpace: 'pre-wrap',
-                                wordBreak: 'break-word',
-                                overflow: 'hidden',
-                                userSelect: 'none',
-                              }}
-                            >
-                              {bubble.text}
-                            </div>
-                          </foreignObject>
+                          <g transform={`translate(${textBox.cx} ${textBox.cy})`}>
+                            <ComicTextArtwork item={bubble} layout={layout} />
+                          </g>
+                        )}
+
+                        {layout.overflow && !isInlineEditing && (
+                          <OverflowMark x={textBox.x + textBox.width} y={textBox.y} invZ={invZ} />
                         )}
 
                         {/* PS 自由变换框：蓝色选框 + 8 方向缩放柄 + 顶部旋转柄 */}
@@ -2121,8 +2129,12 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 if (layerNode.kind === 'text' && layerNode.refId) {
                   const item = textMap.get(layerNode.refId);
                   if (!item) return null;
-                  const cx = item.x * pageW;
-                  const cy = item.y * pageH;
+                  const moving = drag?.kind === 'move-text' && drag.id === item.id ? drag : undefined;
+                  const cx = (moving?.preview ?? item).x * pageW;
+                  const cy = (moving?.preview ?? item).y * pageH;
+                  const layout = resolveComicTextLayout(moving?.preview ? { ...item, ...moving.preview } : item, pageW, pageH);
+                  const boxW = Math.max(28 * invZ, layout.width);
+                  const boxH = Math.max(24 * invZ, layout.height);
                   const selected = selection?.kind === 'text' && selection.id === item.id;
                   const isInlineEditing = inlineEdit?.kind === 'text' && inlineEdit.id === item.id;
                   return (
@@ -2139,7 +2151,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         openInlineEdit({ kind: 'text', id: item.id, value: item.text });
                       }}
                       onPointerDown={event => {
-                        if (isPanningMode || activeTool !== 'select' || eff.locked) return;
+                        if (isPanningMode || activeTool !== 'select' || eff.locked || event.button !== 0) return;
                         event.stopPropagation();
                         onSelect({ kind: 'text', id: item.id });
                         if (event.detail >= 2 || checkDoubleTap(`text:${item.id}`, event.clientX, event.clientY)) {
@@ -2148,44 +2160,28 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           return;
                         }
                         const pt = toNormalizedPoint(event.clientX, event.clientY);
+                        stageRef.current?.setPointerCapture?.(event.pointerId);
                         setDrag({ kind: 'move-text', id: item.id, dx: pt.x - item.x, dy: pt.y - item.y });
                       }}
                     >
-                      {!isInlineEditing && (() => {
-                        const fontMeta = resolveComicFont(item.fontFamily || 'impact');
-                        const displayLines = (item.text || t('文字')).split('\n');
-                        const lineStep = item.fontSize * 1.22;
-                        const isVertical = item.writingMode === 'vertical';
-                        return (
-                          <text
-                            x={0}
-                            y={0}
-                            textAnchor="middle"
-                            dominantBaseline="central"
-                            fontFamily={fontMeta.cssFamily}
-                            fontSize={item.fontSize}
-                            fontWeight={resolveComicTextWeight(fontMeta, item.bold)}
-                            fill={item.color}
-                            stroke={item.strokeColor || undefined}
-                            strokeWidth={item.strokeColor ? Math.max(2, item.fontSize * 0.14) : 0}
-                            strokeLinejoin="round"
-                            paintOrder="stroke"
-                            style={{ writingMode: isVertical ? 'vertical-rl' : 'horizontal-tb' }}
-                          >
-                            {displayLines.length <= 1 ? displayLines[0] : displayLines.map((line, idx) => (
-                              <tspan
-                                key={idx}
-                                x={isVertical ? ((displayLines.length - 1) * lineStep) / 2 - idx * lineStep : 0}
-                                y={isVertical ? 0 : -((displayLines.length - 1) * lineStep) / 2 + idx * lineStep}
-                              >
-                                {line || ' '}
-                              </tspan>
-                            ))}
-                          </text>
-                        );
-                      })()}
-                      {selected && !eff.locked && (
-                        <circle cx={0} cy={-item.fontSize * 0.9} r={6} fill="var(--color-indigo-500, #6366f1)" stroke="#fff" strokeWidth={2} />
+                      {!isInlineEditing && (
+                        <>
+                          <rect
+                            x={-boxW / 2} y={-boxH / 2} width={boxW} height={boxH} rx={3 * invZ}
+                            fill="transparent"
+                            stroke={selected && !eff.locked ? COMIC_ACCENT_COLOR : 'none'}
+                            strokeWidth={1.25} vectorEffect="non-scaling-stroke" strokeDasharray="4 3"
+                          />
+                          <ComicTextArtwork item={item} layout={layout} />
+                          {!layout.lines.length && selected && (
+                            <text textAnchor="middle" dominantBaseline="central" fontSize={14 * invZ} fill={COMIC_ACCENT_COLOR}>
+                              {t('文字')}
+                            </text>
+                          )}
+                          {layout.overflow && (
+                            <OverflowMark x={Math.min(boxW / 2, 44 * invZ)} y={-Math.min(boxH / 2, 44 * invZ)} invZ={invZ} />
+                          )}
+                        </>
                       )}
                     </g>
                   );
@@ -2204,6 +2200,14 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 return null;
               })}
 
+              {drag?.kind === 'move-text' && drag.preview && drag.snapped && (
+                <g transform={`translate(${drag.preview.x * pageW} ${drag.preview.y * pageH}) scale(${invZ})`}
+                  stroke={COMIC_ACCENT_COLOR} strokeWidth={2} fill="none">
+                  <circle r={18} />
+                  <path d="M-26 0h12 M14 0h12 M0 -26v12 M0 14v12" />
+                </g>
+              )}
+
               {/* 页边距安全框虚线辅助线（仅画布编辑态可见，不进入导出） */}
               {showMarginGuides && (resolvedMargins.marginX > 0.001 || resolvedMargins.marginY > 0.001) && (
                 <rect
@@ -2219,6 +2223,14 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   opacity={0.42}
                   pointerEvents="none"
                 />
+              )}
+
+              {panelsLayerProps.visible && avoidingPanel && (
+                <AvoidanceGuide panels={draft.panels} active={avoidingPanel} pageW={pageW} pageH={pageH}
+                  gutterX={resolvedGutters.gutterX} gutterY={resolvedGutters.gutterY} />
+              )}
+              {panelsLayerProps.visible && activeTool === 'select' && selectedPanel && !isAiFreeLayout && (
+                <BleedGuide panel={selectedPanel} pageW={pageW} pageH={pageH} />
               )}
 
               {/* 纸边与加格引导线使用主题色，格间对齐和等距测量沿用紫色。 */}
@@ -2259,7 +2271,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   height={Math.abs(drag.currentPoint.y - drag.startPoint.y) * pageH}
                   fill={drawPanelAsOverlay ? 'rgba(217, 119, 6, 0.14)' : 'rgba(79,70,229,0.12)'}
                   stroke={drawPanelAsOverlay ? '#d97706' : 'var(--color-indigo-500, #6366f1)'}
-                  strokeWidth={3}
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
                   strokeDasharray="8 5"
                 />
               )}
@@ -2282,7 +2295,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           x2={edgeB.x * pageW}
                           y2={edgeB.y * pageH}
                           stroke="#ef4444"
-                          strokeWidth={4}
+                          strokeWidth={3}
+                          vectorEffect="non-scaling-stroke"
                           opacity={0.72}
                           strokeLinecap="round"
                         />
@@ -2297,11 +2311,12 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           y2={drag.currentPoint.y * pageH}
                           stroke="#ef4444"
                           strokeWidth={1.5}
+                          vectorEffect="non-scaling-stroke"
                           strokeDasharray="6 4"
                           strokeLinecap="round"
                         />
-                        <circle cx={drag.startPoint.x * pageW} cy={drag.startPoint.y * pageH} r={5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
-                        <circle cx={drag.currentPoint.x * pageW} cy={drag.currentPoint.y * pageH} r={5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
+                        <circle cx={drag.startPoint.x * pageW} cy={drag.startPoint.y * pageH} vectorEffect="non-scaling-stroke" r={5 * invZ} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
+                        <circle cx={drag.currentPoint.x * pageW} cy={drag.currentPoint.y * pageH} vectorEffect="non-scaling-stroke" r={5 * invZ} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
                       </>
                     )}
                     {isDragging && sliceEvaluations.map(evaluation => {
@@ -2333,20 +2348,20 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             strokeDasharray="5 4"
                             opacity={0.75}
                           />
-                          <circle cx={entryX} cy={entryY} r={5} fill="#ffffff" stroke="#ef4444" strokeWidth={2} />
-                          <circle cx={exitX} cy={exitY} r={5} fill="#ffffff" stroke="#ef4444" strokeWidth={2} />
+                          <circle cx={entryX} cy={entryY} vectorEffect="non-scaling-stroke" r={5 * invZ} fill="#ffffff" stroke="#ef4444" strokeWidth={2} />
+                          <circle cx={exitX} cy={exitY} vectorEffect="non-scaling-stroke" r={5 * invZ} fill="#ffffff" stroke="#ef4444" strokeWidth={2} />
                         </g>
                       );
                     })}
                     {cutHover && (
                       cutHover.isVertex ? (
                         <g>
-                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={12} fill="#ef4444" opacity={0.18} className="animate-pulse" />
-                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={8} fill="none" stroke="#ef4444" strokeWidth={2.5} />
-                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={4} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
+                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} vectorEffect="non-scaling-stroke" r={12 * invZ} fill="#ef4444" opacity={0.18} className="animate-pulse" />
+                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} vectorEffect="non-scaling-stroke" r={8 * invZ} fill="none" stroke="#ef4444" strokeWidth={2.5} />
+                          <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} vectorEffect="non-scaling-stroke" r={4 * invZ} fill="#ef4444" stroke="#ffffff" strokeWidth={1.5} />
                         </g>
                       ) : (
-                        <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} r={6.5} fill="#ffffff" stroke="#ef4444" strokeWidth={2.5} />
+                        <circle cx={cutHover.point.x * pageW} cy={cutHover.point.y * pageH} vectorEffect="non-scaling-stroke" r={6.5 * invZ} fill="#ffffff" stroke="#ef4444" strokeWidth={2.5} />
                       )
                     )}
                   </g>
@@ -2415,35 +2430,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               })()}
             </svg>
 
-            {/* 编辑态 UI 叠加层：仅存在于画布 DOM，不进入导出 PNG；格内空格占位图标 */}
-            {panelsLayerProps.visible && (
-              <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-                {sortedPanels.map(panel => {
-                  const isGeneratingThis = generatingPanelId === panel.id;
-                  const hasImage = hasPageImage || Boolean((isGeneratingThis && livePreviewImage) || panel.image?.url);
-                  // 自由排版参考分区不显示「等待填图」占位图标，避免误解为需要逐格硬填
-                  if (hasImage || isGeneratingThis || isAiFreeLayout || visibleBreakouts.some(item => item.panel.id === panel.id)) return null;
-                  const effPoly = getEffectiveManualPoly(panel);
-                  const bounds = getPanelBoundingBox(effPoly, 1, 1);
-                  return (
-                    <span
-                      key={`panel-empty-${panel.id}`}
-                      aria-hidden="true"
-                      style={{
-                        left: `${bounds.cx * 100}%`,
-                        top: `${bounds.cy * 100}%`,
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className={`absolute ${isMonochrome ? 'text-gray-400 dark:text-gray-500' : 'text-gray-300 dark:text-gray-600'}`}
-                    >
-                      <ImageIcon className="h-6 w-6" strokeWidth={1.5} />
-                    </span>
-                  );
-                })}
-              </div>
-            )}
-
-
             {activeTool === 'select' && selectedPanel && !selectedPanel.locked && !panelsLayerProps.locked && (() => {
               const normBounds = getPanelBoundingBox(selectedPanel.points, 1, 1);
               const aspect = pageW / pageH;
@@ -2485,7 +2471,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             event.stopPropagation();
                             onSelect({ kind: 'panel-anchor', panelId: selectedPanel.id, id: anchor.id });
                             const pointerStart = toNormalizedPoint(event.clientX, event.clientY);
-                            onBeginPanelDrag?.();
                             stageRef.current?.setPointerCapture?.(event.pointerId);
                             setDrag({
                               kind: 'move-anchor',
@@ -2548,7 +2533,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           event.stopPropagation();
                           const pt = toNormalizedPoint(event.clientX, event.clientY);
                           stageRef.current?.setPointerCapture?.(event.pointerId);
-                          onBeginPanelDrag?.();
                           setDrag({
                             kind: 'edge',
                             panelId: selectedPanel.id,
@@ -2588,7 +2572,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           event.stopPropagation();
                           const pt = toNormalizedPoint(event.clientX, event.clientY);
                           stageRef.current?.setPointerCapture?.(event.pointerId);
-                          onBeginPanelDrag?.();
                           setDrag({
                             kind: 'vertex',
                             panelId: selectedPanel.id,
@@ -2649,73 +2632,29 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               />
             )}
 
-            {/* 真·所见即所得气泡内原地文本编辑器：直接叠在气泡内部，同字体同排向 */}
-            {inlineEdit && inlineEditTarget && (
-              <div
-                style={{
-                  left: `${inlineEditTarget.x * 100}%`,
-                  top: `${inlineEditTarget.y * 100}%`,
-                  width: `${Math.max(12, inlineEditTarget.width * 100)}%`,
-                  height: `${Math.max(8, inlineEditTarget.height * 100)}%`,
-                  transform: `translate(-50%, -50%) rotate(${inlineEditTarget.rotation}deg)`,
+            {inlineEdit && inlineItem && inlineItem.text === inlineEdit.value && (
+              <ComicCanvasInlineEditor
+                key={`${draft.id}:${inlineEdit.kind}:${inlineEdit.id}:${inlineEdit.token ?? ''}`}
+                item={inlineItem}
+                candidates={inlineEdit.candidates}
+                textareaRef={inlineTextareaRef}
+                pageW={pageW}
+                pageH={pageH}
+                zoom={zoom}
+                onUndoPlacement={inlineEdit.token !== undefined ? onUndo : undefined}
+                onClose={value => {
+                  if (value !== undefined) {
+                    if (inlineEdit.kind === 'bubble') onEditBubbleText(inlineEdit.id, value, true);
+                    else onEditFreeText(inlineEdit.id, value, true);
+                  }
+                  setInlineEdit(null);
+                  if (inlineEdit.token !== undefined) onInlineEditClosed?.(inlineEdit.token);
                 }}
-                onPointerDown={e => e.stopPropagation()}
-                className="absolute z-35 flex items-center justify-center"
-              >
-                <textarea
-                  ref={inlineTextareaRef}
-                  autoFocus
-                  aria-label={t('原地编辑文字')}
-                  value={inlineEdit.value}
-                  placeholder={t('输入台词…')}
-                  onChange={e => setInlineEdit({ ...inlineEdit, value: e.target.value })}
-                  onBlur={() => {
-                    // 忽略刚打开 180ms 内由触发双击本身产生的瞬时失焦，避免刚弹出就被立刻关掉
-                    if (inlineEdit.openedAt && Date.now() - inlineEdit.openedAt < 180) {
-                      window.requestAnimationFrame(() => inlineTextareaRef.current?.focus());
-                      return;
-                    }
-                    commitInlineEdit();
-                  }}
-                  onKeyDown={e => {
-                    if (e.key === 'Escape') { e.preventDefault(); setInlineEdit(null); }
-                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); commitInlineEdit(); }
-                    // 先提交画布内联编辑内容，冒泡到工作台后由 Ctrl/Cmd+S 立即保存最新台词
-                    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.nativeEvent.isComposing && e.key.toLowerCase() === 's') {
-                      commitInlineEdit();
-                    }
-                  }}
-                  style={{
-                    fontFamily: inlineEditTarget.fontFamily,
-                    fontSize: `${inlineEditTarget.fontSize}px`,
-                    color: inlineEditTarget.color,
-                    writingMode: inlineEditTarget.writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
-                  }}
-                  className={`h-full w-full resize-none rounded-lg border-2 border-indigo-500/80 p-1 text-center font-bold leading-snug outline-none ${inlineEditTarget.transparent ? 'bg-white/80' : 'bg-white/95 shadow-xl'}`}
-                />
-              </div>
+              />
             )}
           </div>
         </div>
       </div>
-
-      {/* 隐藏的单格直接上传图片选择器（右键菜单与格上快捷条共用） */}
-      <input
-        ref={panelUploadInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif"
-        aria-hidden="true"
-        className="hidden"
-        onChange={event => {
-          const file = event.target.files?.[0];
-          const targetId = panelUploadTargetRef.current;
-          panelUploadTargetRef.current = null;
-          event.target.value = '';
-          if (file && targetId) {
-            onUploadImageToPanel?.(targetId, file);
-          }
-        }}
-      />
 
       {/* 轻量化右键快捷菜单：围绕选定画格与高频画布操作提供就手动作，不常驻额外面板 */}
       {contextMenu && (
@@ -2729,11 +2668,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           canUndo={canUndo}
           canRedo={canRedo}
           onClose={() => setContextMenu(null)}
-          onTriggerPanelUpload={onUploadImageToPanel ? panelId => {
-            panelUploadTargetRef.current = panelId;
-            panelUploadInputRef.current?.click();
-          } : undefined}
-          onOpenPanelHistoryPicker={onOpenPanelHistoryPicker}
           onTogglePanelOverlay={onTogglePanelOverlay}
           onTogglePanelBorderless={onTogglePanelBorderless}
           onSetPanelBleed={onSetPanelBleed}

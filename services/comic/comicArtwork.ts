@@ -646,7 +646,7 @@ export const computeAutoFitFontSize = (
   const usableH = Math.max(24, boxHeightPx * 0.72);
   const lines = clean.split('\n');
 
-  let size = Math.max(10, requestedFontSize);
+  let size = Number.isFinite(requestedFontSize) ? Math.max(10, Math.min(512, requestedFontSize)) : 22;
   while (size > 10) {
     const lineStep = size * 1.26;
     if (writingMode === 'vertical') {

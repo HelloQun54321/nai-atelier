@@ -1,6 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { ComicPanelActions, type ComicPanelActionsProps } from './ComicPanelActions';
-import { Copy, Image as ImageIcon, Layers, Maximize2, MessageCircle, RotateCcw, Scissors, Trash2, Upload } from 'lucide-react';
+import { Copy, Layers, Maximize2, MessageCircle, RotateCcw, Scissors, Trash2 } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { ComicDialogueMode, ComicPanel, ComicTool } from '../../services/comic/comicTypes';
 
@@ -15,8 +15,6 @@ export const ComicCanvasContextMenu: React.FC<ComicPanelActionsProps & {
   canUndo?: boolean;
   canRedo?: boolean;
   onClose: () => void;
-  onTriggerPanelUpload?: (panelId: string) => void;
-  onOpenPanelHistoryPicker?: (panelId: string) => void;
   onTogglePanelOverlay?: (panelId: string) => void;
   onTogglePanelBorderless?: (panelId: string) => void;
   onSelectTool?: (tool: ComicTool) => void;
@@ -39,8 +37,6 @@ export const ComicCanvasContextMenu: React.FC<ComicPanelActionsProps & {
   canUndo,
   canRedo,
   onClose,
-  onTriggerPanelUpload,
-  onOpenPanelHistoryPicker,
   onTogglePanelOverlay,
   onTogglePanelBorderless,
   onSelectTool,
@@ -96,34 +92,6 @@ export const ComicCanvasContextMenu: React.FC<ComicPanelActionsProps & {
               onAddBreakout(id);
             })}
           />
-          {onTriggerPanelUpload && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onTriggerPanelUpload(selectedPanel.id);
-                onClose();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
-            >
-              <Upload className="h-3.5 w-3.5 text-indigo-500" />
-              <span>{t('上传图片填入该格')}</span>
-            </button>
-          )}
-          {onOpenPanelHistoryPicker && (
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                onOpenPanelHistoryPicker(selectedPanel.id);
-                onClose();
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-gray-200 dark:hover:bg-indigo-950/40 dark:hover:text-indigo-300"
-            >
-              <ImageIcon className="h-3.5 w-3.5 text-indigo-500" />
-              <span>{t('从历史选图填入该格')}</span>
-            </button>
-          )}
           {onTogglePanelOverlay && (
             <button
               type="button"

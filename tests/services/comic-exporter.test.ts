@@ -240,6 +240,30 @@ describe('comicExporter 贴纸不透明度、离屏画布池化与自定义素�
     return created;
   };
 
+  it('双倍导出沿用安全区换行，不绘制空白占位，也不忽略用户输入的“台词”', async () => {
+    const created = installCanvasMock();
+    const page = createInitialComicDraft();
+    page.width = 300;
+    page.height = 200;
+    const text = {
+      x: 0.5, y: 0.5, writingMode: 'horizontal' as const, fontSize: 20,
+      color: '#111', strokeColor: '#fff', rotation: 0, bold: false,
+    };
+    page.texts = [
+      { ...text, id: 'empty', text: '' },
+      { ...text, id: 'fitted', text: '甲乙丙丁戊己', fitBox: { cx: 0.5, cy: 0.5, width: 0.22, height: 0.3 } },
+      { ...text, id: 'literal', text: '台词' },
+    ];
+    page.bubbles = [{
+      ...text, id: 'air', text: '', shape: 'rounded', width: 0.4, height: 0.2, hasTail: false,
+      tailX: 0.5, tailY: 0.6, textColor: '#111', fillColor: '#fff', strokeWidth: 2,
+    }];
+    await renderComicPageToBlob(page, { scale: 2 });
+    const { records } = created[0].mock;
+    expect(records.map(r => r.text)).toEqual(['甲乙丙', '丁戊己', '台词']);
+    expect(records[1].y - records[0].y).toBeCloseTo(20 * 1.22);
+  });
+
   it('drawSticker 精确与父级 globalAlpha 相乘（不覆盖、不二次乘算）', () => {
     const { ctx, alphasAtFill, getStackDepth } = createMockContext(0.5);
     const sticker: ComicStickerItem = {

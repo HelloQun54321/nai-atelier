@@ -10,12 +10,8 @@ import {
 } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicBook } from '../../services/comic/comicBookshelf';
-import {
-  buildComicBubbleRenderModel,
-  computeAutoFitFontSize,
-  resolveComicFont,
-  resolveComicTextWeight,
-} from '../../services/comic/comicArtwork';
+import { buildComicBubbleRenderModel } from '../../services/comic/comicArtwork';
+import { resolveComicBubbleTextLayout, resolveComicTextLayout } from '../../services/comic/comicTextLayout';
 import { resolveBubbleTextBox } from '../../services/comic/comicAssets';
 import { panelFramePath, resolveComicFrameColor } from '../../services/comic/comicBleed.mjs';
 import { getPanelBoundingBox } from '../../services/comic/comicGeometry';
@@ -25,6 +21,8 @@ import { ImageLightbox } from '../ImageLightbox';
 import { PressRevealSurface } from '../PressRevealSurface';
 import { blendModeToCss, COMIC_ACCENT_COLOR, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
 import { ComicBreakoutArtwork } from './ComicBreakoutArtwork';
+import { ComicTextArtwork } from './ComicTextArtwork';
+import { GenerationGuide } from './ComicCanvasGuides';
 
 interface ComicPageStripProps {
   book?: ComicBook;
@@ -55,7 +53,10 @@ const ADD_MENU_ESTIMATED_HEIGHT = 132;
  * 按真实图层栈顺序、显隐、不透明度与混合模式渲染分格/底图、手绘、图片层、气泡与台词、文字与贴纸，
  * 与主画布/导出保持同一套几何与字体模型。
  */
-export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ page }) => {
+export const ComicPageThumbVisual: React.FC<{
+  page: ComicPageDraft;
+  preview?: 'page' | { panelId: string };
+}> = memo(({ page, preview }) => {
   const syncedPage = useMemo(() => syncComicLayerStack(page), [page]);
   const pageW = page.width;
   const pageH = page.height;
@@ -206,6 +207,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                   </g>
                 );
               })}
+              {preview && <GenerationGuide compact panels={sortedPanels} preview={preview} pageW={pageW} pageH={pageH} />}
               {page.aiPage?.breakoutLayers?.map(layer => {
                 if (layer.visible === false || !layer.imageUrl) return null;
                 const panel = page.panels.find(item => item.id === layer.homePanelId);
@@ -296,15 +298,8 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
             tx: localTx,
             ty: localTy,
           });
-          const fontMeta = resolveComicFont(bubble.fontFamily);
           const textBox = resolveBubbleTextBox(bubble, cx, cy, rx, ry);
-          const fittedSize = computeAutoFitFontSize(
-            bubble.text,
-            bubble.fontSize,
-            textBox.width,
-            textBox.height,
-            bubble.writingMode,
-          );
+          const layout = resolveComicBubbleTextLayout(bubble, textBox);
           const flipTransform = (bubble.flipX || bubble.flipY)
             ? `translate(${cx} ${cy}) scale(${bubble.flipX ? -1 : 1} ${bubble.flipY ? -1 : 1}) translate(${-cx} ${-cy})`
             : undefined;
@@ -396,30 +391,9 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                   </>
                 )}
                 {bubble.text && (
-                  <foreignObject x={textBox.x} y={textBox.y} width={textBox.width} height={textBox.height}>
-                    <div
-                      style={{
-                        width: '100%',
-                        height: '100%',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        textAlign: 'center',
-                        color: bubble.textColor,
-                        fontFamily: fontMeta.cssFamily,
-                        fontSize: `${fittedSize}px`,
-                        fontWeight: fontMeta.defaultWeight,
-                        lineHeight: 1.22,
-                        writingMode: bubble.writingMode === 'vertical' ? 'vertical-rl' : 'horizontal-tb',
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                        overflow: 'hidden',
-                        userSelect: 'none',
-                      }}
-                    >
-                      {bubble.text}
-                    </div>
-                  </foreignObject>
+                  <g transform={`translate(${textBox.cx} ${textBox.cy})`}>
+                    <ComicTextArtwork item={bubble} layout={layout} />
+                  </g>
                 )}
               </g>
             </g>
@@ -431,41 +405,14 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
           if (!item || !item.text) return null;
           const cx = item.x * pageW;
           const cy = item.y * pageH;
-          const fontMeta = resolveComicFont(item.fontFamily || 'impact');
-          const displayLines = item.text.split('\n');
-          const lineStep = item.fontSize * 1.22;
-          const isVertical = item.writingMode === 'vertical';
+          const layout = resolveComicTextLayout(item, pageW, pageH);
           return (
             <g
               key={layerNode.id}
               style={layerStyle}
               transform={`translate(${cx} ${cy}) rotate(${item.rotation})`}
             >
-              <text
-                x={0}
-                y={0}
-                textAnchor="middle"
-                dominantBaseline="central"
-                fontFamily={fontMeta.cssFamily}
-                fontSize={item.fontSize}
-                fontWeight={resolveComicTextWeight(fontMeta, item.bold)}
-                fill={item.color}
-                stroke={item.strokeColor || undefined}
-                strokeWidth={item.strokeColor ? Math.max(2, item.fontSize * 0.14) : 0}
-                strokeLinejoin="round"
-                paintOrder="stroke"
-                style={{ writingMode: isVertical ? 'vertical-rl' : 'horizontal-tb' }}
-              >
-                {displayLines.length <= 1 ? displayLines[0] : displayLines.map((line, idx) => (
-                  <tspan
-                    key={idx}
-                    x={isVertical ? ((displayLines.length - 1) * lineStep) / 2 - idx * lineStep : 0}
-                    y={isVertical ? 0 : -((displayLines.length - 1) * lineStep) / 2 + idx * lineStep}
-                  >
-                    {line || ' '}
-                  </tspan>
-                ))}
-              </text>
+              <ComicTextArtwork item={item} layout={layout} />
             </g>
           );
         }

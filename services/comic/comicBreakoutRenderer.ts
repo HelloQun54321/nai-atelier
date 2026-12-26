@@ -47,7 +47,7 @@ function sourceRect(image: HTMLImageElement) {
   }
 }
 
-function panelEdges(panel: ComicPanel, layer: ComicBreakoutLayer, pageW: number, pageH: number) {
+export function panelEdges(panel: ComicPanel, layer: ComicBreakoutLayer, pageW: number, pageH: number) {
   const points = getPanelWorldPoints(panel, pageW, pageH);
   const sides = layer.allowBreakoutSides ?? { top: true };
   const winding = Math.sign(points.reduce((sum, a, i) => {

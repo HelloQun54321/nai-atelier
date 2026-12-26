@@ -8,6 +8,7 @@ import { NAIParams } from '../../types';
 import { promptAgentService, type PromptAgentEvent, type PromptAgentCompactionResult, type PromptAgentSession } from '../../services/promptAgent';
 import { promptAgentCoordinator } from '../../services/promptAgentCoordinator';
 import { setAgentActiveView } from '../../services/agentCommands';
+import { notifyComicAgentSnapshotChanged, registerComicSnapshotProvider, type ComicAgentSnapshot } from '../../services/comicAgentContext';
 import { createAgentPromptChange, type AgentPromptChange } from '../../services/agentPromptChanges.mjs';
 import type { PromptAgentDraft } from '../../types';
 import { normalizeAgentLabDraft, restoreUnchangedAgentLabFields } from '../../services/agentLabSync.mjs';
@@ -140,6 +141,42 @@ const panelElement = (_canUndo = false, overrides = {}) => {
   );
 };
 const renderPanel = (canUndo = false, overrides = {}) => render(panelElement(canUndo, overrides));
+
+const stubComicWorkspace = () => {
+  stubServices();
+  const sessions: PromptAgentSession[] = [];
+  let page: ComicAgentSnapshot = {
+    bookId: 'book-a', bookTitle: '作品甲', pageId: 'page-a', pageTitle: '', pageNumber: 1, pageCount: 1,
+    canvas: { width: 832, height: 1216 }, dialogueMode: 'clean-vector', v5Model: 'nai-diffusion-5-full',
+    selection: null, panelCount: 0, panels: [], bubbleCount: 0, textCount: 0,
+  };
+  const unregister = registerComicSnapshotProvider(() => page);
+  const change = (patch: Partial<ComicAgentSnapshot>) => act(() => {
+    page = { ...page, ...patch };
+    notifyComicAgentSnapshotChanged();
+  });
+  vi.spyOn(promptAgentService, 'listSessions').mockImplementation(async () => [...sessions]);
+  const create = vi.spyOn(promptAgentService, 'createSession').mockImplementation(async input => {
+    const session = { ...mockSession, id: 'new-' + sessions.length, agentMode: input?.agentMode };
+    sessions.unshift(session);
+    return session;
+  });
+  const update = vi.spyOn(promptAgentService, 'updateSession').mockImplementation(async (id, patch) => {
+    const session = sessions.find(item => item.id === id)!;
+    Object.assign(session, patch);
+    return { ...session };
+  });
+  vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([]);
+  const task = vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
+  const run = vi.spyOn(promptAgentService, 'run').mockResolvedValue(undefined);
+  const dispose = () => {
+    cleanup();
+    unregister();
+    setAgentActiveView('playground');
+    for (const session of sessions) promptAgentCoordinator.saveComposer(session.id, '', []);
+  };
+  return { sessions, change, create, update, task, run, dispose };
+};
 
 describe('PromptAgentPanel 顶栏前端布局规范', () => {
 
@@ -317,25 +354,156 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
     expect(input).toHaveProperty('value', '');
   });
 
-  it('移除底栏模式胶囊，漫画工坊状态行可一键进入与退出漫画家模式', async () => {
-    stubServices(); setAgentActiveView('comic');
+  it('漫画工坊首开即为漫画家，手动退出后翻页或重开面板都不强制切回', async () => {
+    const comic = stubComicWorkspace();
     try {
-      vi.spyOn(promptAgentService, 'getSession').mockResolvedValue([]); vi.spyOn(promptAgentService, 'getTask').mockResolvedValue({});
-      const update = vi.spyOn(promptAgentService, 'updateSession').mockImplementation(async (_id, patch) => ({ ...mockSession, ...patch }));
-      renderPanel(); expect(await screen.findByText(/已读取：漫画工坊/)).toBeTruthy();
-      expect(screen.queryByRole('group', { name: '助手模式' })).toBeNull();
-      expect(screen.queryByText('普通')).toBeNull();
-      const enter = screen.getByRole('button', { name: '进入漫画家 · /漫画家' });
-      await waitFor(() => expect(enter).toHaveProperty('disabled', false));
-      fireEvent.click(enter);
-      await waitFor(() => expect(update).toHaveBeenCalledWith('session-1', { agentMode: 'cartoonist' }));
-      expect(await screen.findByRole('button', { name: '退出漫画家模式' })).toBeTruthy();
-      expect(screen.getByText('漫画家模式')).toBeTruthy();
-      expect(screen.queryByRole('button', { name: '进入漫画家 · /漫画家' })).toBeNull();
+      setAgentActiveView('comic');
+      const view = renderPanel();
+      await waitFor(() => expect(screen.getByRole('button', { name: '退出漫画家模式' })).toHaveProperty('disabled', false));
+      expect(comic.create).toHaveBeenCalledExactlyOnceWith({ agentMode: 'cartoonist' });
       fireEvent.click(screen.getByRole('button', { name: '退出漫画家模式' }));
-      await waitFor(() => expect(update).toHaveBeenLastCalledWith('session-1', { agentMode: 'default' }));
-      expect(await screen.findByRole('button', { name: '进入漫画家 · /漫画家' })).toBeTruthy();
-    } finally { setAgentActiveView('playground'); }
+      await screen.findByRole('button', { name: '进入漫画家' });
+      comic.change({ pageId: 'page-b' });
+      view.rerender(panelElement(false, { open: false }));
+      view.rerender(panelElement());
+      fireEvent.click(await screen.findByRole('button', { name: '进入漫画家' }));
+      await screen.findByRole('button', { name: '退出漫画家模式' });
+      expect(comic.update.mock.calls).toEqual([['new-0', { agentMode: 'default' }], ['new-0', { agentMode: 'cartoonist' }]]);
+      expect(comic.create).toHaveBeenCalledTimes(1);
+      expect(comic.run).not.toHaveBeenCalled();
+    } finally { comic.dispose(); }
+  });
+
+  it('漫画家按页面进度给出建议，只有主动选格才针对这格，填词不覆盖草稿也不发送', async () => {
+    const comic = stubComicWorkspace();
+    try {
+      setAgentActiveView('comic');
+      renderPanel();
+      const input = screen.getByRole('textbox', { name: '任务要求' });
+      await waitFor(() => expect(input).toHaveProperty('disabled', false));
+      expect(screen.getByRole('button', { name: '帮我构思' })).toBeTruthy();
+      comic.change({ panelCount: 1, panels: [{ id: 'p1', index: 1, hasImage: false, anchorCount: 0 }], selection: { kind: 'panel', panelId: 'p1' } });
+      expect(screen.getByRole('button', { name: '沿用画框编排' })).toBeTruthy();
+      comic.change({ hasStoryboard: true });
+      expect(screen.getByRole('button', { name: '检查分镜' })).toBeTruthy();
+      comic.change({ hasPageImage: true });
+      expect(screen.getByRole('button', { name: '检查本页' })).toBeTruthy();
+      fireEvent.change(input, { target: { value: '雨夜重逢' } });
+      comic.change({ explicitPanelId: 'p1' });
+      fireEvent.click(screen.getByRole('button', { name: '细化这格' }));
+      expect(input).toHaveProperty('value', expect.stringMatching(/^雨夜重逢\n.*第1格/));
+      expect(document.activeElement).toBe(input);
+      expect(comic.run).not.toHaveBeenCalled();
+    } finally { comic.dispose(); }
+  });
+
+  it('切换作品分别保留草稿，离开漫画工坊恢复原会话，关闭时不创建空对话', async () => {
+    const comic = stubComicWorkspace();
+    try {
+      const view = renderPanel();
+      const input = screen.getByRole('textbox', { name: '任务要求' });
+      await waitFor(() => expect(input).toHaveProperty('disabled', false));
+      fireEvent.change(input, { target: { value: '普通草稿' } });
+      view.rerender(panelElement(false, { open: false }));
+      act(() => setAgentActiveView('comic'));
+      expect(comic.create).toHaveBeenCalledTimes(1);
+      view.rerender(panelElement());
+      await waitFor(() => expect(input).toHaveProperty('value', ''));
+      fireEvent.change(input, { target: { value: '甲的草稿' } });
+      comic.change({ bookId: 'book-b' });
+      await waitFor(() => expect(input).toHaveProperty('value', ''));
+      comic.change({ bookId: 'book-a' });
+      await waitFor(() => expect(input).toHaveProperty('value', '甲的草稿'));
+      act(() => setAgentActiveView('playground'));
+      await waitFor(() => expect(input).toHaveProperty('value', '普通草稿'));
+      expect(promptAgentCoordinator.selectedSessionId()).toBe('new-0');
+      expect(comic.create).toHaveBeenCalledTimes(3);
+      expect(comic.update).not.toHaveBeenCalled();
+      expect(comic.run).not.toHaveBeenCalled();
+    } finally { comic.dispose(); }
+  });
+
+  it('正在等待确认时进入漫画工坊不换会话、不新建、不自动确认', async () => {
+    const comic = stubComicWorkspace();
+    try {
+      comic.task.mockResolvedValue({ runId: 'running', status: 'waiting_confirmation' });
+      const control = vi.spyOn(promptAgentService, 'control');
+      renderPanel();
+      await screen.findByRole('button', { name: '停止' });
+      act(() => setAgentActiveView('comic'));
+      expect(screen.getByRole('button', { name: '停止' })).toBeTruthy();
+      expect(promptAgentCoordinator.selectedSessionId()).toBe('new-0');
+      expect(comic.create).toHaveBeenCalledTimes(1);
+      expect(comic.update).not.toHaveBeenCalled();
+      expect(control).not.toHaveBeenCalled();
+      expect(comic.run).not.toHaveBeenCalled();
+    } finally { comic.dispose(); }
+  });
+
+  it('首次打开漫画后重载优先找回同作品的历史，已删除的会话不会被选中', async () => {
+    const comic = stubComicWorkspace();
+    try {
+      setAgentActiveView('comic');
+      const first = renderPanel();
+      await waitFor(() => expect(promptAgentCoordinator.selectedSessionId()).toBe('new-0'));
+      first.unmount();
+      const history = comic.sessions[0];
+      history.messageCount = 2;
+      comic.sessions.unshift({ ...mockSession, id: 'other', agentMode: 'cartoonist' });
+      promptAgentCoordinator.selectSession(undefined);
+      const restored = renderPanel();
+      await waitFor(() => expect(promptAgentCoordinator.selectedSessionId()).toBe(history.id));
+      restored.unmount();
+      comic.sessions.pop();
+      promptAgentCoordinator.selectSession(undefined);
+      renderPanel();
+      await waitFor(() => expect(promptAgentCoordinator.selectedSessionId()).toBe('other'));
+      expect(comic.create).toHaveBeenCalledTimes(1);
+    } finally { comic.dispose(); }
+  });
+
+  it('取回会话前已离开漫画时，迟到的新建结果不抢走选中项，换作品时复用空会话', async () => {
+    const comic = stubComicWorkspace();
+    try {
+      renderPanel();
+      await waitFor(() => expect(promptAgentCoordinator.selectedSessionId()).toBe('new-0'));
+      let finish!: (item: PromptAgentSession) => void;
+      comic.create.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      act(() => setAgentActiveView('comic'));
+      await waitFor(() => expect(comic.create).toHaveBeenCalledTimes(2));
+      act(() => setAgentActiveView('playground'));
+      const fresh = { ...mockSession, id: 'late', agentMode: 'cartoonist' as const, messageCount: undefined };
+      await act(async () => { finish(fresh); });
+      expect(promptAgentCoordinator.selectedSessionId()).toBe('new-0');
+      act(() => setAgentActiveView('comic'));
+      await waitFor(() => expect(promptAgentCoordinator.selectedSessionId()).toBe('late'));
+      comic.change({ bookId: 'book-b' });
+      expect(promptAgentCoordinator.selectedSessionId()).toBe('late');
+      expect(comic.create).toHaveBeenCalledTimes(2);
+    } finally { comic.dispose(); }
+  });
+
+  it('进入漫画时新建失败保住原对话，原位重试后切回仍能取回普通草稿', async () => {
+    const comic = stubComicWorkspace();
+    try {
+      vi.mocked(promptAgentService.getSession).mockImplementation(async id =>
+        id === 'new-0' ? [{ id: 'msg', role: 'user', text: '上一轮对话' }] : []);
+      renderPanel();
+      await screen.findByText('上一轮对话');
+      const input = screen.getByRole('textbox', { name: '任务要求' });
+      fireEvent.change(input, { target: { value: '留在原对话' } });
+      comic.create.mockRejectedValueOnce(new Error('offline'));
+      act(() => setAgentActiveView('comic'));
+      const retry = await screen.findByRole('button', { name: '重试' });
+      expect(screen.getByText('上一轮对话')).toBeTruthy();
+      expect(promptAgentCoordinator.selectedSessionId()).toBe('new-0');
+      fireEvent.click(retry);
+      await waitFor(() => expect(promptAgentCoordinator.selectedSessionId()).toBe('new-1'));
+      act(() => setAgentActiveView('playground'));
+      await waitFor(() => expect(input).toHaveProperty('value', '留在原对话'));
+      expect(comic.create).toHaveBeenCalledTimes(3);
+      expect(comic.run).not.toHaveBeenCalled();
+    } finally { comic.dispose(); }
   });
 
   it('斜杠支持英文前缀、中文过滤、Tab补全及Esc收起，Shift+Enter和IME确认不误执行', async () => {

@@ -10,6 +10,8 @@ import { getComicAgentSnapshot, subscribeComicAgentSnapshot } from '../../servic
 import * as comicAssets from '../../services/comic/comicAssets';
 import * as comicFonts from '../../services/comic/comicFonts';
 import * as comicInpaintService from '../../services/comicInpaintService';
+import * as bubbleCleaner from '../../services/comic/comicBubbleCleaner';
+import { api } from '../../services/api';
 import * as comicExporter from '../../services/comic/comicExporter';
 import * as fileDownload from '../../services/fileDownload';
 import * as generationSeries from '../../services/generationSeries';
@@ -406,16 +408,14 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
     expect(screen.getByRole('tab', { name: /^设定/ }).getAttribute('aria-selected')).toBe('true');
 
-    // 保留核心单键（V/R/C/M/B/T）；已移除的抓手/缩放/画笔/橡皮/贴纸单键不再切换工具
-    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
-    for (const key of ['h', 'z', 'p', 'e', 's']) {
+    // 已移除的工具不能通过旧快捷键接管画布。
+    fireEvent.keyDown(window, { key: 't' });
+    for (const key of ['h', 'z', 'p', 'e', 's', 'm']) {
       fireEvent.keyDown(window, { key });
-      expect(stage.className).toContain('cursor-default');
+      expect(screen.getByRole('button', { name: '添加文字' }).getAttribute('aria-pressed')).toBe('true');
     }
-    fireEvent.keyDown(window, { key: 'm' });
-    expect(stage.className).toContain('cursor-move');
     fireEvent.keyDown(window, { key: 'v' });
-    expect(stage.className).toContain('cursor-default');
+    expect(screen.getByRole('button', { name: '选择与移动' }).getAttribute('aria-pressed')).toBe('true');
 
     // 切到步骤 3「后期」，右上不再出现浮动图层抽屉
     fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
@@ -557,6 +557,10 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       clientX: 120,
       clientY: 120,
     }));
+    const editor = screen.getByRole('textbox', { name: '原地编辑文字' });
+    expect(document.activeElement).toBe(editor);
+    fireEvent.change(editor, { target: { value: '好久不见！' } });
+    fireEvent.blur(editor);
     expect(screen.getByRole('combobox', { name: '气泡字体' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '爆裂吼叫' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /更多样式/ }));
@@ -604,6 +608,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     };
     const beforeCopy = await readPage();
     const sourceBubble = beforeCopy.bubbles[0];
+    expect(sourceBubble.text).toBe('好久不见！');
     fireEvent.click(within(screen.getByRole('toolbar', { name: '气泡快捷编辑条' })).getByRole('button', { name: '复制气泡' }));
     const afterCopy = await readPage();
     expect(afterCopy.bubbles).toHaveLength(2);
@@ -951,7 +956,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent(stage, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 120, clientY: 120 }));
     expect(screen.getByText('当前对白气泡')).toBeTruthy();
     fireEvent.change(screen.getByRole('textbox', { name: '气泡台词' }), { target: { value: '是啊。吃什么' } });
-    expect(within(stage).getByText('是啊。吃什么')).toBeTruthy();
+    // 横排可折行，竖排可分列，检查画布呈现的完整台词。
+    expect(stage.textContent).toContain('是啊。吃什么');
 
     // 切到 AI 出气泡前先激活气泡工具，切换后自动复位为选择工具
     fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
@@ -965,7 +971,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(switchDialog).getByRole('button', { name: '仅忽略' }));
 
     // 画布不再渲染历史手工气泡并清除选中态
-    await waitFor(() => expect(within(stage).queryByText('是啊。吃什么')).toBeNull());
+    await waitFor(() => expect(stage.textContent).not.toContain('是啊。吃什么'));
     expect(screen.queryByText('当前对白气泡')).toBeNull();
     expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
 
@@ -1044,7 +1050,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     // 切回后期加气泡：手工气泡恢复显示，气泡定位点按后期模式忽略
     fireEvent.click(screen.getByRole('tab', { name: /^设定/ }));
     fireEvent.click(within(screen.getByRole('group', { name: '气泡方式' })).getByRole('button', { name: '后期加气泡' }));
-    expect(within(stage).getByText('是啊。吃什么')).toBeTruthy();
+    expect(stage.textContent).toContain('是啊。吃什么');
     expect(stage.querySelectorAll('button[data-anchor-kind="bubble"]')).toHaveLength(0);
   });
 
@@ -2884,23 +2890,110 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
     expect(screen.getByRole('button', { name: '重新生成整页' })).toBeTruthy();
-    const redrawButton = screen.getByRole('button', { name: '重绘本格' }) as HTMLButtonElement;
-    expect(redrawButton.disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
-    expect(screen.getAllByRole('button', { name: '重绘本格' })).toHaveLength(2);
-    expect(screen.getAllByRole('button', { name: '重绘本格' }).every(button => !(button as HTMLButtonElement).disabled)).toBe(true);
+    expect((screen.getByRole('button', { name: '重绘第 1 格' }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
+    expect(screen.queryByRole('button', { name: '重绘第 1 格' })).toBeNull();
+    expect((screen.getByRole('button', { name: '重绘第 2 格' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it('选中画格不再在画布上弹出旧选格悬浮条', () => {
-    renderStudio();
-    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
-    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
-    expect(screen.queryByRole('toolbar', { name: '分镜格快捷操作' })).toBeNull();
-    expect(screen.queryByText('从历史选图填入该格')).toBeNull();
+  const comicStage = () => {
     const stage = screen.getByRole('application', { name: '漫画分镜画布' });
-    for (const label of ['上传', '选图', '画中画']) {
-      expect(within(stage).queryByRole('button', { name: label })).toBeNull();
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 500, 700));
+    return stage;
+  };
+
+  const clickPaper = (stage: HTMLElement, clientX: number, clientY: number) => {
+    for (const type of ['pointerdown', 'pointerup']) {
+      fireEvent(stage, new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY }));
     }
+  };
+
+  it('默认右起四格按阅读顺序创建，单击只选中，不换号、不记为编辑', async () => {
+    await renderWithDraftPage(createInitialComicDraft());
+    const before = getComicAgentSnapshot()!;
+    expect(before.explicitPanelId).toBeUndefined();
+    clickPaper(comicStage(), 370, 350);
+    const after = getComicAgentSnapshot()!;
+    expect(after.panels).toEqual(before.panels);
+    expect(after.explicitPanelId).toBe(before.panels[1].id);
+    expect(after.selection).toMatchObject({ kind: 'panel', id: before.panels[1].id });
+    expect((screen.getByRole('button', { name: '撤销' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each([false, true])('只从整页底图菜单换图，画格菜单不会替换底图（已有底图 %s）', async hasImage => {
+    const page = createInitialComicDraft();
+    if (hasImage) page.aiPage.generatedPageImage = { url: '/assets/base.png', width: page.width, height: page.height };
+    await renderWithDraftPage(page);
+    fireEvent.contextMenu(comicStage(), { clientX: 370, clientY: 350 });
+    const menu = screen.getByRole('menu', { name: '画布快捷菜单' });
+    expect(within(menu).queryByText(/填入该格/)).toBeNull();
+    expect(getComicAgentSnapshot()?.hasPageImage).toBe(hasImage);
+    expect(Boolean(screen.queryByRole('button', { name: '重绘第 2 格' }))).toBe(hasImage);
+  });
+
+  const letteringPlacement = { x: 0.35, y: 0.094, width: 0.2, height: 0.16, cx: 0.45, cy: 0.174, writingMode: 'vertical' as const, fontSize: 20 };
+  const readLetters = async () => await executeAgentCommand('read_comic_page', {}, true) as Pick<ComicPageDraft, 'bubbles' | 'texts'>;
+
+  it('新放的气泡和首次输入一起撤销，重做可恢复中文原文', async () => {
+    await renderWithDraftPage(createInitialComicDraft());
+    fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
+    clickPaper(comicStage(), 210, 130);
+    const editor = screen.getByRole('textbox', { name: '原地编辑文字' });
+    expect(document.activeElement).toBe(editor);
+    expect((await readLetters()).bubbles[0].text).toBe('');
+    fireEvent.change(editor, { target: { value: '月亮呢？' } });
+    fireEvent.blur(editor);
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    expect((await readLetters()).bubbles).toHaveLength(0);
+    fireEvent.keyDown(window, { key: 'y', ctrlKey: true });
+    expect((await readLetters()).bubbles.map(b => b.text)).toEqual(['月亮呢？']);
+  });
+
+  it('点洗闭合气泡后复用本格台词，改字与修图一次撤销', async () => {
+    const page = createInitialComicDraft();
+    page.aiPage.generatedPageImage = { url: '/assets/base.png', width: page.width, height: page.height };
+    page.dialogueMode = 'ai-bubble';
+    page.panels[0].anchors = [makeLegacyAnchor({ id: 'say', kind: 'bubble', label: '对白', bubbleText: '月亮是我偷的。' })];
+    vi.spyOn(bubbleCleaner, 'cleanComicBubbleAtPoint').mockResolvedValue({
+      ok: true, blob: new Blob(['clean'], { type: 'image/png' }), width: page.width, height: page.height, textPlacement: letteringPlacement,
+    });
+    vi.spyOn(api, 'uploadFile').mockResolvedValue({ url: '/assets/clean.png' } as Awaited<ReturnType<typeof api.uploadFile>>);
+    await renderWithDraftPage(page);
+    fireEvent.click(screen.getByRole('tab', { name: /^后期/ }));
+    fireEvent.click(screen.getByRole('button', { name: '去字遮字' }));
+    fireEvent.click(screen.getByRole('button', { name: '洗气泡' }));
+    const stage = comicStage();
+    clickPaper(stage, 225, 122);
+    const editor = await screen.findByRole('textbox', { name: '原地编辑文字' }) as HTMLTextAreaElement;
+    expect(editor.value).toBe('月亮是我偷的。');
+    expect(stage.querySelector('image')?.getAttribute('href')).toBe('/assets/clean.png');
+    fireEvent.change(editor, { target: { value: '喵？' } });
+    fireEvent.blur(editor);
+    expect((await readLetters()).texts[0].text).toBe('喵？');
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    expect(stage.querySelector('image')?.getAttribute('href')).toBe('/assets/base.png');
+    expect((await readLetters()).texts).toHaveLength(0);
+  });
+
+  it('文字工具命中空泡时自动居中，不改底图；没有命中则保留点击坐标', async () => {
+    const page = createInitialComicDraft();
+    page.aiPage.generatedPageImage = { url: '/assets/page.png', width: page.width, height: page.height };
+    vi.spyOn(bubbleCleaner, 'detectComicEmptyBubbleAtPoint').mockResolvedValueOnce(letteringPlacement).mockResolvedValueOnce(null);
+    const upload = vi.spyOn(api, 'uploadFile');
+    await renderWithDraftPage(page);
+    const stage = comicStage();
+    for (const [index, y] of [110, 350].entries()) {
+      fireEvent.click(screen.getByRole('button', { name: '添加文字' }));
+      clickPaper(stage, 200, y);
+      const editor = await screen.findByRole('textbox', { name: '原地编辑文字' });
+      fireEvent.change(editor, { target: { value: index ? '风声' : '猫呢？' } });
+      fireEvent.blur(editor);
+    }
+    const { texts } = await readLetters();
+    expect(texts[0]).toMatchObject({ x: 0.45, y: 0.174, text: '猫呢？', writingMode: 'vertical', fitBox: { width: 0.2 } });
+    expect(texts[1]).toMatchObject({ x: 0.4, y: 0.5, text: '风声' });
+    expect(texts[1].fitBox).toBeUndefined();
+    expect(upload).not.toHaveBeenCalled();
   });
 
   it('后期页提供去字遮字纯色涂兜底：纯白/纯黑、粗细滑块、橡皮、清空与快捷键', () => {
@@ -3177,7 +3270,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const strength = screen.getByRole('slider', { name: '重绘强度' }) as HTMLInputElement;
     expect(strength.valueAsNumber).toBe(0.88);
     fireEvent.change(strength, { target: { value: '0.73' } });
-    fireEvent.click(screen.getByRole('button', { name: '重绘本格' }));
+    fireEvent.click(screen.getByRole('button', { name: '重绘第 3 格' }));
     await waitFor(() => {
       expect(readHref()).toBe(urls[1]);
       expect(comicInpaintEngine.prepareComicPanelInpaintEdit).toHaveBeenCalledWith(expect.objectContaining({ strength: 0.73, baseWidth: 832, baseHeight: 1216 }));

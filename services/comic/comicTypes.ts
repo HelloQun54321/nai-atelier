@@ -108,7 +108,6 @@ export type ComicTool =
   | 'slice'
   | 'bubble'
   | 'text'
-  | 'frame-image'
   | 'brush'
   | 'eraser'
   | 'eyedropper'
@@ -277,6 +276,8 @@ export interface ComicTextItem {
   id: string;
   x: number;
   y: number;
+  /** 洗气泡时取得的内接区域（页面归一化坐标）。移动文字只改 x/y，原区域保持不动。 */
+  fitBox?: { cx: number; cy: number; width: number; height: number };
   text: string;
   writingMode: 'horizontal' | 'vertical';
   fontFamily?: ComicFontFamily;

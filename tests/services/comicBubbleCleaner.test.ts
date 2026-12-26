@@ -4,6 +4,8 @@ import {
   cleanBubblePixelsAtSeed,
   cleanTextPixelsInRect,
   computeLargestInnerRectangle,
+  detectComicEmptyBubbleAtPoint,
+  cleanComicBubbleAtPoint,
   renderLamaEraseInputs,
 } from '../../services/comic/comicBubbleCleaner';
 import { loadImageAsDataUrl } from '../../services/comic/comicInpaintEngine';
@@ -382,6 +384,83 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe('detectComicEmptyBubbleAtPoint', () => {
+  const { width, height } = drawClosedBubble();
+  let rgba: Uint8ClampedArray;
+  const detect = (x: number, y: number) =>
+    detectComicEmptyBubbleAtPoint('page.png', { x: x / width, y: y / height }, width, height);
+
+  beforeEach(() => {
+    rgba = drawClosedBubble().rgba;
+    vi.stubGlobal('Image', class {
+      naturalWidth = width;
+      naturalHeight = height;
+      onload?: () => void;
+      set src(_url: string) { this.onload?.(); }
+    });
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue({
+      drawImage: vi.fn(),
+      getImageData: () => ({ data: rgba }),
+      createImageData: () => ({ data: new Uint8ClampedArray(rgba.length) }),
+      putImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+  });
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('只读检测按可见视口映射，和点洗使用相同内接区，不编码也不改图', async () => {
+    // 页面宽高比 1:2，原图可见部分为 x=60..180，纵向长泡按实际像素判断排版。
+    fillRect(rgba, width, 43, 43, 40, 114, BLACK);
+    const before = rgba.slice();
+    const point = { x: 0.25, y: 0.25 };
+    const placement = await detectComicEmptyBubbleAtPoint('page.png', point, 240, 480);
+    expect(placement).toMatchObject({ cx: 0.5, cy: 0.4167, writingMode: 'vertical' });
+    expect(HTMLCanvasElement.prototype.toDataURL).not.toHaveBeenCalled();
+    expect(HTMLCanvasElement.prototype.toBlob).not.toHaveBeenCalled();
+    expect(rgba.every((value, i) => value === before[i])).toBe(true);
+    const washed = await cleanComicBubbleAtPoint('page.png', point, 240, 480);
+    expect(placement).toEqual(washed.textPlacement);
+  });
+
+  it('接受椭圆黑描边空泡，排除浅色背景上的同形高光', async () => {
+    const oval = (background: Rgb) => {
+      const pixels = createCanvas(width, height, background);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if (Math.hypot((x - 100) / 32, (y - 115) / 56) <= 1) {
+            fillRect(pixels, width, x, y, 1, 1, WHITE);
+          }
+        }
+      }
+      return pixels;
+    };
+    rgba = oval(BLACK);
+    const placement = await detect(85, 89);
+    expect(placement?.cx).toBeCloseTo(100 / 240);
+    expect(placement?.cy).toBeCloseTo(115 / 240);
+    rgba = oval([210, 210, 210]);
+    expect(await detect(85, 89)).toBeNull();
+  });
+
+  it('背景、点在线稿上、泡内已有文字及开口均不吸附', async () => {
+    expect(await detect(15, 15)).toBeNull();
+    expect(await detect(42, 80)).toBeNull();
+    fillRect(rgba, width, 90, 90, 10, 10, BLACK);
+    expect(await detect(55, 55)).toBeNull();
+    fillRect(rgba, width, 90, 90, 10, 10, WHITE);
+    fillRect(rgba, width, 157, 80, 3, 25, WHITE);
+    expect(await detect(55, 55)).toBeNull();
+  });
+
+  it('过小的白点与读图失败回退到普通文字', async () => {
+    rgba = createCanvas(width, height, BLACK);
+    fillRect(rgba, width, 60, 60, 10, 10, WHITE);
+    expect(await detect(65, 65)).toBeNull();
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
+    expect(await detect(65, 65)).toBeNull();
+  });
 });
 
 describe('renderLamaEraseInputs', () => {

@@ -4,6 +4,8 @@ import { useAlertDialogEffect } from './ConfirmDialog';
 import './AgentSurface.css';
 import { getAgentActiveView, getAgentViewLabel, subscribeAgentView } from '../services/agentCommands';
 import { getComicAgentSnapshot, subscribeComicAgentSnapshot } from '../services/comicAgentContext';
+import { findComicSession, openWorkspaceSession, rememberComicSession } from '../services/comicArtistSessions';
+import { ComicArtistActions } from './agent/ComicArtistActions';
 import { normalizeAgentGenerationResult, agentGenerationFailure, agentOperationError } from '../services/agentOperation.mjs';
 import { getAgentContextUsage } from '../services/agentContextUsage';
 import { AgentProjectImage } from './AgentProjectImage';
@@ -353,19 +355,24 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const [attachments, setAttachments] = useState<AgentAttachment[]>([]);
   const [characterReferences, setCharacterReferences] = useState<AgentCharacterReference[]>([]);
   const [runtimeMaxCharacters, setRuntimeMaxCharacters] = useState<number | null>(null);
-  const activeView = getAgentActiveView();
-  // 漫画工坊单独携带 V5 模型；听快照变更仅在模型真正切换时刷新。
-  const [comicV5Model, setComicV5Model] = useState(() => getComicAgentSnapshot()?.v5Model || '');
+  const activeView = React.useSyncExternalStore(subscribeAgentView, getAgentActiveView);
+  const [comicSnapshot, setComicSnapshot] = useState(getComicAgentSnapshot);
   useEffect(() => {
     const sync = () => {
-      const next = getComicAgentSnapshot()?.v5Model || '';
-      setComicV5Model(previous => previous === next ? previous : next);
+      const next = getComicAgentSnapshot();
+      setComicSnapshot(prev => prev && next && prev.bookId === next.bookId && prev.pageId === next.pageId
+        && prev.v5Model === next.v5Model && prev.explicitPanelId === next.explicitPanelId
+        && prev.hasPageImage === next.hasPageImage && prev.hasStoryboard === next.hasStoryboard
+        && prev.panelCount === next.panelCount
+        && prev.panels.every((panel, i) => panel.id === next.panels[i]?.id && panel.hasImage === next.panels[i]?.hasImage)
+        ? prev : next);
     };
     sync();
     return subscribeComicAgentSnapshot(sync);
   }, []);
+  const comicBookId = activeView === 'comic' ? comicSnapshot?.bookId || '' : null;
   const currentNaiModelId = activeView === 'comic'
-    ? (comicV5Model || getComicAgentSnapshot()?.v5Model || 'nai-diffusion-5-full')
+    ? (comicSnapshot?.v5Model || 'nai-diffusion-5-full')
     : props.draft.params.model;
   const referenceLimit = Math.max(1, runtimeMaxCharacters ?? getNaiModelInfo(currentNaiModelId).maxCharacters);
   const [referenceLimitNotice, setReferenceLimitNotice] = useState('');
@@ -522,14 +529,21 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   useEffect(() => { uiActiveRef.current = props.open; return () => { uiActiveRef.current = false; }; }, [props.open]);
   const composerSessionRef = useRef('');
   const composerRestoringRef = useRef(false);
+  const composerReferences = useRef(new Map<string, AgentCharacterReference[]>());
   useEffect(() => {
     if (composerSessionRef.current === activeSessionId) return;
     composerSessionRef.current = activeSessionId; composerRestoringRef.current = true;
     const saved = promptAgentCoordinator.loadComposer(activeSessionId);
     setInput(saved.text); setAttachments(saved.attachments); setAttachmentError(''); setEditingMessageId('');
-    setCharacterReferences([]); setMention(null); setReferenceLimitNotice('');
+    setCharacterReferences(composerReferences.current.get(activeSessionId) || []); setMention(null); setReferenceLimitNotice('');
   }, [activeSessionId]);
-  useEffect(() => { if (composerRestoringRef.current) { composerRestoringRef.current = false; return; } if (composerSessionRef.current === activeSessionId) promptAgentCoordinator.saveComposer(activeSessionId, input, attachments); }, [activeSessionId, input, attachments]);
+  useEffect(() => {
+    if (composerRestoringRef.current) { composerRestoringRef.current = false; return; }
+    if (composerSessionRef.current !== activeSessionId) return;
+    promptAgentCoordinator.saveComposer(activeSessionId, input, attachments);
+    if (characterReferences.length) composerReferences.current.set(activeSessionId, characterReferences);
+    else composerReferences.current.delete(activeSessionId);
+  }, [activeSessionId, input, attachments, characterReferences]);
   const closePanel = () => {
     props.onClose();
   };
@@ -655,6 +669,24 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     localStorage.setItem('nai_agent_panel_width', String(next));
   };
 
+  const [routedBookId, setRoutedBookId] = useState<string | null>(null);
+  const previousSessionId = useRef('');
+  const activeSession = sessions.find(item => item.id === activeSessionId);
+  const loadingTask = activeSession?.running && loadedSessionIdRef.current !== activeSessionId;
+  const routeBusy = running || loadingTask || compacting || modelChanging || attachmentBusy || agentModeSaving || busySessionAction || composing;
+  const switchingWorkspace = comicBookId !== routedBookId && !routeBusy;
+  const selectSession = (session: PromptAgentSession) => {
+    promptAgentCoordinator.selectSession(session);
+    if (session.id !== activeSessionId) {
+      taskCursorRef.current = { runId: '', cursor: 0, events: [] };
+      setTaskSnapshot({});
+    }
+    setActiveSessionId(session.id);
+    setPendingAgentMode(session.agentMode || 'default');
+    setRoutedBookId(comicBookId);
+    if (comicBookId) rememberComicSession(comicBookId, session);
+  };
+
   const refreshSessions = async () => {
     if (!sessionsLoaded) setSessionsLoading(true);
     let listLoaded = false;
@@ -665,6 +697,8 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       setSessionsLoaded(true);
       setSessionsLoadError('');
       setSessionsLoading(false);
+      // 漫画工坊首次打开要先查找本作品的对话，避免先创建一条空的普通对话。
+      if (!promptAgentCoordinator.selectedSessionId() && getAgentActiveView() === 'comic') return;
       const items = await promptAgentCoordinator.ensureSession(listed, pendingAgentMode);
       setSessions(items);
       setActiveSessionId(promptAgentCoordinator.selectedSessionId());
@@ -675,6 +709,28 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       setSessionsLoading(false);
     }
   };
+
+  // 只在跨工作区或换作品时选一次。手选会话、切换模式、切页和后台刷新均不抢回焦点。
+  useEffect(() => {
+    if (!props.open || !sessionsLoaded || !switchingWorkspace || sessionInitError) return;
+    if (promptAgentCoordinator.running(activeSessionId)) return;
+    if (routedBookId === null) previousSessionId.current = activeSessionId;
+    const target = comicBookId !== null
+      ? findComicSession(comicBookId, sessions, messages.length ? activeSessionId : undefined)
+      : sessions.find(item => item.id === previousSessionId.current)
+        || (activeSession?.agentMode !== 'cartoonist' ? activeSession : undefined);
+    if (target) { selectSession(target); return; }
+    let stale = false;
+    void openWorkspaceSession(comicBookId === null ? 'default' : 'cartoonist').then(created => {
+      // 新建接口不带列表里的消息数。即使用户已离开，也保留空会话供下次复用。
+      const empty = { ...created, messageCount: created.messageCount ?? 0 };
+      setSessions(previous => previous.some(item => item.id === empty.id) ? previous : [empty, ...previous]);
+      if (!stale) selectSession(empty);
+    }).catch(() => {
+      if (!stale) setSessionInitError('无法连接助手服务，请确认本地服务正在运行');
+    });
+    return () => { stale = true; };
+  }, [props.open, sessionsLoaded, switchingWorkspace, sessionInitError, sessions, activeSessionId, comicBookId, routedBookId, messages.length]);
 
   const applyCompactionEvents = (events: PromptAgentEvent[], sessionId: string, restoring = false) => {
     for (const event of events) {
@@ -795,7 +851,6 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     return () => { disposed = true; window.clearTimeout(timer); };
   }, [props.open, activeSessionId]);
 
-  const activeSession = sessions.find(item => item.id === activeSessionId);
   const activeModel = activeSession ? models.find(item => item.provider === activeSession.provider && item.id === activeSession.model) : undefined;
   // 会话尚未加载或 ensureSession 进行中时 activeSession 为空，绝不能误报模型不可用。
   const modelUnavailable = modelsLoaded && (models.length === 0 || (Boolean(activeSession) && !activeModel));
@@ -822,7 +877,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
   const supportsImages = Boolean(activeModel?.imageInput);
   const attachmentsFull = (!supportsImages || attachments.filter(item => item.kind === 'image').length >= MAX_IMAGE_ATTACHMENTS)
     && attachments.filter(item => item.kind === 'text').length >= MAX_TEXT_ATTACHMENTS;
-  const sessionReady = Boolean(activeSessionId && activeSession && activeModel);
+  const sessionReady = Boolean(activeSessionId && activeSession && activeModel && !switchingWorkspace);
   const canCompact = sessionReady && !running && !compacting && !modelChanging && messages.some(message => message.role === 'user');
   const trimmedInput = input.trim();
   const slashQuery = trimmedInput.startsWith('/') ? trimmedInput.slice(1).toLocaleLowerCase() : '';
@@ -1353,8 +1408,8 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     if (running || compacting) return;
     setBusySessionAction(true);
     try {
-      const created = await promptAgentService.createSession({ agentMode: pendingAgentMode });
-      promptAgentCoordinator.selectSession(created);
+      const created = await promptAgentService.createSession({ agentMode: currentAgentMode });
+      selectSession(created);
       await refreshSessions();
       setMessages([]);
       setShowSessions(false);
@@ -1379,8 +1434,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       const remaining = sessions.filter(item => item.id !== session.id);
       setSessions(remaining);
       if (promptAgentCoordinator.selectedSessionId() === session.id) {
-        promptAgentCoordinator.selectSession(remaining[0]);
-        setActiveSessionId(remaining[0]?.id || '');
+        selectSession(remaining[0]);
       }
     } catch (error) { reportControlError(error); }
   };
@@ -1397,7 +1451,8 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     setSessions(previous => previous.map(item => item.id === updated.id ? { ...item, ...updated } : item));
   };
 
-  const currentAgentMode: PromptAgentMode = activeSession?.agentMode === 'cartoonist' ? 'cartoonist' : activeSession ? 'default' : pendingAgentMode;
+  const workspaceMode = comicBookId !== null ? 'cartoonist' : 'default';
+  const currentAgentMode: PromptAgentMode = switchingWorkspace ? workspaceMode : activeSession?.agentMode || pendingAgentMode;
   const updateSessionAgentMode = async (mode: PromptAgentMode): Promise<boolean> => {
     if (agentModeSavingRef.current || running || compacting) return false;
     setPendingAgentMode(mode);
@@ -1408,7 +1463,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     try {
       const updated = await promptAgentService.updateSession(activeSession.id, { agentMode: mode });
       setSessions(previous => previous.map(item => item.id === updated.id ? { ...item, ...updated } : item));
-      promptAgentCoordinator.selectSession(updated);
+      selectSession(updated);
       return true;
     } catch (error) {
       setPendingAgentMode(currentAgentMode);
@@ -1416,7 +1471,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
       return false;
     } finally { agentModeSavingRef.current = false; setAgentModeSaving(false); }
   };
-  const modeSwitchDisabled = running || compacting || agentModeSaving || !sessionsLoaded;
+  const modeSwitchDisabled = running || compacting || agentModeSaving || !sessionsLoaded || switchingWorkspace;
 
   const availableThinkingLevels = activeModel?.thinkingLevels?.length
     ? activeModel.thinkingLevels
@@ -1543,7 +1598,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
         {sessions.filter(session => (session.title || '').toLowerCase().includes(sessionSearch.trim().toLowerCase())).length === 0 ? (
           <div className="py-8 text-center text-xs text-gray-400">{t("没有找到匹配的对话")}</div>
         ) : sessions.filter(session => (session.title || '').toLowerCase().includes(sessionSearch.trim().toLowerCase())).map(session => <div key={session.id} className={`group relative min-h-[4.75rem] rounded-xl border ${session.id === activeSessionId ? 'border-indigo-300 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950/30' : 'border-transparent hover:bg-gray-50 dark:hover:bg-gray-800'}`}>
-          {editingSessionId === session.id ? <form onSubmit={event => { event.preventDefault(); void saveSessionTitle(session); }} className="flex min-h-[4.75rem] items-center px-2 pr-12"><input autoFocus value={editingTitle} onChange={event => setEditingTitle(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditingSessionId(''); } }} onBlur={() => void saveSessionTitle(session)} className="h-9 min-w-0 flex-1 rounded-lg border border-indigo-300 bg-white px-2 text-xs text-gray-800 outline-none dark:bg-gray-950 dark:text-gray-100" /></form> : <button type="button" disabled={(running || compactRequestPending) && session.id !== activeSessionId} onClick={() => { if (!running && !compactRequestPending) { promptAgentCoordinator.selectSession(session); setActiveSessionId(session.id); setShowSessions(false); setSessionMenuId(''); } }} className="block min-h-[4.75rem] w-full py-2 pl-3 pr-12 text-left">
+          {editingSessionId === session.id ? <form onSubmit={event => { event.preventDefault(); void saveSessionTitle(session); }} className="flex min-h-[4.75rem] items-center px-2 pr-12"><input autoFocus value={editingTitle} onChange={event => setEditingTitle(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setEditingSessionId(''); } }} onBlur={() => void saveSessionTitle(session)} className="h-9 min-w-0 flex-1 rounded-lg border border-indigo-300 bg-white px-2 text-xs text-gray-800 outline-none dark:bg-gray-950 dark:text-gray-100" /></form> : <button type="button" disabled={(running || compactRequestPending) && session.id !== activeSessionId} onClick={() => { if (!running && !compactRequestPending) { selectSession(session); setShowSessions(false); setSessionMenuId(''); } }} className="block min-h-[4.75rem] w-full py-2 pl-3 pr-12 text-left">
             <span className="block truncate text-sm font-bold text-gray-800 dark:text-gray-100">{session.title}</span>
             <span className="mt-0.5 block truncate text-micro text-gray-400">{t("{0} · {1} 轮 · {2}", [displayModelName(session.model), session.messageCount || 0, new Date(session.updatedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })])}</span>
             <span className="mt-1 flex items-center gap-1.5 text-mini font-bold">{session.running ? <span className="text-indigo-600">{t("工作中")}</span> : session.taskStatus === 'interrupted' ? <span className="text-amber-600">{t("上次中断")}</span> : session.taskStatus === 'failed' ? <span className="text-red-500">{t("上次失败")}</span> : <span className="text-emerald-700 dark:text-emerald-400">{t("就绪")}</span>}</span>
@@ -1646,7 +1701,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
             </span>
           ) : activeView === 'comic' ? (
             <button type="button" onClick={() => void updateSessionAgentMode('cartoonist')} disabled={modeSwitchDisabled} title={t('切换到漫画家模式')} className="flex-none whitespace-nowrap rounded-full border border-gray-200/80 px-1.5 py-0.5 text-[11px] leading-4 text-gray-400 transition-colors hover:border-indigo-400/40 hover:text-indigo-500 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:text-gray-500 dark:hover:border-indigo-500/40 dark:hover:text-indigo-300">
-              {t('进入漫画家')} · /漫画家
+              {t('进入漫画家')}
             </button>
           ) : null}
         </div>
@@ -1655,7 +1710,20 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
 
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col overflow-hidden">
         <div ref={scrollRef} onScroll={event => { const element = event.currentTarget; const next = element.scrollHeight - element.scrollTop - element.clientHeight < 80; followBottomRef.current = next; setFollowingBottom(next); if (!forceBottomAfterLoadRef.current && element.scrollTop <= 48 && visibleMessageCount < messages.length) messageActionsRef.current.loadEarlier(); }} className="relative flex-1 space-y-6 overflow-y-auto px-4 py-5 md:px-6">
-          {messages.length === 0 && <div className="my-8 text-center"><div className="appearance-group mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200"><Bot className="h-7 w-7" /></div><h3 className="mt-4 text-lg font-black dark:text-white">{t("告诉我你想在项目里做什么")}</h3>{!sessionReady && (sessionInitError ? <p className="mt-1 text-sm text-gray-500">{sessionInitError}</p> : modelUnavailable ? <p className="mt-1 text-sm text-gray-500">{t("请接入模型")}</p> : <InlineSpinner label={t("正在加载对话…")} className="mt-1 text-sm" />)}{!sessionReady && sessionInitError && <button type="button" onClick={() => { setSessionInitError(''); void Promise.all([refreshSessions(), promptAgentService.getAvailableModels().then(items => { setModels(items); setModelsLoaded(true); })]).catch(() => setSessionInitError('无法连接助手服务，请确认本地服务正在运行')); }} className="appearance-group mobile-touch mt-3 rounded-xl border border-indigo-300 bg-white px-4 py-2 text-xs font-bold text-indigo-600 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-gray-900 dark:text-indigo-300">{t("重试")}</button>}<div className="mx-auto mt-5 grid max-w-lg gap-2 sm:grid-cols-2">{['查看最后一张图并改进动作', '检查整个项目的资料情况', '设计角色并调整实验室', '看看我的本地图片目录'].map(value => <button key={value} type="button" disabled={!sessionReady} onClick={() => void run(value)} className="mobile-touch rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-900">{value}</button>)}</div></div>}
+          {messages.length === 0 && <div className="my-8 text-center">
+            {currentAgentMode === 'cartoonist' ? (
+              <ComicArtistActions comic={activeView === 'comic' ? comicSnapshot : null} disabled={!sessionReady || running || compacting || agentModeSaving}
+                onFill={prompt => {
+                  setInput(previous => previous.trim() ? previous + '\n' + prompt : prompt);
+                  inputRef.current?.focus();
+                }} />
+            ) : <><div className="appearance-group mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200"><Bot className="h-7 w-7" /></div><h3 className="mt-4 text-lg font-black dark:text-white">{t("告诉我你想在项目里做什么")}</h3><div className="mx-auto mt-5 grid max-w-lg gap-2 sm:grid-cols-2">{['查看最后一张图并改进动作', '检查整个项目的资料情况', '设计角色并调整实验室', '看看我的本地图片目录'].map(value => <button key={value} type="button" disabled={!sessionReady} onClick={() => void run(value)} className="mobile-touch rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-900">{value}</button>)}</div></>}
+            {!sessionReady && !sessionInitError && (modelUnavailable ? <p className="mt-1 text-sm text-gray-500">{t("请接入模型")}</p> : <InlineSpinner label={t("正在加载对话…")} className="mt-1 text-sm" />)}
+          </div>}
+          {!sessionReady && sessionInitError && <div className="text-center">
+            <p className="mt-1 text-sm text-gray-500">{t(sessionInitError)}</p>
+            <button type="button" onClick={() => { setSessionInitError(''); void Promise.all([refreshSessions(), promptAgentService.getAvailableModels().then(items => { setModels(items); setModelsLoaded(true); })]).catch(() => setSessionInitError('无法连接助手服务，请确认本地服务正在运行')); }} className="appearance-group mobile-touch mt-3 rounded-xl border border-indigo-300 bg-white px-4 py-2 text-xs font-bold text-indigo-600 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-gray-900 dark:text-indigo-300">{t("重试")}</button>
+          </div>}
           <AgentMessageList
             messages={messages}
             visibleMessageCount={visibleMessageCount}

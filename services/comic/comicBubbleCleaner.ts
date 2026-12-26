@@ -10,6 +10,7 @@ import {
   computePageCoverViewport,
   loadImageAsDataUrl,
 } from './comicInpaintEngine';
+import type { ComicPoint } from './comicTypes';
 
 export interface InnerRectResult {
   x: number;
@@ -160,7 +161,7 @@ const isPaperPixel = (r: number, g: number, b: number, minLuma: number, maxChrom
  * 返回像素索引；找不到返回 -1。
  */
 const findNearestPaperPixel = (
-  paperMask: Uint8Array,
+  isPaper: (idx: number) => boolean,
   width: number,
   height: number,
   seedX: number,
@@ -170,7 +171,8 @@ const findNearestPaperPixel = (
   const sx = clamp(Math.round(seedX), 0, width - 1);
   const sy = clamp(Math.round(seedY), 0, height - 1);
   const startIdx = sy * width + sx;
-  if (paperMask[startIdx]) return startIdx;
+  if (isPaper(startIdx)) return startIdx;
+  if (radius === 0) return -1;
 
   const radiusSq = radius * radius;
   const minY = Math.max(0, sy - radius);
@@ -186,7 +188,7 @@ const findNearestPaperPixel = (
       const distSq = dx * dx + dy * dy;
       if (distSq > radiusSq || distSq >= bestDistSq) continue;
       const idx = y * width + x;
-      if (!paperMask[idx]) continue;
+      if (!isPaper(idx)) continue;
       best = idx;
       bestDistSq = distSq;
       if (distSq === 1) return best;
@@ -195,17 +197,22 @@ const findNearestPaperPixel = (
   return best;
 };
 
-/**
- * 魔棒洗白：从种子收集纸面连通域，闭合内部文字孔洞，腐蚀保护黑边后洗平，
- * 并在安全区上求最大内接矩形作为嵌字区。
- */
-export const cleanBubblePixelsAtSeed = (
+interface BubblePixelOptions {
+  maxAreaRatio?: number;
+  erodePx?: number;
+  minLuma?: number;
+  maxChroma?: number;
+  searchRadius?: number;
+}
+
+/** 洗白和只读检测共用纸面连通域、轮廓保护和内接矩形。 */
+const processBubblePixelsAtSeed = (
   rgba: Uint8ClampedArray,
   width: number,
   height: number,
   seedX: number,
   seedY: number,
-  options?: { maxAreaRatio?: number; erodePx?: number; minLuma?: number; maxChroma?: number; searchRadius?: number },
+  options?: BubblePixelOptions & { emptyOnly?: boolean },
 ): BubbleCleanPixelResult => {
   if (!Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(seedX) || !Number.isFinite(seedY)) {
     return { ok: false, reason: 'no-bubble' };
@@ -228,14 +235,13 @@ export const cleanBubblePixelsAtSeed = (
     ? 18
     : clamp(Math.round(finiteOr(options.searchRadius, 18)), 1, Math.max(w, h));
 
-  const paperMask = new Uint8Array(n);
-  for (let i = 0, p = 0; i < n; i++, p += 4) {
-    if (isPaperPixel(rgba[p], rgba[p + 1], rgba[p + 2], minLuma, maxChroma)) {
-      paperMask[i] = 1;
-    }
-  }
-
-  const seedIdx = findNearestPaperPixel(paperMask, w, h, seedX, seedY, searchRadius);
+  // 只判断搜索实际访问的像素。文字工具只认点击处，不能跳到邻近气泡。
+  const isPaper = (idx: number): boolean => {
+    const p = idx * 4;
+    return (!options?.emptyOnly || rgba[p + 3] >= 240) &&
+      isPaperPixel(rgba[p], rgba[p + 1], rgba[p + 2], minLuma, maxChroma);
+  };
+  const seedIdx = findNearestPaperPixel(isPaper, w, h, seedX, seedY, options?.emptyOnly ? 0 : searchRadius);
   if (seedIdx < 0) return { ok: false, reason: 'no-bubble' };
 
   // 1) 4-连通 BFS 收集纸面连通域；触达外图像边界或面积超限都视为开口/背景，绝不洗白整页。
@@ -250,6 +256,27 @@ export const cleanBubblePixelsAtSeed = (
   let maxX = 0;
   let minY = h - 1;
   let maxY = 0;
+  let edgeCount = 0;
+  let darkEdgeCount = 0;
+  const isDarkEdge = (idx: number): boolean => {
+    const p = idx * 4;
+    return rgba[p + 3] >= 192 && 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2] < 170;
+  };
+  const enqueuePaper = (from: number, step: number): void => {
+    const idx = from + step;
+    if (region[idx]) return;
+    if (!isPaper(idx)) {
+      if (options?.emptyOnly) {
+        // 抗锯齿可能让轮廓内侧偏浅，多看一像素，排除浅色背景中的亮斑。
+        edgeCount++;
+        const canAdvance = Math.abs(step) === w ? idx + step >= 0 && idx + step < n : idx % w > 0 && idx % w < w - 1;
+        if (isDarkEdge(idx) || (canAdvance && isDarkEdge(idx + step))) darkEdgeCount++;
+      }
+      return;
+    }
+    region[idx] = 1;
+    queue[tail++] = idx;
+  };
 
   while (head < tail) {
     const idx = queue[head++];
@@ -267,42 +294,19 @@ export const cleanBubblePixelsAtSeed = (
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
 
-    if (x > 0) {
-      const ni = idx - 1;
-      if (paperMask[ni] && !region[ni]) {
-        region[ni] = 1;
-        queue[tail++] = ni;
-      }
-    }
-    if (x < w - 1) {
-      const ni = idx + 1;
-      if (paperMask[ni] && !region[ni]) {
-        region[ni] = 1;
-        queue[tail++] = ni;
-      }
-    }
-    if (y > 0) {
-      const ni = idx - w;
-      if (paperMask[ni] && !region[ni]) {
-        region[ni] = 1;
-        queue[tail++] = ni;
-      }
-    }
-    if (y < h - 1) {
-      const ni = idx + w;
-      if (paperMask[ni] && !region[ni]) {
-        region[ni] = 1;
-        queue[tail++] = ni;
-      }
-    }
+    enqueuePaper(idx, -1);
+    enqueuePaper(idx, 1);
+    enqueuePaper(idx, -w);
+    enqueuePaper(idx, w);
   }
+  if (options?.emptyOnly && darkEdgeCount < edgeCount * 0.6) return { ok: false, reason: 'no-bubble' };
 
   // 2) 抽样纸面像素通道中位数作为填充色（复用 BFS 队列中的 region 像素索引）。
   const sampleStep = Math.max(1, Math.floor(regionCount / 20000));
   const sampleR: number[] = [];
   const sampleG: number[] = [];
   const sampleB: number[] = [];
-  for (let i = 0; i < regionCount; i += sampleStep) {
+  for (let i = 0; !options?.emptyOnly && i < regionCount; i += sampleStep) {
     const p = queue[i] * 4;
     sampleR.push(rgba[p]);
     sampleG.push(rgba[p + 1]);
@@ -346,30 +350,27 @@ export const cleanBubblePixelsAtSeed = (
     if (y < boxMaxY) enqueueOutside(x, y + 1);
   }
 
-  const filled = new Uint8Array(n);
   for (let y = boxMinY; y <= boxMaxY; y++) {
     const row = y * w;
     for (let x = boxMinX; x <= boxMaxX; x++) {
       const idx = row + x;
-      if (region[idx] || !outside[idx]) filled[idx] = 1;
+      // 洗白可填平文字孔洞，直接嵌字时须保留已有字迹和图案。
+      if (options?.emptyOnly && !region[idx] && !outside[idx]) {
+        return { ok: false, reason: 'no-bubble' };
+      }
+      if (!outside[idx]) region[idx] = 1;
     }
   }
 
   // 4) 8-邻域形态学腐蚀 erodePx 次：安全区严格停在气泡黑边内侧。
-  let current = filled;
-  let next = new Uint8Array(n);
-  let safeCount = 0;
-  for (let step = 0; step <= erodePx; step++) {
-    if (step === erodePx) {
-      for (let i = 0; i < n; i++) safeCount += current[i];
-      break;
-    }
-    next.fill(0);
-    let any = false;
+  let current = region;
+  let next = outside;
+  for (let step = 0; step < erodePx; step++) {
     for (let y = boxMinY; y <= boxMaxY; y++) {
       const row = y * w;
-      for (let x = boxMinX; x <= boxMaxX; x++) {
-        if (x <= boxMinX || x >= boxMaxX || y <= boxMinY || y >= boxMaxY) continue;
+      next.fill(0, row + boxMinX, row + boxMaxX + 1);
+      if (y === boxMinY || y === boxMaxY) continue;
+      for (let x = minX; x <= maxX; x++) {
         const idx = row + x;
         if (!current[idx]) continue;
         if (
@@ -379,35 +380,43 @@ export const cleanBubblePixelsAtSeed = (
           current[idx + w - 1] && current[idx + w + 1]
         ) {
           next[idx] = 1;
-          any = true;
         }
       }
     }
     const swap = current;
     current = next;
     next = swap;
-    if (!any) break;
   }
   const safeMask = current;
-  if (safeCount === 0) return { ok: false, reason: 'empty-region' };
 
-  // 5) 洗平安全区，最外 1px 与原像素 50% 混合防止硬锯齿。
+  // 5) 限于纸面包围盒求最大内接矩形，再平移回原图坐标。
+  const subW = maxX - minX + 1;
+  const subH = maxY - minY + 1;
+  const subMask = new Uint8Array(subW * subH);
+  let safeCount = 0;
+  for (let y = 0; y < subH; y++) {
+    const start = (minY + y) * w + minX;
+    subMask.set(safeMask.subarray(start, start + subW), y * subW);
+    for (let i = start; i < start + subW; i++) safeCount += safeMask[i];
+  }
+  const rect = computeLargestInnerRectangle(subMask, subW, subH);
+  if (!rect) return { ok: false, reason: 'empty-region' };
+  const innerRect = { ...rect, x: rect.x + minX, y: rect.y + minY };
+  if (options?.emptyOnly) {
+    // 细线、字腔、枝杈状高光等不宜嵌字，保守回退到普通文字。
+    if (Math.min(rect.width, rect.height) < 14 || rect.area < safeCount * 0.45 || regionCount < subW * subH * 0.4) {
+      return { ok: false, reason: 'no-bubble' };
+    }
+    return { ok: true, innerRect };
+  }
+
+  // 6) 洗平安全区，最外 1px 与原像素 50% 混合防止硬锯齿。
   const cleaned = new Uint8ClampedArray(rgba);
-  let erasedPixelCount = 0;
-  let safeMinX = w;
-  let safeMaxX = -1;
-  let safeMinY = h;
-  let safeMaxY = -1;
   for (let y = boxMinY; y <= boxMaxY; y++) {
     const row = y * w;
     for (let x = boxMinX; x <= boxMaxX; x++) {
       const idx = row + x;
       if (!safeMask[idx]) continue;
-      erasedPixelCount++;
-      if (x < safeMinX) safeMinX = x;
-      if (x > safeMaxX) safeMaxX = x;
-      if (y < safeMinY) safeMinY = y;
-      if (y > safeMaxY) safeMaxY = y;
       const isEdge =
         x === boxMinX || x === boxMaxX || y === boxMinY || y === boxMaxY ||
         !safeMask[idx - 1] || !safeMask[idx + 1] ||
@@ -424,39 +433,24 @@ export const cleanBubblePixelsAtSeed = (
       }
     }
   }
-  if (erasedPixelCount === 0 || safeMaxX < safeMinX || safeMaxY < safeMinY) {
-    return { ok: false, reason: 'empty-region' };
-  }
-
-  // 6) 在安全区包围盒裁剪后的 safeMask 上求最大内接矩形，再平移回原图坐标。
-  const subW = safeMaxX - safeMinX + 1;
-  const subH = safeMaxY - safeMinY + 1;
-  const subMask = new Uint8Array(subW * subH);
-  for (let y = 0; y < subH; y++) {
-    const srcRow = (safeMinY + y) * w + safeMinX;
-    const dstRow = y * subW;
-    for (let x = 0; x < subW; x++) {
-      subMask[dstRow + x] = safeMask[srcRow + x];
-    }
-  }
-  const rect = computeLargestInnerRectangle(subMask, subW, subH);
-  if (!rect) return { ok: false, reason: 'empty-region' };
-  const innerRect: InnerRectResult = {
-    x: rect.x + safeMinX,
-    y: rect.y + safeMinY,
-    width: rect.width,
-    height: rect.height,
-    area: rect.area,
-  };
 
   return {
     ok: true,
     fillColor: rgbToHex(fillR, fillG, fillB),
     cleanedPixels: cleaned,
     innerRect,
-    erasedPixelCount,
+    erasedPixelCount: safeCount,
   };
 };
+
+export const cleanBubblePixelsAtSeed = (
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  seedX: number,
+  seedY: number,
+  options?: BubblePixelOptions,
+): BubbleCleanPixelResult => processBubblePixelsAtSeed(rgba, width, height, seedX, seedY, options);
 
 /**
  * 拉框洗字：严格采样选框内沿 3px 环带最亮 60% 像素的中位 RGB 作背景色，
@@ -727,16 +721,15 @@ const canvasToPngBlob = (canvas: HTMLCanvasElement): Promise<Blob> =>
 const readImagePixels = async (
   imageUrl: string,
 ): Promise<{ width: number; height: number; rgba: Uint8ClampedArray }> => {
-  const loaded = await loadImageAsDataUrl(imageUrl);
-  const img = await loadHtmlImage(loaded.dataUrl);
+  const img = await loadHtmlImage(imageUrl);
+  const { naturalWidth: width, naturalHeight: height } = img;
   const canvas = document.createElement('canvas');
-  canvas.width = loaded.width;
-  canvas.height = loaded.height;
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('气泡清理画布初始化失败');
-  ctx.drawImage(img, 0, 0, loaded.width, loaded.height);
-  const imageData = ctx.getImageData(0, 0, loaded.width, loaded.height);
-  return { width: loaded.width, height: loaded.height, rgba: imageData.data };
+  ctx.drawImage(img, 0, 0, width, height);
+  return { width, height, rgba: ctx.getImageData(0, 0, width, height).data };
 };
 
 const createCanvasFromPixels = (
@@ -772,7 +765,7 @@ const buildTextPlacement = (
   const ph = Math.max(1, Number.isFinite(pageHeight) ? pageHeight : 1);
   const areaW = width * pw;
   const areaH = height * ph;
-  const writingMode: 'horizontal' | 'vertical' = height > width * 1.35 ? 'vertical' : 'horizontal';
+  const writingMode: 'horizontal' | 'vertical' = areaH > areaW * 1.35 ? 'vertical' : 'horizontal';
   const fontSize = Math.round(clamp(Math.min(areaW, areaH) * 0.3, 14, 42));
   return {
     x: roundCoord(nx0),
@@ -784,6 +777,31 @@ const buildTextPlacement = (
     writingMode,
     fontSize,
   };
+};
+
+/** 文字工具只读探测空泡；未命中或读取失败时沿用原点击位置。 */
+export const detectComicEmptyBubbleAtPoint = async (
+  imageUrl: string,
+  point: ComicPoint,
+  pageWidth: number,
+  pageHeight: number,
+): Promise<NonNullable<ComicBubbleCleanCanvasResult['textPlacement']> | null> => {
+  if (!imageUrl || !Number.isFinite(pageWidth) || !Number.isFinite(pageHeight) ||
+    pageWidth <= 0 || pageHeight <= 0 || point.x !== clamp01(point.x) || point.y !== clamp01(point.y)) return null;
+  try {
+    const { width, height, rgba } = await readImagePixels(imageUrl);
+    const viewport = computePageCoverViewport(width, height, pageWidth, pageHeight);
+    const { offX, offY, visW, visH } = viewport;
+    const { innerRect } = processBubblePixelsAtSeed(
+      rgba, width, height, offX + point.x * visW, offY + point.y * visH,
+      { emptyOnly: true, minLuma: 224, maxChroma: 28 },
+    );
+    if (!innerRect || innerRect.x < offX || innerRect.y < offY ||
+      innerRect.x + innerRect.width > offX + visW || innerRect.y + innerRect.height > offY + visH) return null;
+    return buildTextPlacement(innerRect, viewport, pageWidth, pageHeight);
+  } catch {
+    return null;
+  }
 };
 
 /**

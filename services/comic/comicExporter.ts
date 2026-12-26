@@ -7,13 +7,13 @@ import { panelFrameSegments, resolveComicFrameColor } from './comicBleed.mjs';
 import { drawComicBreakout } from './comicBreakoutRenderer';
 import {
   buildComicBubbleRenderModel,
-  computeAutoFitFontSize,
   drawComicBubbleOnCanvas,
   resolveComicFont,
   resolveComicTextWeight,
   seededUnit,
 } from './comicArtwork';
 import { ensureComicFontsReady } from './comicFonts';
+import { COMIC_TEXT_LINE_STEP, COMIC_VERTICAL_CHAR_STEP, comicTextStrokeWidth, comicVerticalGlyphs, resolveComicBubbleTextLayout, resolveComicTextLayout } from './comicTextLayout';
 import type { ComicBook } from './comicBookshelf';
 import { getPanelBoundingBox } from './comicGeometry';
 import {
@@ -75,14 +75,9 @@ const strokePanelFrame = (ctx: CanvasRenderingContext2D, panel: ComicPanel, page
   ctx.stroke();
 };
 
-// 竖排下需顺时针旋转 90° 的字符（括号、破折号、省略号、连接号与拉丁字母数字）
-const VERTICAL_ROTATED_CHAR_RE = /^[「」『』（）()［］[\]【】《》〈〉〔〕｛｝{}—―─…⋯～~–=＝_<>A-Za-z0-9-]$/;
-// 日/中文竖排位于字格右上角的顿号与句逗号
-const VERTICAL_TOP_RIGHT_PUNCT_RE = /^[、。，．]$/;
-
 const strokeAndFillText = (ctx: CanvasRenderingContext2D, text: string, x: number, y: number, fontSize: number, strokeColor?: string) => {
   if (strokeColor) {
-    ctx.lineWidth = Math.max(2, fontSize * 0.14);
+    ctx.lineWidth = comicTextStrokeWidth(fontSize);
     ctx.strokeStyle = strokeColor;
     ctx.lineJoin = 'round';
     ctx.strokeText(text, x, y);
@@ -92,7 +87,7 @@ const strokeAndFillText = (ctx: CanvasRenderingContext2D, text: string, x: numbe
 
 export const drawWrappedText = (
   ctx: CanvasRenderingContext2D,
-  text: string,
+  text: string | string[],
   cx: number,
   cy: number,
   maxWidth: number,
@@ -104,8 +99,10 @@ export const drawWrappedText = (
   bold = false,
   fontFamily?: ComicFontFamily,
 ) => {
-  const clean = text.trim();
-  if (!clean) return;
+  // 气泡与独立文字共用预览行列，避免导出时再次折行。
+  const prepared = Array.isArray(text);
+  const paragraphs = prepared ? text : text.trim().split('\n');
+  if (!paragraphs.some(line => line.trim())) return;
   const fontMeta = resolveComicFont(fontFamily);
   const weight = resolveComicTextWeight(fontMeta, bold);
   ctx.save();
@@ -115,56 +112,47 @@ export const drawWrappedText = (
   ctx.textBaseline = 'middle';
 
   if (writingMode === 'vertical') {
-    const colGap = fontSize * 1.22;
-    const charStep = fontSize * 1.05;
-    const maxCharsPerCol = Math.max(1, Math.floor(maxHeight / charStep));
-    const paragraphs = clean.split('\n');
-    const columns: string[][] = [];
-    for (const para of paragraphs) {
+    const maxCharsPerCol = Math.max(1, Math.floor(maxHeight / (fontSize * COMIC_VERTICAL_CHAR_STEP)));
+    const columns = prepared ? paragraphs : paragraphs.flatMap(para => {
       const chars = Array.from(para);
-      if (!chars.length) { columns.push([]); continue; }
-      for (let i = 0; i < chars.length; i += maxCharsPerCol) {
-        columns.push(chars.slice(i, i + maxCharsPerCol));
+      const parts: string[] = [];
+      if (!chars.length) return [''];
+      for (let i = 0; i < chars.length; i += maxCharsPerCol) parts.push(chars.slice(i, i + maxCharsPerCol).join(''));
+      return parts;
+    });
+    for (const glyph of comicVerticalGlyphs(columns, fontSize)) {
+      const { ch } = glyph;
+      const x = cx + glyph.x, y = cy + glyph.y;
+      if (glyph.rotate) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.PI / 2);
+        strokeAndFillText(ctx, ch, 0, 0, fontSize, strokeColor);
+        ctx.restore();
+        continue;
+      }
+      const metrics = !glyph.punct && typeof ctx.measureText === 'function' ? ctx.measureText(ch) : undefined;
+      const ascent = metrics?.actualBoundingBoxAscent;
+      const descent = metrics?.actualBoundingBoxDescent;
+      if (typeof ascent === 'number' && typeof descent === 'number' && Number.isFinite(ascent) && Number.isFinite(descent) && (ascent > 0 || descent > 0)) {
+        ctx.save();
+        ctx.textBaseline = 'alphabetic';
+        strokeAndFillText(ctx, ch, x, y + (ascent - descent) / 2, fontSize, strokeColor);
+        ctx.restore();
+      } else {
+        strokeAndFillText(ctx, ch, x, y, fontSize, strokeColor);
       }
     }
-    const totalW = Math.max(0, columns.length - 1) * colGap;
-    columns.forEach((col, colIdx) => {
-      // 日漫竖排从右往左排
-      const x = cx + totalW / 2 - colIdx * colGap;
-      const colH = Math.max(0, col.length - 1) * charStep;
-      col.forEach((ch, rowIdx) => {
-        const y = cy - colH / 2 + rowIdx * charStep;
-        if (VERTICAL_ROTATED_CHAR_RE.test(ch)) {
-          ctx.save();
-          ctx.translate(x, y);
-          ctx.rotate(Math.PI / 2);
-          strokeAndFillText(ctx, ch, 0, 0, fontSize, strokeColor);
-          ctx.restore();
-          return;
-        }
-        if (VERTICAL_TOP_RIGHT_PUNCT_RE.test(ch)) {
-          strokeAndFillText(ctx, ch, x + fontSize * 0.28, y - fontSize * 0.28, fontSize, strokeColor);
-          return;
-        }
-        const metrics = typeof ctx.measureText === 'function' ? ctx.measureText(ch) : undefined;
-        const ascent = metrics?.actualBoundingBoxAscent;
-        const descent = metrics?.actualBoundingBoxDescent;
-        if (typeof ascent === 'number' && typeof descent === 'number' && Number.isFinite(ascent) && Number.isFinite(descent) && (ascent > 0 || descent > 0)) {
-          ctx.save();
-          ctx.textBaseline = 'alphabetic';
-          strokeAndFillText(ctx, ch, x, y + (ascent - descent) / 2, fontSize, strokeColor);
-          ctx.restore();
-        } else {
-          strokeAndFillText(ctx, ch, x, y, fontSize, strokeColor);
-        }
-      });
-    });
     ctx.restore();
     return;
   }
 
   const lines: string[] = [];
-  for (const para of clean.split('\n')) {
+  for (const para of paragraphs) {
+    if (prepared) {
+      lines.push(para);
+      continue;
+    }
     let line = '';
     for (const ch of Array.from(para)) {
       const candidate = line + ch;
@@ -177,7 +165,7 @@ export const drawWrappedText = (
     }
     if (line || para === '') lines.push(line);
   }
-  const lineH = fontSize * 1.22;
+  const lineH = fontSize * COMIC_TEXT_LINE_STEP;
   const totalH = Math.max(0, lines.length - 1) * lineH;
   lines.forEach((line, idx) => {
     const y = cy - totalH / 2 + idx * lineH;
@@ -667,25 +655,19 @@ export const renderComicPageToBlob = async (
           }
 
           const textBox = resolveBubbleTextBox(bubble, cx, cy, rx, ry);
-          const fittedSize = computeAutoFitFontSize(
-            bubble.text,
-            bubble.fontSize,
-            textBox.width,
-            textBox.height,
-            bubble.writingMode,
-          );
+          const layout = resolveComicBubbleTextLayout(bubble, textBox);
           ctx.save();
           ctx.beginPath();
           ctx.rect(textBox.x, textBox.y, textBox.width, textBox.height);
           ctx.clip();
           drawWrappedText(
             ctx,
-            bubble.text,
+            layout.lines,
             textBox.cx,
             textBox.cy,
             textBox.width,
             textBox.height,
-            fittedSize,
+            layout.fontSize,
             bubble.writingMode,
             bubble.textColor,
             undefined,
@@ -701,9 +683,10 @@ export const renderComicPageToBlob = async (
 
       if (node.kind === 'text' && node.refId) {
         const item = textMap.get(node.refId);
-        if (item) {
+        if (typeof item?.text === 'string' && item.text.trim()) {
           const cx = item.x * page.width;
           const cy = item.y * page.height;
+          const layout = resolveComicTextLayout(item, page.width, page.height);
           ctx.save();
           if (item.rotation) {
             ctx.translate(cx, cy);
@@ -712,12 +695,12 @@ export const renderComicPageToBlob = async (
           }
           drawWrappedText(
             ctx,
-            item.text,
+            layout.lines,
             cx,
             cy,
-            page.width * 0.7,
-            page.height * 0.7,
-            item.fontSize,
+            layout.width,
+            layout.height,
+            layout.fontSize,
             item.writingMode,
             item.color,
             item.strokeColor || undefined,

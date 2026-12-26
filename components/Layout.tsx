@@ -136,6 +136,22 @@ const clampSidebarWidth = (value: number) => Math.min(SIDEBAR_MAX_WIDTH, Math.ma
 type MobileAgentDock = { side: 'left' | 'right'; y: number };
 type StoredMobileAgentDock = MobileAgentDock & { version?: number };
 const MOBILE_AGENT_DOCK_VERSION = 2;
+const ARTIST_INTRO_SEEN = 'nai_comic_assistant_intro_seen';
+
+const ComicArtistIcon = ({ intro }: { intro: boolean }) => (
+  <>
+    <svg viewBox="0 0 24 24" className="h-5 w-5 flex-none" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3H4.8A1.8 1.8 0 0 0 3 4.8v14.4A1.8 1.8 0 0 0 4.8 21h14.4a1.8 1.8 0 0 0 1.8-1.8V12M3 13l18-2M11 12.2V21" />
+      <path d="M18.2 1.3c.8 3.3 1.5 4 4.4 4.6-2.9.7-3.6 1.4-4.4 4.4-.6-3-1.5-3.7-4.4-4.4 2.9-.6 3.8-1.3 4.4-4.6Z" fill="currentColor" strokeWidth=".8" />
+    </svg>
+    {intro && (
+      <svg className="comic-artist-intro pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+        <rect x="1.5" y="1.5" rx="10" pathLength="100" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+      </svg>
+    )}
+  </>
+);
+
 // 实验室页（hideNav）底部右侧常驻生成 FAB（bottom ~16px + 48px 高），
 // 上限 0.78 保证悬浮球即使拖到最底也不会压住生成按钮；普通页上限 0.86 让出底部导航。
 const clampMobileAgentY = (value: number, hideNav: boolean) => Math.min(hideNav ? 0.78 : 0.86, Math.max(0.1, value));
@@ -182,6 +198,28 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
     return () => window.removeEventListener('keydown', escape, true);
   }, [showResources, hideNav, resourceMenuRef, requestResourcesClose]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('nai_sidebar_collapsed') === 'true');
+  const isComic = activeView === 'comic';
+  const assistantLabel = isComic ? t('漫画家助手') : t('创作助手');
+  const [showArtistIntro, setShowArtistIntro] = useState(false);
+  useEffect(() => {
+    if (!isComic) {
+      setShowArtistIntro(false);
+      return;
+    }
+    if (localStorage.getItem(ARTIST_INTRO_SEEN)) return;
+    // 首次到访才提示，已经展开助手时无需打断看稿。
+    localStorage.setItem(ARTIST_INTRO_SEEN, '1');
+    if (!document.documentElement.classList.contains('agent-panel-docked')) setShowArtistIntro(true);
+  }, [isComic]);
+  useEffect(() => {
+    if (!showArtistIntro) return;
+    const timer = window.setTimeout(() => setShowArtistIntro(false), 1650);
+    return () => window.clearTimeout(timer);
+  }, [showArtistIntro]);
+  const openAssistant = () => {
+    setShowArtistIntro(false);
+    onOpenAgent();
+  };
   const [externalBrowseExpanded, setExternalBrowseExpanded] = useState(() => localStorage.getItem('nai_sidebar_external_gallery_expanded') === 'true');
   const [showExternalBrowsePopover, setShowExternalBrowsePopover] = useState(false);
   const externalBrowseTriggerRef = useRef<HTMLButtonElement>(null);
@@ -417,7 +455,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
         localStorage.setItem('nai_mobile_agent_dock', JSON.stringify({ ...next, version: MOBILE_AGENT_DOCK_VERSION }));
       }
       setMobileAgentDrag(null);
-      if (!drag.moved && !cancelled) onOpenAgent();
+      if (!drag.moved && !cancelled) openAssistant();
     };
     const handleEnd = (endEvent: PointerEvent) => finishDrag(endEvent);
     const handleCancel = (cancelEvent: PointerEvent) => finishDrag(cancelEvent, true);
@@ -539,8 +577,24 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
           </div>)}
         </nav>
 
-        <div className="app-sidebar-nav flex flex-none flex-col gap-2 overflow-hidden border-t border-gray-200 px-2.5 py-2 dark:border-gray-800">
-          <button type="button" onMouseEnter={onPrefetchAgent} onFocus={onPrefetchAgent} onClick={onOpenAgent} title={sidebarCollapsed ? t("创作助手") : undefined} aria-label={t("创作助手")} className="app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden rounded-xl bg-indigo-700 pl-[14px] pr-3 text-white shadow-md shadow-indigo-500/15 outline-none transition-colors hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-400 dark:border dark:border-indigo-400/25 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:shadow-lg dark:shadow-indigo-950/40 dark:hover:from-indigo-500 dark:hover:to-violet-600"><Sparkles className="h-5 w-5 flex-none" /><span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 truncate whitespace-nowrap text-sm font-bold">{t("创作助手")}</span></button>
+        <div className="app-sidebar-nav relative flex flex-none flex-col gap-2 border-t border-gray-200 px-2.5 py-2 dark:border-gray-800">
+          <button
+            type="button"
+            onMouseEnter={onPrefetchAgent}
+            onFocus={onPrefetchAgent}
+            onClick={openAssistant}
+            title={sidebarCollapsed ? assistantLabel : undefined}
+            aria-label={assistantLabel}
+            className="relative app-sidebar-nav-item flex h-11 w-full items-center overflow-hidden rounded-xl bg-indigo-700 pl-[14px] pr-3 text-white shadow-md shadow-indigo-500/15 outline-none transition-colors hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-400 dark:border dark:border-indigo-400/25 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:shadow-lg dark:shadow-indigo-950/40 dark:hover:from-indigo-500 dark:hover:to-violet-600"
+          >
+            {isComic ? <ComicArtistIcon intro={showArtistIntro} /> : <Sparkles className="h-5 w-5 flex-none" />}
+            <span aria-hidden={sidebarCollapsed} className="app-sidebar-label ml-2.5 truncate whitespace-nowrap text-sm font-bold">{assistantLabel}</span>
+          </button>
+          {isComic && sidebarCollapsed && showArtistIntro && (
+            <span aria-hidden="true" className="pointer-events-none absolute left-full top-3 z-10 ml-1 whitespace-nowrap rounded-lg border border-gray-200 bg-white px-2.5 py-2 text-xs font-medium text-gray-800 shadow-md dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100">
+              {assistantLabel}
+            </span>
+          )}
           <div className="appearance-group overflow-hidden rounded-xl border border-gray-200 bg-gray-50/70 dark:border-gray-800/80 dark:bg-gray-900/80">
             {naiChannelMode !== 'per-use' && <>
               <AnlasBalanceBar collapsed={sidebarCollapsed} budget={anlasBudget} subscription={novelaiSubscription} />
@@ -566,15 +620,15 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
       {!showResources && !showSettings && <button
         type="button"
         onPointerDown={startMobileAgentDrag}
-        onClick={event => { if (event.detail === 0) onOpenAgent(); }}
-        aria-label={t("打开创作助手")}
-        title={t("创作助手（可拖动）")}
+        onClick={event => { if (event.detail === 0) openAssistant(); }}
+        aria-label={isComic ? t('打开漫画家助手') : t('打开创作助手')}
+        title={isComic ? t('漫画家助手（可拖动）') : t('创作助手（可拖动）')}
         style={mobileAgentDrag
           ? { left: mobileAgentDrag.left, right: 'auto', top: `${clampMobileAgentY(mobileAgentDrag.y, Boolean(hideNav)) * 100}dvh` }
           : { left: mobileAgentDock.side === 'left' ? 0 : 'auto', right: mobileAgentDock.side === 'right' ? 0 : 'auto', top: `${clampMobileAgentY(mobileAgentDock.y, Boolean(hideNav)) * 100}dvh` }}
         className={`fixed z-[950] flex h-11 w-11 touch-none select-none items-center justify-center border border-indigo-300/70 bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-950/20 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 dark:border-indigo-400/40 dark:from-indigo-600 dark:to-violet-700 md:hidden ${mobileAgentDrag ? 'cursor-grabbing rounded-xl transition-none' : `cursor-grab transition-all duration-200 hover:from-indigo-400 hover:to-violet-500 ${mobileAgentDock.side === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'}`} -translate-y-1/2`}
       >
-        <Sparkles className="h-4 w-4" aria-hidden="true" />
+        {isComic ? <ComicArtistIcon intro={showArtistIntro && !mobileAgentDrag} /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
       </button>}
 
       {!hideNav && <>

@@ -1,17 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronRight, ImagePlus, Square, UserRoundPlus, WandSparkles } from 'lucide-react';
+import { Check, ChevronRight, ImagePlus, Square, UserRoundPlus, WandSparkles } from 'lucide-react';
 import { t } from '../../services/i18n';
 import type { ComicBookCastMember, ComicBreakoutLayer } from '../../services/comic/comicTypes';
 import { CloseButton, InlineSpinner, ToolbarButton } from '../DesignSystem';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import { useMobileHistoryLayer } from '../MobileUI';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
-import { COMIC_CONTROL_PROPS, COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
+import { COMIC_ACTIVE_CONTROL_CLASS, COMIC_CONTROL_PROPS, COMIC_FIELD_LABEL_CLASS } from './ComicInspectorShared';
 
 type Subject = Pick<ComicBreakoutLayer, 'prompt' | 'negativePrompt'>;
 
 interface ComicBreakoutDialogProps {
   initial?: Subject;
+  panelNumber: number;
   cast: ComicBookCastMember[];
   busy: boolean;
   progress: string;
@@ -23,14 +24,20 @@ interface ComicBreakoutDialogProps {
 
 const inputClass = 'block w-full min-w-0 resize-y rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm leading-relaxed outline-none focus:border-[var(--nai-accent)] disabled:opacity-60 dark:border-gray-700 dark:bg-gray-950/60';
 
+// 按整组词匹配，避免把 catgirl 误作已含 cat。
+function containsCast(value: string, tags?: string) {
+  const normalize = (text: string) => text.trim().replace(/\s*,\s*/g, ',');
+  return !tags?.trim() || (',' + normalize(value) + ',').includes(',' + normalize(tags) + ',');
+}
+
 function prependCast(value: string, tags?: string) {
   const chunk = tags?.trim();
-  if (!chunk || value.includes(chunk)) return value;
+  if (!chunk || containsCast(value, chunk)) return value;
   return [chunk, value.trim()].filter(Boolean).join(', ');
 }
 
 export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
-  initial, cast, busy, progress, costLabel, onSubmit, onStop, onClose,
+  initial, panelNumber, cast, busy, progress, costLabel, onSubmit, onStop, onClose,
 }) => {
   const [prompt, setPrompt] = useState(initial?.prompt ?? '');
   const [negativePrompt, setNegativePrompt] = useState(initial?.negativePrompt ?? '');
@@ -42,6 +49,7 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
     onClose();
   }, 'comic-breakout');
   const title = initial ? t('重新生成破格前景') : t('添加破格前景');
+  const availableCast = cast.filter(member => member.prompt.trim());
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -68,30 +76,38 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
         <div className="flex items-center gap-2 px-4 pt-3">
           <ImagePlus className="h-4 w-4 text-indigo-500" aria-hidden="true" />
           <h2 className="min-w-0 flex-1 text-sm font-bold">{title}</h2>
+          {panelNumber > 0 && <span className={COMIC_FIELD_LABEL_CLASS}>{t('第 {0} 格', [panelNumber])}</span>}
           <CloseButton label={t('关闭')} size="sm" disabled={busy} onClick={requestClose} />
         </div>
         <div className="comic-scroll-area min-h-0 space-y-3 overflow-y-auto px-4 py-3">
-          {cast.some(member => member.prompt.trim()) && (
-            <div role="group" aria-label={t('本话角色')} className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto">
-              {cast.filter(member => member.prompt.trim()).map(member => (
-                <button
-                  key={member.id}
-                  type="button"
-                  {...COMIC_CONTROL_PROPS}
-                  data-control-size="compact"
-                  className="inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-lg border border-gray-200 px-2 text-xs hover:border-[var(--nai-accent)] dark:border-gray-700"
-                  disabled={busy}
-                  title={member.label}
-                  onClick={() => {
-                    setPrompt(current => prependCast(current, member.prompt));
-                    setNegativePrompt(current => prependCast(current, member.negativePrompt));
-                    promptRef.current?.focus();
-                  }}
-                >
-                  <UserRoundPlus className="h-3.5 w-3.5 shrink-0 text-indigo-500" aria-hidden="true" />
-                  <span className="truncate">{member.label}</span>
-                </button>
-              ))}
+          {availableCast.length > 0 && (
+            <div role="group" aria-label={t('本话角色')} className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto">
+              <span className={COMIC_FIELD_LABEL_CLASS}>{t('本话角色')}</span>
+              {availableCast.map(member => {
+                const included = containsCast(prompt, member.prompt) && containsCast(negativePrompt, member.negativePrompt);
+                const Icon = included ? Check : UserRoundPlus;
+                const label = member.label.trim() || t('未命名角色');
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    {...COMIC_CONTROL_PROPS}
+                    data-control-size="compact"
+                    data-active={included || undefined}
+                    className={`inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-lg border px-2 text-xs hover:border-[var(--nai-accent)] ${included ? COMIC_ACTIVE_CONTROL_CLASS : 'border-gray-200 dark:border-gray-700'}`}
+                    disabled={busy}
+                    title={label}
+                    onClick={() => {
+                      setPrompt(current => prependCast(current, member.prompt));
+                      setNegativePrompt(current => prependCast(current, member.negativePrompt));
+                      promptRef.current?.focus();
+                    }}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--nai-accent)]" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
           <textarea
@@ -127,7 +143,7 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
             )}
           </div>
         </div>
-        <div className="flex flex-none items-center justify-end gap-2 px-4 pb-4">
+        <div className="flex flex-none flex-wrap items-center justify-end gap-2 px-4 pb-4">
           {busy ? (
             <>
               <span role="status" className="flex min-w-0 flex-1 items-center gap-2 text-xs">

@@ -1356,6 +1356,26 @@ body,
 .app-sidebar { contain: layout style; }
 html[data-sidebar-transitioning='true'] .app-sidebar { will-change: width; }
 .app-sidebar-label { transition: opacity 150ms ease; }
+/* 漫画页首次提示仅描一圈，不常驻动效，也不改变按钮尺寸。 */
+.comic-artist-intro { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='reduced'], [data-motion='off']) .comic-artist-intro {
+    display: block;
+    color: color-mix(in srgb, currentColor 85%, var(--nai-accent));
+    filter: drop-shadow(0 0 4px currentColor);
+  }
+  .comic-artist-intro rect {
+    width: calc(100% - 3px);
+    height: calc(100% - 3px);
+    stroke-dasharray: 22 78;
+    animation: comic-artist-orbit 1.2s ease-in-out both;
+  }
+}
+@keyframes comic-artist-orbit {
+  from { opacity: 0; stroke-dashoffset: 22; }
+  18%, 74% { opacity: 1; }
+  to { opacity: 0; stroke-dashoffset: -78; }
+}
 .app-sidebar-group-label { max-height: 2em; transition: max-height 200ms ease, margin-bottom 200ms ease, opacity 150ms ease; }
 .app-sidebar-sources:not([hidden]) { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 200ms ease; }
 .app-sidebar[data-collapsed='true'] .app-sidebar-label { opacity: 0; pointer-events: none; }
@@ -1574,6 +1594,14 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
 .agent-panel-docked .workspace-container {
   container-name: workspace;
   container-type: inline-size;
+}
+
+/* 助手占用右侧操作区。保留属性页的输入和选中状态，关闭助手后原位继续。 */
+@container workspace (max-width: 1100px) {
+  .agent-panel-docked .comic-inspector-pane { display: none; }
+}
+@container workspace (max-width: 520px) {
+  .agent-panel-docked .comic-workspace-body > aside { display: none; }
 }
 
 @container workspace (max-width: 1240px) {

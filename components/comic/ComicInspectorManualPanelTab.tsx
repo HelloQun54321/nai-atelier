@@ -75,6 +75,8 @@ interface ComicInspectorManualPanelTabProps extends ComicPanelActionsProps {
   onDeletePanel: (panelId: string) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
   onRedrawPanel: (panelId: string, strength: number) => void;
+  redrawPreviewEvents?: React.DOMAttributes<HTMLButtonElement>;
+  onClearPreview: () => void;
   onUploadPageImage: (file: File) => void;
   onOpenPageHistoryPicker: () => void;
   onRestoreOriginalPageImage: () => void;
@@ -88,7 +90,7 @@ interface ComicInspectorManualPanelTabProps extends ComicPanelActionsProps {
 const ANCHOR_ADD_BUTTON_CLASS = 'inline-flex h-7 items-center gap-1 rounded-lg px-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40';
 const ANCHOR_ADD_BUTTON_IDLE_CLASS = 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800';
 
-/** 漫画工作台步骤 2B：手动逐格生图、格内定位锚点与单格样式（规格 §1.5–1.6）。 */
+/** 分镜描述、格内定位、画格样式与成稿后的局部重绘。 */
 export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTabProps> = ({
   draft,
   activePanel,
@@ -110,6 +112,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onDeletePanel,
   onBringPanelOrder,
   onRedrawPanel,
+  redrawPreviewEvents,
+  onClearPreview,
   onUploadPageImage,
   onOpenPageHistoryPicker,
   onRestoreOriginalPageImage,
@@ -136,6 +140,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const panelMenuBtnRef = useRef<HTMLButtonElement>(null);
   const promptMenuBtnRef = useRef<HTMLButtonElement>(null);
   const activePanelId = activePanel?.id;
+  const panelNumber = draft.panels.findIndex(panel => panel.id === activePanelId) + 1;
+  const redrawLabel = t('重绘第 {0} 格', [panelNumber]);
   const isAiFreeLayout = draft.aiPage?.layoutLockMode === 'txt2img';
 
   useEffect(() => {
@@ -241,7 +247,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {draft.panels.map((panel, index) => {
             const isActive = activePanel?.id === panel.id;
-            const hasLegacyPanelImage = !hasPageImage && Boolean(panel.image?.url);
             return (
               <button
                 key={panel.id}
@@ -259,9 +264,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 }`}
               >
                 <span>{index + 1}</span>
-                {hasLegacyPanelImage && (
-                  <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                )}
               </button>
             );
           })}
@@ -314,38 +316,12 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           }}
         />
       </div>
-      {activePanel && !activeBreakout && hasPageImage && (
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 border-b border-gray-200/60 px-3 py-1.5 text-xs dark:border-gray-800/60">
-          <label className="flex grow items-center gap-1.5 text-gray-600 dark:text-gray-300">
-            <span className="shrink-0">{t('强度')}</span>
-            <input
-              type="range"
-              aria-label={t('重绘强度')}
-              min={0}
-              max={1}
-              step={0.01}
-              value={redrawStrength}
-              disabled={generating}
-              onChange={event => setRedrawStrength(event.currentTarget.valueAsNumber)}
-              className="h-7 w-14 grow cursor-pointer accent-[var(--nai-accent)] disabled:opacity-50"
-            />
-            <span className="font-medium tabular-nums">{redrawStrength.toFixed(2)}</span>
-          </label>
-          <ToolbarButton
-            disabled={generating}
-            className="!px-2"
-            onClick={() => onRedrawPanel(activePanel.id, redrawStrength)}
-          >
-            <RefreshCw aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
-            <span>{t('重绘本格')}</span>
-          </ToolbarButton>
-        </div>
-      )}
       {pageImageMenuOpen && (
         <AnchoredToolbarPopover
           anchorRef={pageImageMenuBtnRef}
           title={t('整页底图')}
           width={200}
+          allowMobile
           compact
           onClose={() => setPageImageMenuOpen(false)}
         >
@@ -427,6 +403,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {indexBar}
         <ComicBreakoutControls
+          panelNumber={panelNumber}
           layer={activeBreakout}
           actions={breakoutActions}
           onBack={() => onSelect({ kind: 'panel', id: activePanel.id })}
@@ -464,44 +441,6 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             generating={generating}
           />
           {foregroundList}
-          {!hasPageImage && Boolean(activePanel.image?.url) && (
-            <div className="flex items-center gap-2 border-b border-gray-200/60 px-3.5 py-2 dark:border-gray-800/60">
-              <span className={`flex-none ${COMIC_FIELD_LABEL_CLASS}`}>{t('缩放')}</span>
-              <input
-                type="range"
-                aria-label={t('格内缩放')}
-                min={50}
-                max={400}
-                value={Math.round((activePanel.image?.scale || 1) * 100)}
-                onPointerDown={() => onBeginPanelSliderEdit?.()}
-                onFocus={() => onBeginPanelSliderEdit?.()}
-                onChange={e => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, scale: Number(e.target.value) / 100 } }) : p, false)}
-                onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
-                onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
-                className="min-w-0 flex-1 accent-[var(--nai-accent)]"
-              />
-              <span className="w-9 flex-none text-right font-mono text-micro tabular-nums text-gray-500">
-                {Math.round((activePanel.image?.scale || 1) * 100)}%
-              </span>
-              <button
-                type="button"
-                data-control-size="compact"
-                onClick={() => onUpdatePanel(activePanel.id, p => p.image ? ({ ...p, image: { ...p.image, offsetX: 0, offsetY: 0, scale: 1 } }) : p, true)}
-                className="inline-flex h-7 flex-none items-center rounded-md px-2 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-800 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-gray-200"
-              >
-                {t('重置')}
-              </button>
-              <button
-                type="button"
-                data-control-size="compact"
-                onClick={() => onUpdatePanel(activePanel.id, p => ({ ...p, image: undefined }), true)}
-                className="inline-flex h-7 flex-none items-center rounded-md px-2 text-meta font-medium text-gray-500 transition-colors hover:bg-gray-100 hover:text-red-600 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-red-400"
-              >
-                {t('清图')}
-              </button>
-            </div>
-          )}
-
           {/* 画面（不折叠） */}
         <ComicInspectorSection
           title={t('画面')}
@@ -544,6 +483,34 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             onChange={val => onUpdatePanel(activePanel.id, p => ({ ...p, prompt: val }), false)}
             placeholder={t('close-up, rain outside window, looking surprised...')}
           />
+          {hasPageImage && (
+            <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+              <label className="flex grow items-center gap-1.5 text-gray-600 dark:text-gray-300">
+                <span className="shrink-0">{t('强度')}</span>
+                <input
+                  type="range"
+                  aria-label={t('重绘强度')}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={redrawStrength}
+                  disabled={generating}
+                  onChange={event => setRedrawStrength(event.currentTarget.valueAsNumber)}
+                  className="h-7 w-14 grow cursor-pointer accent-[var(--nai-accent)] disabled:opacity-50"
+                />
+                <span className="font-medium tabular-nums">{redrawStrength.toFixed(2)}</span>
+              </label>
+              <ToolbarButton
+                {...redrawPreviewEvents}
+                disabled={generating}
+                className="!px-2"
+                onClick={() => onRedrawPanel(activePanel.id, redrawStrength)}
+              >
+                <RefreshCw aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
+                <span>{redrawLabel}</span>
+              </ToolbarButton>
+            </div>
+          )}
         </ComicInspectorSection>
 
         {/* 负面词（统一折叠，默认收起） */}
@@ -857,12 +824,14 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           anchorRef={panelMenuBtnRef}
           title={t('分镜格操作')}
           width={264}
+          allowMobile
           compact
-          onClose={() => setPanelMenuOpen(false)}
+          onClose={() => { onClearPreview(); setPanelMenuOpen(false); }}
         >
           {hasPageImage && (
             <button
               type="button"
+              {...redrawPreviewEvents}
               className={TOOLBAR_MENU_CLASS}
               disabled={generating}
               onClick={() => {
@@ -871,7 +840,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               }}
             >
               <RefreshCw aria-hidden="true" />
-              <span>{t('重绘本格')}</span>
+              <span>{redrawLabel}</span>
             </button>
           )}
           {onTogglePanelOverlay && (
@@ -1000,6 +969,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           anchorRef={promptMenuBtnRef}
           title={t('画面操作')}
           width={180}
+          allowMobile
           compact
           onClose={() => setPromptMenuOpen(false)}
         >

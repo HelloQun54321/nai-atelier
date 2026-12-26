@@ -1,4 +1,208 @@
 {
+  "细化这格": [
+    "細化這格",
+    "Refine panel",
+    "このコマを詰める",
+    "이 컷 다듬기"
+  ],
+  "请细化第{0}格的景别、动作和表情，保留其他画格。": [
+    "請細化第{0}格的景別、動作和表情，保留其他畫格。",
+    "Refine the framing, actions, and expressions in panel {0}. Leave the other panels unchanged.",
+    "他のコマはそのままに、{0}コマ目の画角、動き、表情を具体化してください。",
+    "다른 컷은 그대로 두고 {0}번째 컷의 구도와 동작, 표정을 구체화해 주세요."
+  ],
+  "调整站位": [
+    "調整站位",
+    "Adjust positions",
+    "立ち位置を調整",
+    "위치 조정"
+  ],
+  "请调整第{0}格里人物的站位和视线，让动作关系更清楚。": [
+    "請調整第{0}格裡人物的站位和視線，讓動作關係更清楚。",
+    "Adjust the positions and gaze of the characters in panel {0} so their interaction reads clearly.",
+    "{0}コマ目の人物の立ち位置と視線を調整し、動きの関係が伝わるようにしてください。",
+    "{0}번째 컷에 등장하는 인물들의 위치와 시선을 조정해 동작의 관계가 잘 보이게 해 주세요."
+  ],
+  "为这格写对白": [
+    "為這格寫對白",
+    "Write panel dialogue",
+    "このコマのセリフ",
+    "이 컷 대사 쓰기"
+  ],
+  "请结合前后分镜，为第{0}格写简短的对白，标明说话人。": [
+    "請結合前後分鏡，為第{0}格寫簡短的對白，標明說話人。",
+    "Write brief dialogue for panel {0} that fits the surrounding panels. Identify each speaker.",
+    "前後のコマに合わせて、{0}コマ目の短いセリフを話者が分かるように書いてください。",
+    "앞뒤 컷에 어울리게 {0}번째 컷의 짧은 대사를 쓰고 화자를 표시해 주세요."
+  ],
+  "检查本页": [
+    "檢查本頁",
+    "Review page",
+    "ページを確認",
+    "이 페이지 검토"
+  ],
+  "请检查本页的阅读顺序、人物连贯性和对白，列出需要调整的地方。": [
+    "請檢查本頁的閱讀順序、人物連貫性和對白，列出需要調整的地方。",
+    "Review the reading order, character continuity, and dialogue on this page. List any changes needed.",
+    "このページの読む順番、人物の一貫性、セリフを確認し、調整が必要な点を挙げてください。",
+    "이 페이지의 읽는 순서와 인물의 일관성, 대사를 검토해 수정할 부분을 알려 주세요."
+  ],
+  "润色对白": [
+    "潤色對白",
+    "Polish dialogue",
+    "セリフを推敲",
+    "대사 다듬기"
+  ],
+  "请按角色口吻润色本页对白，保留原意，尽量精简。": [
+    "請按角色口吻潤色本頁對白，保留原意，盡量精簡。",
+    "Polish this page’s dialogue in each character’s voice. Preserve the meaning and keep it concise.",
+    "意味を保ちながら、各キャラクターの口調に合わせてこのページのセリフを簡潔に整えてください。",
+    "이 페이지의 대사를 캐릭터별 말투에 맞게 다듬어 주세요. 원래 뜻을 살리고 최대한 간결하게 써 주세요."
+  ],
+  "续画下一页": [
+    "續畫下一頁",
+    "Plan the next page",
+    "次のページへ",
+    "다음 페이지 구성"
+  ],
+  "请接着本页剧情设计下一页分镜，保持人物和场景连贯。": [
+    "請接著本頁劇情設計下一頁分鏡，保持人物和場景連貫。",
+    "Continue the story with a panel plan for the next page, keeping the characters and setting consistent.",
+    "人物や場面のつながりを保って、このページの続きとなる次のページのコマ割りを考えてください。",
+    "인물과 장면이 자연스럽게 이어지도록 이 페이지 다음에 올 내용을 컷별로 구성해 주세요."
+  ],
+  "检查分镜": [
+    "檢查分鏡",
+    "Review storyboard",
+    "コマ割りを確認",
+    "콘티 검토"
+  ],
+  "请检查本页分镜的节奏和衔接，指出跳跃或重复的画面。": [
+    "請檢查本頁分鏡的節奏和銜接，指出跳躍或重複的畫面。",
+    "Review the pacing and transitions on this page. Flag abrupt jumps or repetitive panels.",
+    "このページのテンポとコマのつながりを確認し、飛躍や重複がある場面を指摘してください。",
+    "이 페이지의 전개 속도와 컷 사이의 연결을 검토해 갑작스럽거나 반복되는 장면을 짚어 주세요."
+  ],
+  "细化镜头": [
+    "細化鏡頭",
+    "Refine shots",
+    "構図を詰める",
+    "구도 다듬기"
+  ],
+  "请沿用已有分镜，逐格补充景别、视角和人物动作。": [
+    "請沿用已有分鏡，逐格補充景別、視角和人物動作。",
+    "Keep the current storyboard and specify the framing, camera angle, and character actions in each panel.",
+    "今のコマ割りを保ち、各コマに画角、視点、人物の動きを加えてください。",
+    "기존 콘티를 유지하면서 각 컷의 구도와 시점, 인물 동작을 구체화해 주세요."
+  ],
+  "编写对白": [
+    "編寫對白",
+    "Write dialogue",
+    "セリフを書く",
+    "대사 쓰기"
+  ],
+  "请按本页分镜编写简短对白，逐格标明说话人。": [
+    "請按本頁分鏡編寫簡短對白，逐格標明說話人。",
+    "Write short dialogue to fit this page’s storyboard. Indicate who speaks in each panel.",
+    "このページのコマ割りに合わせて短いセリフを書き、各コマの話者を示してください。",
+    "이 페이지 콘티에 맞는 짧은 대사를 쓰고 각 컷의 화자를 표시해 주세요."
+  ],
+  "沿用画框编排": [
+    "沿用畫框編排",
+    "Use existing panels",
+    "今のコマ枠を使う",
+    "기존 컷에 맞추기"
+  ],
+  "请保留本页画框的数量和位置，按阅读顺序编排剧情。": [
+    "請保留本頁畫框的數量和位置，按閱讀順序編排劇情。",
+    "Keep the number and positions of the panels on this page. Arrange the story in reading order.",
+    "このページのコマ数と配置を保ち、読む順番に沿って物語を組み立ててください。",
+    "이 페이지의 컷 수와 위치를 유지하고 읽는 순서에 맞춰 이야기를 배치해 주세요."
+  ],
+  "安排人物": [
+    "安排人物",
+    "Place characters",
+    "人物を配置",
+    "인물 배치"
+  ],
+  "请按现有画框安排出场人物，逐格说明站位、动作和表情。": [
+    "請按現有畫框安排出場人物，逐格說明站位、動作和表情。",
+    "Place the cast in the existing frames. Describe each character’s position, actions, and expression in each panel.",
+    "既存のコマ枠に人物を配置し、コマごとに立ち位置、動き、表情を説明してください。",
+    "기존 컷에 등장인물을 배치하고 각 컷의 위치와 동작, 표정을 설명해 주세요."
+  ],
+  "帮我构思": [
+    "幫我構思",
+    "Brainstorm ideas",
+    "アイデアを出す",
+    "아이디어 구상"
+  ],
+  "请为这部漫画构思三个不同的开场，各写一句故事梗概。": [
+    "請為這部漫畫構思三個不同的開場，各寫一句故事梗概。",
+    "Suggest three different openings for this comic. Summarize each in one sentence.",
+    "この漫画の異なる導入を3案考えて、それぞれのあらすじを一文で書いてください。",
+    "이 만화에 어울리는 서로 다른 도입부 세 가지를 구상하고 각각 한 문장으로 요약해 주세요."
+  ],
+  "按剧情分镜": [
+    "按劇情分鏡",
+    "Storyboard a story",
+    "物語からコマ割り",
+    "줄거리로 콘티 짜기"
+  ],
+  "请把下面的剧情拆成本页分镜，逐格安排画面和对白。": [
+    "請把下面的劇情拆成本頁分鏡，逐格安排畫面和對白。",
+    "Break the following story into panels for this page. Plan the visuals and dialogue for each panel.",
+    "以下の物語をこのページのコマに分け、コマごとに絵とセリフを考えてください。",
+    "아래 줄거리를 이 페이지의 컷으로 나누고 각 컷의 장면과 대사를 구성해 주세요."
+  ],
+  "设计角色": [
+    "設計角色",
+    "Design characters",
+    "キャラを作る",
+    "캐릭터 설정"
+  ],
+  "请为这部漫画设计主要角色，写出外貌特征、性格和说话习惯。": [
+    "請為這部漫畫設計主要角色，寫出外貌特徵、性格和說話習慣。",
+    "Design the main characters for this comic. Describe their appearance, personalities, and speech patterns.",
+    "この漫画の主要キャラクターを考え、外見の特徴、性格、話し方を書いてください。",
+    "이 만화의 주요 캐릭터를 만들고 외모의 특징과 성격, 말투를 정리해 주세요."
+  ],
+  "文字溢出": [
+    "文字溢出",
+    "Text does not fit",
+    "文字が収まりません",
+    "글자가 영역을 벗어남"
+  ],
+  "漫画家助手": [
+    "漫畫家助手",
+    "Comic assistant",
+    "漫画アシスタント",
+    "만화 도우미"
+  ],
+  "打开漫画家助手": [
+    "開啟漫畫家助手",
+    "Open comic assistant",
+    "漫画アシスタントを開く",
+    "만화 도우미 열기"
+  ],
+  "漫画家助手（可拖动）": [
+    "漫畫家助手（可拖曳）",
+    "Comic assistant (draggable)",
+    "漫画アシスタント（ドラッグ可能）",
+    "만화 도우미 (드래그 가능)"
+  ],
+  "重绘第 {0} 格": [
+    "重繪第 {0} 格",
+    "Redraw panel {0}",
+    "{0}コマ目を再描画",
+    "{0}번째 컷 다시 그리기"
+  ],
+  "底图已更换，请重新操作": [
+    "底圖已更換，請重新操作",
+    "The page image changed. Please try again.",
+    "下絵が変更されました。もう一度お試しください。",
+    "바탕 이미지가 바뀌었습니다. 다시 시도해 주세요."
+  ],
   "画师来自法典条目配方": [
     "畫師來自法典條目配方",
     "Artists from the Codex entry recipe",

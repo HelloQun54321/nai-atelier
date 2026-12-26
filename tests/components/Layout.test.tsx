@@ -18,6 +18,22 @@ const createProps = (activeView = 'list') => ({
 const renderLayout = (activeView = 'list') => render(<div className="agent-stage"><Layout {...createProps(activeView)} /></div>);
 const getSidebar = (container: HTMLElement) => container.querySelector('.app-sidebar') as HTMLElement;
 
+it('漫画页的桌面与手机入口同时变更身份，切页不自动打开助手', () => {
+  localStorage.setItem('nai_sidebar_collapsed', 'true');
+  const props = createProps('comic');
+  const { rerender } = render(<Layout {...props} />);
+  expect(props.onOpenAgent).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '漫画家助手' }).title).toBe('漫画家助手');
+  fireEvent.click(screen.getByRole('button', { name: '打开漫画家助手' }));
+  expect(props.onOpenAgent).toHaveBeenCalledTimes(1);
+  rerender(<Layout {...props} currentView="playground" activeView="playground" />);
+  expect(screen.getByRole('button', { name: '创作助手' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '打开创作助手' })).toBeTruthy();
+  rerender(<Layout {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: '漫画家助手' }));
+  expect(props.onOpenAgent).toHaveBeenCalledTimes(2);
+});
+
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal('innerWidth', 1024);

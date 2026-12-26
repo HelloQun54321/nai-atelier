@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, WandSparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
@@ -70,11 +70,11 @@ interface ComicInspectorProps extends ComicPanelActionsProps {
   onCommitPanelSliderEdit?: (panelId: string) => void;
   onGeneratePage: () => void;
   onRedrawPanel: (panelId: string, strength: number) => void;
+  onGenerationPreview?: (target: 'page' | { panelId: string } | null) => void;
   onUploadPageImage: (file: File) => void;
   onSelectPageHistoryImage: (item: LocalGenItem) => void;
   onRestoreOriginalPageImage: () => void;
   onClearPageImage: () => void;
-  pageHistoryRequestToken?: number;
   onCancelGeneration: () => void;
   onUpdateBubble: (id: string, updater: (item: ComicBubbleItem) => ComicBubbleItem, commit?: boolean) => void;
   onDuplicateBubble?: (id: string) => void;
@@ -141,11 +141,11 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onCommitPanelSliderEdit,
   onGeneratePage,
   onRedrawPanel,
+  onGenerationPreview,
   onUploadPageImage,
   onSelectPageHistoryImage,
   onRestoreOriginalPageImage,
   onClearPageImage,
-  pageHistoryRequestToken,
   onCancelGeneration,
   onUpdateBubble,
   onDuplicateBubble,
@@ -192,12 +192,6 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
     () => (notify ? { notify } : undefined),
     [notify],
   );
-
-  useEffect(() => {
-    if (pageHistoryRequestToken && pageHistoryRequestToken > 0) {
-      setHistoryPickerOpen(true);
-    }
-  }, [pageHistoryRequestToken]);
 
   // 画风页折叠状态常驻于此，仅存组件内存，切换页签不丢失
   const [stylePositiveOpenOverride, setStylePositiveOpenOverride] = useState<boolean | null>(null);
@@ -283,19 +277,56 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   const pageZoneHardExceeded = pagePlan.overallLevel === 'hard-exceeded';
   const generating = Boolean(generatingMode);
   const missingFrames = draft.aiPage.layoutLockMode !== 'txt2img' && pagePlan.totalPanels === 0;
+  const editingBreakout = selection?.kind === 'breakout';
   const regenerateBreakout = selectedBreakout && selectedPanel && breakoutActions
     ? () => breakoutActions.onRegenerateBreakout(selectedBreakout)
     : undefined;
-  const generateDisabled = generating || (!regenerateBreakout && (!canGenerate || pageZoneHardExceeded || missingFrames));
-  const primaryLabel = regenerateBreakout ? t('重新生成破格前景') : hasPageImage ? t('重新生成整页') : t('生成整页');
-  const PrimaryIcon = regenerateBreakout ? RefreshCw : WandSparkles;
-  const primaryCost = regenerateBreakout ? breakoutCost : estimatedCost;
+  // 撤销或删除画格后，失去所属格的前景不能回退成整页生成。
+  const generateDisabled = generating || (editingBreakout ? !regenerateBreakout : !canGenerate || pageZoneHardExceeded || missingFrames);
+  const primaryLabel = editingBreakout ? t('重新生成破格前景') : hasPageImage ? t('重新生成整页') : t('生成整页');
+  const PrimaryIcon = editingBreakout ? RefreshCw : WandSparkles;
+  const primaryCost = editingBreakout ? breakoutCost : estimatedCost;
   const generateProgressText = generationStageText || t('生成中…');
   const generateDisabledReason = missingFrames
     ? t('当前页面还没有分镜格')
     : pageZoneHardExceeded
     ? t('分镜或定位点过多（超过 24 槽上限），请先减少定位点')
     : (canGenerate ? undefined : t('请先填写全页画风或分镜描述'));
+
+  // 只清理当前按钮发起的预览，避免鼠标移入另一按钮后被原按钮的失焦事件打断。
+  const previewButton = useRef<HTMLButtonElement | null>(null);
+  const clearPreview = useCallback(() => {
+    if (!previewButton.current) return;
+    previewButton.current = null;
+    onGenerationPreview?.(null);
+  }, [onGenerationPreview]);
+  useEffect(() => {
+    window.addEventListener('blur', clearPreview);
+    return () => {
+      window.removeEventListener('blur', clearPreview);
+      clearPreview();
+    };
+  }, [clearPreview, draft.id, activeTab, activePanel?.id, selection?.kind, selection?.id, generating, hasPageImage, generateDisabled]);
+
+  const previewEvents = (target: 'page' | { panelId: string }): React.DOMAttributes<HTMLButtonElement> => {
+    if (!onGenerationPreview || editingBreakout || generating) return {};
+    const show = ({ currentTarget }: React.SyntheticEvent<HTMLButtonElement>) => {
+      if (currentTarget.disabled || previewButton.current === currentTarget) return;
+      previewButton.current = currentTarget;
+      onGenerationPreview(target);
+    };
+    const hide = ({ currentTarget }: React.SyntheticEvent<HTMLButtonElement>) => {
+      if (previewButton.current === currentTarget) clearPreview();
+    };
+    return {
+      onMouseEnter: show, onMouseLeave: hide,
+      onFocus: show, onBlur: hide,
+      onPointerEnter: event => { if (event.pointerType !== 'touch') show(event); },
+      onPointerDown: show, onPointerUp: hide, onPointerCancel: hide, onPointerLeave: hide,
+      onKeyDown: event => { if (event.key === 'Escape') hide(event); },
+      onClickCapture: hide,
+    };
+  };
 
   return (
     <aside className="comic-inspector appearance-panel flex h-full w-full flex-col overflow-hidden border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900">
@@ -360,6 +391,8 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onDeletePanel={onDeletePanel}
             onBringPanelOrder={onBringPanelOrder}
             onRedrawPanel={onRedrawPanel}
+            redrawPreviewEvents={activePanel && hasPageImage ? previewEvents({ panelId: activePanel.id }) : undefined}
+            onClearPreview={clearPreview}
             onUploadPageImage={onUploadPageImage}
             onOpenPageHistoryPicker={() => setHistoryPickerOpen(true)}
             onRestoreOriginalPageImage={onRestoreOriginalPageImage}
@@ -421,10 +454,11 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
         generating={generating}
         progressText={generateProgressText}
         disabled={generateDisabled}
-        onPrimary={regenerateBreakout ?? onGeneratePage}
+        onPrimary={editingBreakout ? regenerateBreakout : onGeneratePage}
+        previewEvents={previewEvents('page')}
         onStop={onCancelGeneration}
-        warningText={regenerateBreakout ? undefined : generateDisabledReason}
-        showWarningText={!regenerateBreakout && pageZoneHardExceeded}
+        warningText={editingBreakout ? undefined : generateDisabledReason}
+        showWarningText={!editingBreakout && pageZoneHardExceeded}
       />
 
       <HistoryImagePicker
