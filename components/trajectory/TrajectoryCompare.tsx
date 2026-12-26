@@ -13,10 +13,11 @@ interface CompareProps {
   items: LocalGenItem[];
   onClose: () => void;
   onContinue?: (item: LocalGenItem) => void;
+  onViewTrajectory?: (item: LocalGenItem) => void;
   busy?: boolean;
 }
 
-export default function TrajectoryCompare({ items, onClose, onContinue, busy }: CompareProps) {
+export default function TrajectoryCompare({ items, onClose, onContinue, onViewTrajectory, busy }: CompareProps) {
   const language = useLanguage();
   const dialog = useModalA11y<HTMLDivElement>(true);
   const pendingItem = React.useRef<LocalGenItem | null>(null);
@@ -24,7 +25,7 @@ export default function TrajectoryCompare({ items, onClose, onContinue, busy }: 
     const item = pendingItem.current;
     pendingItem.current = null;
     onClose();
-    if (item) onContinue?.(item);
+    if (item) (onContinue ?? onViewTrajectory)?.(item);
   }, 'trajectory-compare');
   const [mode, setMode] = useState<'pair' | 'swipe' | 'hold'>('pair');
   const [held, setHeld] = useState(false);
@@ -96,8 +97,10 @@ export default function TrajectoryCompare({ items, onClose, onContinue, busy }: 
           <div className="trajectory-compare-actions">
             {items.map((item, i) => <div key={item.id} data-active={mode === 'hold' && i === Number(held)}>
               <b>{i ? 'B' : 'A'}</b>
-              {onContinue && <button type="button" disabled={busy} onClick={() => { pendingItem.current = item; close(); }}
-                aria-label={t('从 {0} 继续', [i ? 'B' : 'A'])}><GitBranch />{t('继续')}</button>}
+              {(onContinue || onViewTrajectory) && <button type="button" disabled={busy} onClick={() => { pendingItem.current = item; close(); }}
+                aria-label={t(onContinue ? '从 {0} 继续' : '查看 {0} 的创作轨迹', [i ? 'B' : 'A'])}>
+                <GitBranch />{t(onContinue ? '继续' : '轨迹')}
+              </button>}
             </div>)}
           </div>
         </section>

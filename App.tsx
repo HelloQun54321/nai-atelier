@@ -60,7 +60,7 @@ import {
   ThemeMode,
 } from './services/appearancePreferences';
 import { readSafeModeStartupPreference } from './services/safeModePreferences';
-import { PromptChain, User, Inspiration, ChainType, NAIParams } from './types';
+import { PromptChain, User, Inspiration, ChainType, NAIParams, LocalGenItem } from './types';
 import { applyContentRollToParams, undoContentRollApply, type ContentRollApplyPlan, type ContentRollEntryTarget } from './services/contentRollApply';
 import { contentRead, contentSnapshotOf } from './services/contentRoll';
 import { prepareCollectedPrompt } from './services/collectedPrompt';
@@ -364,6 +364,8 @@ const App = () => {
   const [playgroundChains, setPlaygroundChains] = useState<Record<string, PromptChain>>({});
   const playgroundChain = playgroundChains[activePlaygroundId] || playgroundChains[DEFAULT_PLAYGROUND_ID] || null;
   const [playgroundImportTokens, setPlaygroundImportTokens] = useState<Record<string, number>>({});
+  const [trajectoryEntry, setTrajectoryEntry] = useState<LocalGenItem>();
+  const acknowledgeTrajectory = useCallback(() => setTrajectoryEntry(undefined), []);
   const [playgroundAgentOpenTokens, setPlaygroundAgentOpenTokens] = useState<Record<string, number>>({});
   const [editorAgentOpenToken, setEditorAgentOpenToken] = useState(0);
 
@@ -2042,6 +2044,8 @@ const App = () => {
       setIsDirty={noopSetIsDirty}
       notify={notify}
       externalImportToken={playgroundImportTokens[draftId] || 0}
+      trajectoryEntry={isActiveDraft ? trajectoryEntry : undefined}
+      onTrajectoryOpened={acknowledgeTrajectory}
       sectionsRevision={draftId === activePlaygroundId ? contentRollRevision : 0}
       onContentRollForRole={handleContentRollForRole}
       onContentRollForGlobal={handleContentRollForGlobal}
@@ -2332,7 +2336,11 @@ const App = () => {
           onOpenRoll={() => void handleNavigate('roll')}
         />;
       case 'history':
-        return <GenHistory currentUser={currentUser} chains={chains} notify={notify} initialQuery={historyEntry} onOpenFootprint={() => void handleNavigate('footprint')} onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })} onRefreshInspiration={() => loadInspirations(true)} />;
+        return <GenHistory currentUser={currentUser} chains={chains} notify={notify} initialQuery={historyEntry}
+          onOpenFootprint={() => void handleNavigate('footprint')}
+          onNavigateToPlayground={() => handleNavigate('playground', undefined, { externalImport: true })}
+          onViewTrajectory={item => { setTrajectoryEntry(item); void handleNavigate('playground'); }}
+          onRefreshInspiration={() => loadInspirations(true)} />;
       case 'roll':
         return <StyleRollPage active={view === 'roll'} chains={chains} notify={notify}
           continuousGenerationEnabled

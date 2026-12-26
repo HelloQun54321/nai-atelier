@@ -106,6 +106,9 @@ interface ChainEditorProps {
     saveRef?: React.Ref<ChainEditorSaveHandle>;
     notify: (msg: string, type?: 'success' | 'error') => void;
     externalImportToken?: number;
+    /** 从历史定位版本只影响画布，禁止复用导入草稿的通道。 */
+    trajectoryEntry?: LocalGenItem;
+    onTrajectoryOpened?: () => void;
   /** 外部页面（一键 Roll）写入 params 后的版本号：变化时重新同步编辑区，避免旧草稿盖住新内容 */
   sectionsRevision?: number;
   /** 实验室随机搭配：全局入口填全局分类，角色入口固定当前角色 */
@@ -132,7 +135,7 @@ interface ChainEditorProps {
     onOpenComic?: () => void;
 }
 
-const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
+const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, trajectoryEntry, onTrajectoryOpened, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
   useLanguage();
     const isPlayground = isPlaygroundChainId(chain.id);
     const isExtraPlaygroundDraft = isPlayground && chain.id !== 'playground';
@@ -4468,7 +4471,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         const entryChanged = prevLabEntryKeyRef.current !== entryKey;
         prevLabActiveRef.current = true;
         prevLabEntryKeyRef.current = entryKey;
-        if (!becameActive && !entryChanged) return;
+        if (trajectoryEntry || (!becameActive && !entryChanged)) return;
         if (!getLabAutoProofreadOnEnter() && !getLabAutoTranslateOnEnter()) return;
         let cancelled = false;
         const timer = window.setTimeout(() => {
@@ -4525,6 +4528,11 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             return true;
         },
     });
+    useEffect(() => {
+        if (!labActive || !isPlayground || !trajectoryEntry) return;
+        trajectoryView.show(trajectoryEntry);
+        onTrajectoryOpened?.();
+    }, [labActive, isPlayground, trajectoryEntry, onTrajectoryOpened, trajectoryView.show]);
     const showTrajectory = isPlayground && trajectoryView.open;
     trajectoryOpenRef.current = showTrajectory;
     return (

@@ -14,7 +14,7 @@ import { ImageActivityContext, SmartImage } from './SmartImage';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { AlertTriangle, CalendarDays, Clock3, Download, FlaskConical, Footprints, Heart, HeartOff, Layers, ListChecks, LoaderCircle, Maximize2, MoreVertical, Trash2 } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Clock3, Download, FlaskConical, Footprints, GitFork, Heart, HeartOff, Images, Layers, ListChecks, LoaderCircle, Maximize2, MoreVertical, Trash2 } from 'lucide-react';
 import { CloseButton, EmptyState, IconButton, InlineSpinner, PageSpinner, ToolbarButton, ToolbarSearch, ToolbarSelect, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { buildMediaUrl, canUseMediaGateway } from '../services/mobileImageCache';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
@@ -51,11 +51,14 @@ import { HistoryExportDialog } from './HistoryExportDialog';
 import { SelectionActionMenu } from './SelectionActionMenu';
 import { HistoryLinkChainDialog } from './HistoryLinkChainDialog';
 
+const TrajectoryCompare = React.lazy(() => import('./trajectory/TrajectoryCompare'));
+
 interface GenHistoryProps {
     currentUser: User;
     chains: PromptChain[];
     notify: NotifyFn;
     onNavigateToPlayground?: () => void;
+    onViewTrajectory?: (item: LocalGenItem) => void;
     onRefreshInspiration?: () => void;
     /** 由创作足迹页带入的筛选；token 变化时应用一次，不覆盖用户后续手动筛选。 */
     initialQuery?: { query: HistoryBrowseQuery; token: number } | null;
@@ -431,7 +434,7 @@ const HistoryGroupSection: React.FC<{
     );
 };
 
-export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNavigateToPlayground, onRefreshInspiration, initialQuery, onOpenFootprint }) => {
+export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNavigateToPlayground, onViewTrajectory, onRefreshInspiration, initialQuery, onOpenFootprint }) => {
   const language = useLanguage();
     const confirmAction = useConfirmDialog();
     const [upscalingId, setUpscalingId] = useState<string | null>(null);
@@ -452,8 +455,11 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     const navigationBusyRef = useRef(false);
     const [isNavigating, setIsNavigating] = useState(false);
     const [detailsOpen, setDetailsOpen] = useState(() => window.innerWidth >= 768);
+    const trajectoryTarget = useRef<LocalGenItem | null>(null);
     const requestCloseLightbox = useMobileHistoryLayer(Boolean(lightbox), () => {
         lightboxRef.current = null; navigationRequestRef.current++; setLightbox(null);
+        if (trajectoryTarget.current) onViewTrajectory?.(trajectoryTarget.current);
+        trajectoryTarget.current = null;
     }, 'history-detail');
     const closeLightbox = () => {
         lightboxRef.current = null; navigationRequestRef.current++; requestCloseLightbox();
@@ -478,6 +484,33 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     const viewActive = useContext(ImageActivityContext);
     const viewActiveRef = useRef(viewActive);
     viewActiveRef.current = viewActive;
+    const [comparison, setComparison] = useState<LocalGenItem[]>([]);
+    const [loadingComparison, setLoadingComparison] = useState(false);
+    const comparisonRequest = useRef(0);
+    useEffect(() => {
+        setComparison([]);
+        setLoadingComparison(false);
+        return () => { comparisonRequest.current++; };
+    }, [selectedIds, selectionMode, viewActive]);
+    const compareSelected = async () => {
+        if (selectedIds.size !== 2 || loadingComparison) return;
+        const request = ++comparisonRequest.current;
+        try {
+            setLoadingComparison(true);
+            // 用点击顺序确定 A/B，跨页选择也要核对两张图片仍在使用中的历史内。
+            const pair = await localHistory.getItemsByIds([...selectedIds]);
+            if (request !== comparisonRequest.current || !viewActiveRef.current) return;
+            if (pair.length !== 2) {
+                notify(t('部分历史未能载入'), 'error');
+                return;
+            }
+            setComparison(pair);
+        } catch {
+            if (request === comparisonRequest.current) notify(t('部分历史未能载入'), 'error');
+        } finally {
+            if (request === comparisonRequest.current) setLoadingComparison(false);
+        }
+    };
     const dirtyHistoryRef = useRef(false);
     const dirtyHistoryReloadRef = useRef(false);
     const historyChangeRef = useRef<(change: { type: string; id?: string; favorite?: boolean; external?: boolean }) => void>(() => {});
@@ -1617,6 +1650,9 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
     const activeAnchorId = lightbox?.id ?? pinnedItemId;
 
     return (<>
+        {comparison.length === 2 && viewActive && <React.Suspense fallback={null}>
+            <TrajectoryCompare items={comparison} onClose={() => setComparison([])} onViewTrajectory={onViewTrajectory} />
+        </React.Suspense>}
         <div style={showRecycleBin || showMigrationArchive ? { display: 'none' } : undefined} className="workspace-canvas flex-1 flex flex-col h-full bg-gray-50 dark:bg-gray-900 overflow-hidden">
             <WorkspaceChrome>
 <WorkspaceToolbar>
@@ -1654,6 +1690,13 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                 }] : undefined}
                                 onExit={exitSelectionMode}
                                 actions={[
+                                    ...(selectedIds.size === 2 ? [{
+                                        label: '对比',
+                                        ariaLabel: '图片对比',
+                                        icon: loadingComparison ? <LoaderCircle className="animate-spin" /> : <Images />,
+                                        disabled: loadingComparison || moveBusy || Boolean(bulkDownloadProgress),
+                                        onClick: () => void compareSelected(),
+                                    }] : []),
                                     {
                                         label: '收藏',
                                         ariaLabel: '收藏选中',
@@ -1835,10 +1878,16 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                 {canReuseEditMask && <label className="flex items-center gap-2 text-sm">
                                     <input type="checkbox" checked={reuseEditMask} disabled={isPreparingImport} onChange={event => setReuseEditMask(event.target.checked)} />
                                     {t("复用原蒙版")}</label>}
-                                <ToolbarButton tone="primary" className="w-full" onClick={handleImportToLab} disabled={isPreparingImport}>
-                                    <FlaskConical />
-                                    {isPreparingImport ? t("正在读取元数据...") : t("导入到实验室")}
-                                </ToolbarButton>
+                                <div className="flex items-stretch gap-2">
+                                    <ToolbarButton tone="primary" className="min-w-0 flex-1" onClick={handleImportToLab} disabled={isPreparingImport}>
+                                        <FlaskConical />
+                                        {isPreparingImport ? t("正在读取元数据...") : t("导入到实验室")}
+                                    </ToolbarButton>
+                                    {onViewTrajectory && <ToolbarButton aria-label={t('创作轨迹')} title={t('创作轨迹')} disabled={isPreparingImport}
+                                        onClick={() => { trajectoryTarget.current = lightbox; closeLightbox(); }}>
+                                        <GitFork />{t('轨迹')}
+                                    </ToolbarButton>}
+                                </div>
                                 <ToolbarButton className="w-full" onClick={() => void handleUpscale(lightbox)} disabled={isPreparingImport || Boolean(upscalingId) || !upscaleSupported(lightbox.params?.width, lightbox.params?.height)} aria-busy={upscalingId === lightbox.id}
                                     title={upscaleSupported(lightbox.params?.width, lightbox.params?.height) ? undefined : t("这张图超过官方 {0} 像素上限，无法放大", [String(UPSCALE_MAX_AREA)])}>
                                     {upscalingId === lightbox.id ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Maximize2 className="h-4 w-4" />}

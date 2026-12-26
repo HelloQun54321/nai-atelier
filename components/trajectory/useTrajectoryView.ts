@@ -1,4 +1,4 @@
-import { createContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GenerationMode, LocalGenItem } from '../../types';
 import { localHistory } from '../../services/localHistory';
 import { relatedHistoryIds, trajectoryRow } from '../../services/labTrajectory';
@@ -171,11 +171,19 @@ export function useTrajectoryView(options: Options) {
     setOpen(true);
     setChosen(preview && preview.id !== origin?.id ? preview : undefined);
   };
+  const show = useCallback((item: LocalGenItem) => {
+    setOpen(true);
+    setEditorOnly(false);
+    setChosen(item);
+    setCompare([]);
+    setFilter(undefined);
+    navigate(n => n + 1);
+  }, []);
   return {
     scope, history, open, toggle, panel, toggleEditor, mode, origin, selected, graph, active, filtered,
     viewItem, follow, resume, busy: pending || options.busy, notify, viewport, navigation,
     collapsed, setCollapsed, setFilter, compare, setCompare,
-    show: (item: LocalGenItem) => { setOpen(true); setEditorOnly(false); setChosen(item); setCompare([]); setFilter(undefined); },
+    show,
   } as const;
 }
 
