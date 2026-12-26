@@ -1419,6 +1419,13 @@ export interface RenderedComicInfillTemplate {
 
 const insetHaloPx = 14;
 
+export function hasFullPageInset(guides: ComicAiGuidePanel[]) {
+  const mains = guides.filter(g => !g.inset);
+  if (mains.length !== 1 || guides.length < 2) return false;
+  const points = getGuidePanelPolygon(mains[0]);
+  return Math.abs(signedPolygonArea(points)) >= 0.99999;
+}
+
 export interface ZoneInfillPanel {
   gp: ComicAiGuidePanel;
   pts: ComicPoint[];
@@ -1555,6 +1562,8 @@ export const renderComicZoneInfillTemplate = async (
   const effectivePanels = resolveEffectiveLayoutPanels(page);
   const regularGuides = effectivePanels.filter(g => !g.inset);
   const insetGuides = effectivePanels.filter(g => g.inset);
+  const insetSplash = !isFlashback && hasFullPageInset(effectivePanels)
+    && !aiPage.breakoutZones?.length && zone.rect.width === 1 && zone.rect.height === 1;
   const isSingleSplash = regularGuides.length === 1 && insetGuides.length === 0 && (aiPage.breakoutZones?.length ?? 0) === 0;
   const breakouts = aiPage.breakoutZones || [];
   const bubbles = collectHardLockedZoneBubbles(page, zone.rect, width, height);
@@ -1584,7 +1593,7 @@ export const renderComicZoneInfillTemplate = async (
     tracePolygon(bCtx, pts);
     if (gp.fillColor?.trim()) {
       bCtx.fillStyle = gp.fillColor.trim();
-    } else if (isSingleSplash) {
+    } else if (isSingleSplash || insetSplash) {
       const grad = bCtx.createLinearGradient(0, 0, 0, height);
       grad.addColorStop(0, '#e8ecf3');
       grad.addColorStop(1, '#f4e8dc');
@@ -1604,7 +1613,7 @@ export const renderComicZoneInfillTemplate = async (
     bCtx.restore();
   }
 
-  if (isSingleSplash) {
+  if (isSingleSplash || insetSplash) {
     try {
       const imgData = bCtx.getImageData(0, 0, width, height);
       applyDeterministicSelectiveGrain(imgData.data, options?.seed ?? 4242, 10);
@@ -1648,12 +1657,12 @@ export const renderComicZoneInfillTemplate = async (
     bCtx.restore();
   }
 
-  // 1d. 叠框先铺纸色隔离带和内侧护城河，不再画光环外的深色稳边。
+  // 1d. 满页主镜头上的小窗只留细线和纸色隔离带。
   for (const panel of insetPolys) {
     const { gp, pts } = panel;
     bCtx.save();
     strokeInfillFrame(bCtx, panel, gutterColor, insetHaloPx * 2);
-    strokeInfillFrame(bCtx, panel, guideColor, maskParams.guideOutPx * 2);
+    if (!insetSplash) strokeInfillFrame(bCtx, panel, guideColor, maskParams.guideOutPx * 2);
     tracePolygon(bCtx, pts);
     bCtx.fillStyle = gp.fillColor?.trim() || '#ffffff';
     bCtx.fill();
@@ -1687,7 +1696,7 @@ export const renderComicZoneInfillTemplate = async (
     tracePolygon(mCtx, panel.pts);
     mCtx.fill();
     // 量化前只外扩 1px，避免吞掉靠纸边保留的最后一个 8px 块。
-    strokeInfillFrame(mCtx, panel, '#ffffff', fineGuides ? 2 : maskParams.maskExpandPx * 2);
+    strokeInfillFrame(mCtx, panel, '#ffffff', fineGuides || insetSplash ? 2 : maskParams.maskExpandPx * 2);
   };
   for (const panel of regPolys) paintMask(panel);
   for (const bz of breakouts) {
@@ -1816,7 +1825,7 @@ export const renderComicZoneInfillTemplate = async (
         mode: 'full-page',
         gutterColor,
         isFlashback,
-        ...(fineGuides ? { axisCropPx: 2, slantedCropPx: 4 } : {}),
+        ...(fineGuides || insetSplash ? { axisCropPx: 2, slantedCropPx: 4 } : {}),
         panels: panelPolys.map(panel => panel.spec),
       };
     }

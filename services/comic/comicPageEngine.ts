@@ -11,6 +11,7 @@ import {
 } from './comicGeometry';
 import {
   getGuidePanelPolygon,
+  hasFullPageInset,
   panelToLayoutGuide,
   resolveLayoutLockConfig,
   type ComicAiZoneRect,
@@ -557,6 +558,10 @@ export const buildComicPageZoneRequest = (
     }
   } else if (isFlashback) {
     framingTags.push('black gutters', 'flashback manga page');
+  }
+
+  if (!isFreeTxt2Img && totalZoneCount === 1 && hasFullPageInset(localGuides)) {
+    framingTags.push('full-page illustration', 'continuous background', 'overlapping inset close-up');
   }
 
   if (page.dialogueMode === 'clean-vector') {

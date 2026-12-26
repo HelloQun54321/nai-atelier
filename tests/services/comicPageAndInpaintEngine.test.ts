@@ -386,6 +386,17 @@ describe('comicPageEngine 整页分区规划与请求编译', () => {
     }
   });
 
+  it('满页叠框只在锁框请求中强调连续主画面，保留自由排版与原词', () => {
+    const draft = createInitialComicDraft('bleed-inset');
+    draft.globalBasePrompt = 'sunset';
+    const compile = () => buildComicPageZoneRequest(draft, planComicPageZones(draft).zones[0], 1, { runtime: makeV5Runtime() });
+    expect(compile().prompt).toContain('continuous background');
+    expect(draft.globalBasePrompt).toBe('sunset');
+    draft.aiPage.layoutLockMode = 'txt2img';
+    expect(compile().prompt).toContain('overlapping panels');
+    expect(compile().prompt).not.toContain('continuous background');
+  });
+
   it('buildComicPageZoneRequest 对 Medium 模型固定 14 步与 cfgRescale: 0', () => {
     const draft = createInitialComicDraft();
     draft.v5Model = 'nai-diffusion-5-full-medium';

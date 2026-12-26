@@ -169,3 +169,15 @@ it('整页外延只改变生成引导，成品保留画格坐标、框宽和颜�
   const overlapping = await renderComicZoneInfillTemplate(page, zone);
   expect(overlapping.preparedEdit.panelTrimComposition?.axisCropPx).toBeUndefined();
 });
+
+it('满页叠框保留纸色隔离带，主画面出血不变，小窗不铺粗黑带', async () => {
+  const strokes = recordStrokes();
+  const page = createInitialComicDraft('bleed-inset');
+  const { preparedEdit } = await renderComicZoneInfillTemplate(page, { resolution, rect: fullPage });
+  expect(preparedEdit.panelTrimComposition?.panels).toMatchObject([
+    { pageBleedEdges: { top: true, bottom: true, left: true, right: true } },
+    { inset: true, insetHaloPx: 14 },
+  ]);
+  expect(strokes.some(s => s.width === 28 && s.color === '#ffffff')).toBe(true);
+  expect(strokes.filter(s => s.color === '#0a0a0a').map(s => s.width)).toEqual([2, 2, 2, 2]);
+});
