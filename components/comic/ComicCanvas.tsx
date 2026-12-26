@@ -1384,6 +1384,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           id: b.id,
           x: b.x,
           y: b.y,
+          width: b.width,
+          rotation: b.rotation || 0,
+          tail: b.hasTail && !b.customImageUrl && b.fillColor && b.fillColor !== 'transparent'
+            ? { x: b.tailX, y: b.tailY } : undefined,
           height: b.height,
           writingMode: b.writingMode,
           fontSize: b.fontSize,
@@ -2116,7 +2120,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         <circle
                           cx={tx}
                           cy={ty}
-                          r={8.5}
+                          r={Math.max(8.5, rotHandleR)}
+                          aria-label={t('气泡尾巴')}
                           fill="#f59e0b"
                           stroke="#ffffff"
                           strokeWidth={2.5}
@@ -2628,10 +2633,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               );
             })()}
 
-            {/* PS 上下文悬浮气泡迷你工具条：点击气泡立即可切换 12 种日漫框形、横竖排、尾巴、字号、复制、删除 */}
+            {/* 拖动期间收起快捷栏，结束后按新的尾巴方向定位。 */}
             {activeFloatingBubble && !inlineEdit && !drag && activeTool === 'select' && (
               <ComicBubbleFloatingBar
                 fb={activeFloatingBubble}
+                viewportRef={scrollRef}
+                pageWidth={displayW}
+                pageHeight={displayH}
                 dialogueMode={draft.dialogueMode}
                 onUpdateBubble={onUpdateBubble}
                 onDuplicateBubble={onDuplicateBubble}
