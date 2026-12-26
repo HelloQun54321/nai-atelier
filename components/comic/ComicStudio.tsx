@@ -222,8 +222,6 @@ const COMIC_GEN_SCOPE = 'comic-studio';
 const COMIC_INSPECTOR_MIN_WIDTH = 300;
 const COMIC_INSPECTOR_MAX_WIDTH = 560;
 const COMIC_CANVAS_MIN_WIDTH = 320;
-const COMIC_PAGE_STRIP_BASE_WIDTH = 136;
-const COMIC_PAGE_STRIP_WIDE_WIDTH = 152;
 const COMIC_INSPECTOR_WIDTH_STORAGE_KEY = 'nai_comic_inspector_width';
 
 const polygonBounds = (points: readonly ComicPoint[]): CarveRectBounds => {
@@ -604,6 +602,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const sync = () => {
       setViewportWidth(window.innerWidth);
       setIsMobileViewport(window.innerWidth < 768);
+      if (window.innerWidth >= 768) setMobileInspectorOpen(false);
     };
     sync();
     const mq = window.matchMedia?.('(min-width: 768px)');
@@ -616,9 +615,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, []);
   const defaultInspectorWidth = viewportWidth >= 1536 ? 400 : viewportWidth >= 1024 ? 360 : 340;
   const effectiveInspectorWidth = inspectorWidth ?? defaultInspectorWidth;
-  const pageStripOccupiedWidth = viewportWidth >= 768
-    ? (viewportWidth >= 1536 ? COMIC_PAGE_STRIP_WIDE_WIDTH : COMIC_PAGE_STRIP_BASE_WIDTH)
-    : 0;
   const [zoom, setZoom] = useState(0.62);
   const [exporting, setExporting] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<ComicCustomTemplate[]>(() => loadCustomComicTemplates());
@@ -1361,7 +1357,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (selection.kind === 'panel') {
       handleDeletePanel(selection.id);
     } else if (selection.kind === 'breakout') {
-      handleDeleteBreakout(selection.id);
+      if (!hiddenIds.has(selection.id)) handleDeleteBreakout(selection.id);
     } else if (selection.kind === 'panel-anchor') {
       applyDraftChange(cur => ({
         ...cur,
@@ -1379,7 +1375,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       applyDraftChange(cur => ({ ...cur, texts: cur.texts.filter(item => item.id !== selection.id) }), true);
       setSelection(null);
     }
-  }, [applyDraftChange, handleDeleteBreakout, handleDeletePanel, selection]);
+  }, [applyDraftChange, handleDeleteBreakout, handleDeletePanel, hiddenIds, selection]);
 
   const handleUpdatePanel = useCallback((panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit = true) => {
     applyDraftChange(current => ({
@@ -3146,8 +3142,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           width: pageWidth,
           height: pageHeight,
         };
+        let applied = false;
         commitPageUpdate(originPageId, cur => {
           if (cur.aiPage.generatedPageImage?.url !== basePageImage.url || !cur.panels.some(p => p.id === panelId)) return cur;
+          applied = true;
           if (draftRef.current.id === originPageId) {
             const { generatedPageImage, originalGeneratedPageImage, zoneImages } = cur.aiPage;
             setLastRedraw({ pageId: originPageId, panelId, after: nextPageImage.url,
@@ -3168,7 +3166,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           revokeRemovedFallbackUrls(cur, next);
           return next;
         }, true);
-        notify(t('「{0}」重绘完成', [panel.name]));
+        notify(applied ? t('「{0}」重绘完成', [panel.name]) : t('底图或画格已变更，重绘结果已存入历史'));
       } else if (run.status === 'failed') {
         notify(run.error || t('单格重绘失败'), 'error');
       }
@@ -3929,6 +3927,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     // 收费精准参考（5 Anlas）不自动跨页继承，防止新建页误扣费
     created.creationMode = refPage.creationMode;
     created.colorMode = refPage.colorMode;
+    created.colorPreference = refPage.colorPreference;
     created.dialogueMode = refPage.dialogueMode;
     created.v5Model = refPage.v5Model;
     created.styleChainId = refPage.styleChainId;
@@ -4252,6 +4251,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const startX = event.clientX;
     const startWidth = pane.getBoundingClientRect().width || effectiveInspectorWidth;
     const hostWidth = pane.parentElement?.clientWidth || window.innerWidth;
+    const pageStripOccupiedWidth = pane.parentElement?.querySelector<HTMLElement>(':scope > aside')?.offsetWidth ?? 0;
     const maxWidth = Math.max(
       COMIC_INSPECTOR_MIN_WIDTH,
       Math.min(COMIC_INSPECTOR_MAX_WIDTH, hostWidth - pageStripOccupiedWidth - COMIC_CANVAS_MIN_WIDTH),
@@ -4323,6 +4323,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       pageCount: currentBook?.pages.length || 1,
       canvas: { width: currentDraft.width, height: currentDraft.height },
       dialogueMode: currentDraft.dialogueMode,
+      colorPreference: currentDraft.colorPreference ?? 'auto',
       v5Model: currentDraft.v5Model,
       selection: currentSelection
         ? {
@@ -4458,6 +4459,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         ...summarizeComicGeneratedPageImage(currentDraft),
         creationMode: currentDraft.creationMode,
         dialogueMode: currentDraft.dialogueMode,
+        colorPreference: currentDraft.colorPreference ?? 'auto',
         v5Model: currentDraft.v5Model,
         selection: latestComicSelectionRef.current,
         inspectorTab,
@@ -4523,9 +4525,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         }
         const nextSelection: ComicSelection = panel ? { kind: 'panel', id: panel.id } : null;
         latestComicSelectionRef.current = nextSelection;
-        setSelection(nextSelection);
+        handleSelectWithTab(nextSelection);
         setInspectorTab('panel');
-        setMobileInspectorOpen(true);
       });
       latestComicDraftRef.current = draftRef.current;
       return { pageId: draftRef.current.id, mode: draftRef.current.creationMode, panelId: panel?.id, updated: Object.keys(patch) };
@@ -4723,6 +4724,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           gutterPx: currentDraft.gutterPx,
           paperPresetId: currentDraft.paperPresetId,
           colorMode: currentDraft.colorMode,
+          colorPreference: currentDraft.colorPreference ?? 'auto',
           dialogueMode: currentDraft.dialogueMode,
         },
         creationMode: currentDraft.creationMode,
@@ -5172,6 +5174,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const nextSelection = defaultPanelSelection(applied.panels);
       latestComicSelectionRef.current = nextSelection;
       setSelection(nextSelection);
+      setInspectorTab('panel');
       const effectiveLayoutLockMode: ComicAiLayoutLockMode = applied.aiPage?.layoutLockMode === 'txt2img' ? 'txt2img' : 'infill';
       return {
         ok: true,
@@ -5302,8 +5305,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       };
       latestComicSelectionRef.current = nextSelection;
       handleUpdatePanel(panel.id, cur => ({ ...cur, anchors }), true);
-      setInspectorTab('panel');
-      setSelection(nextSelection);
+      handleSelectWithTab(nextSelection);
       return { ok: true, creationMode: 'manual', panelId: panel.id, index: count + 1, anchor: anchors[count] };
     },
   });
@@ -5383,8 +5385,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       };
       latestComicSelectionRef.current = nextSelection;
       handleUpdatePanel(panel.id, cur => ({ ...cur, anchors: cur.anchors.map(item => item.id === hit.anchor.id ? nextAnchor : item) }), true);
-      setInspectorTab('panel');
-      setSelection(nextSelection);
+      handleSelectWithTab(nextSelection);
       return { ok: true, creationMode: 'manual', panelId: panel.id, index: hit.idx + 1, anchor: nextAnchor };
     },
   });
@@ -5700,6 +5701,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   onSelectTool={tool => {
                     if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
                     setActiveTool(tool);
+                    if (isMobileViewport && (tool === 'bubble' || tool === 'text' || tool === 'eyedropper')) {
+                      setMobileInspectorOpen(false);
+                    }
                   }}
                   onClearBrushStrokes={() => applyDraftChange(cur => {
                     const synced = syncComicLayerStack(cur);
@@ -5766,7 +5770,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               style={inspectorWidth !== null
                 ? {
                   width: effectiveInspectorWidth,
-                  maxWidth: 'calc(100% - 456px)',
+                  maxWidth: 'var(--comic-inspector-limit, calc(100% - 456px))',
                 }
                 : { width: effectiveInspectorWidth }}
             >

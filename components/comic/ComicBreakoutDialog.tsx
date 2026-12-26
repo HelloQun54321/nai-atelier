@@ -54,9 +54,9 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
   const [excluded, setExcluded] = useState(initial?.excludeAnchorIdsOnRedraw ?? []);
   const candidates = anchors.filter(a => a.enabled && a.kind === 'character' && (
     a.id === sourceAnchor?.id || initial?.excludeAnchorIdsOnRedraw?.includes(a.id)
-    || (a.prompt.trim() && containsCast(prompt, a.prompt))
-    || cast.some(member => a.sourceCharacterId === (member.characterChainId || member.id)
-      && member.prompt.trim() && containsCast(prompt, member.prompt))
+    || (!sourceAnchor && a.prompt.trim() && containsCast(prompt, a.prompt))
+    || (!sourceAnchor && cast.some(member => a.sourceCharacterId === (member.characterChainId || member.id)
+      && member.prompt.trim() && containsCast(prompt, member.prompt)))
   ));
   const availableCast = cast.filter(member => member.prompt.trim());
 

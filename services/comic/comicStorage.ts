@@ -236,6 +236,7 @@ export const normalizeComicDraft = (raw: unknown): ComicPageDraft => {
     ...(raw.readingDirection === 'rtl' || raw.readingDirection === 'ltr' ? { readingDirection: raw.readingDirection } : {}),
     creationMode: normalizeComicCreationMode(raw.creationMode),
     dialogueMode: normalizeComicDialogueMode(raw.dialogueMode),
+    colorPreference: raw.colorPreference === 'monochrome' || raw.colorPreference === 'color' ? raw.colorPreference : undefined,
     colorMode: raw.colorMode === 'monochrome' || raw.colorMode === 'color' ? raw.colorMode : undefined,
     v5Model,
     styleChainId: typeof raw.styleChainId === 'string' ? raw.styleChainId : undefined,

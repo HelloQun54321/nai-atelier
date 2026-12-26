@@ -64,6 +64,7 @@ describe('comicInsertPage geometry and page insertion', () => {
   it('creates borderless full-bleed inserted pages inheriting book dimensions and inserts at requested position', () => {
     const p1 = { ...createInitialComicDraft(), id: 'p1', title: '第 1 页', width: 1024, height: 1536 };
     const p2 = { ...createInitialComicDraft(), id: 'p2', title: '第 2 页', width: 1024, height: 1536 };
+    p1.colorPreference = 'color';
     const inserted = createInsertedComicPageDraft(p1, {
       title: '扉页彩插',
       imageUrl: '/api/assets/comic-assets/owner/cover.png',
@@ -77,6 +78,7 @@ describe('comicInsertPage geometry and page insertion', () => {
     expect(inserted.creationMode).toBe('manual');
     expect(inserted.dialogueMode).toBe('clean-vector');
     expect('colorMode' in inserted).toBe(false);
+    expect(inserted.colorPreference).toBe('color');
     expect(inserted.backgroundColor).toBe('#ffffff');
     expect(inserted.panels).toHaveLength(1);
     expect(inserted.panels[0].borderWidth).toBe(0);

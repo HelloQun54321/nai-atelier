@@ -509,7 +509,13 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('slider', { name: 'CFG Rescale' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /下一步：分镜/ })).toBeNull();
 
-    // 顶层仅保留 2 档气泡方式，不再提供创作模式/色彩模式/页面底色
+    const readColor = async () => (await executeAgentCommand('read_comic_page', {}, true) as { colorPreference: string }).colorPreference;
+    const colors = within(screen.getByRole('group', { name: '画面偏好' }));
+    expect(colors.getByRole('button', { name: '自动' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(colors.getByRole('button', { name: '黑白' }));
+    expect(await readColor()).toBe('monochrome');
+    fireEvent.click(colors.getByRole('button', { name: '自动' }));
+    expect(await readColor()).toBe('auto');
     const bubbleGroup = screen.getByRole('group', { name: '气泡方式' });
     expect(within(bubbleGroup).getByRole('button', { name: '后期加气泡' })).toBeTruthy();
     expect(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' })).toBeTruthy();
@@ -1692,6 +1698,25 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(bubbleGroup).getByRole('button', { name: '后期加气泡' })).toBeTruthy();
     expect(within(bubbleGroup).getByRole('button', { name: 'AI 出气泡' })).toBeTruthy();
     expect(screen.queryByRole('group', { name: '创作模式' })).toBeNull();
+  });
+
+  it('手机在后期选择文字后直接回到画布，再开工作台仍在后期', () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    try {
+      renderStudio();
+      const rail = within(screen.getByRole('toolbar', { name: '漫画画布工具' }));
+      fireEvent.click(rail.getByRole('button', { name: '编辑' }));
+      const sheet = within(screen.getByRole('dialog', { name: '编辑' }));
+      fireEvent.click(sheet.getByRole('tab', { name: /^后期/ }));
+      fireEvent.click(sheet.getByRole('button', { name: '文字' }));
+      expect(screen.queryByRole('dialog', { name: '编辑' })).toBeNull();
+      expect(rail.getByRole('button', { name: '添加文字' }).getAttribute('aria-pressed')).toBe('true');
+      fireEvent.click(rail.getByRole('button', { name: '编辑' }));
+      expect(screen.getByRole('tab', { name: /^后期/ }).getAttribute('aria-selected')).toBe('true');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    }
   });
 
   it('keeps the floating bottom tool dock with mobile edit button under the mobile viewport', () => {
@@ -3684,6 +3709,8 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       click('撤销');
       click('编辑破格前景 1');
       click('暂时隐藏前景');
+      fireEvent.keyDown(window, { key: 'Delete' });
+      expect((await readSaved()).aiPage.breakoutLayers).toHaveLength(1);
       click('显示前景');
       expect(button('向右破出').getAttribute('aria-pressed')).toBe('true');
       fireEvent.keyDown(window, { key: 'Delete' });

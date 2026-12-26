@@ -25,6 +25,7 @@ import {
   type ComicAnchorGuardSummary,
 } from './comicPromptBuilder';
 import {
+  comicColorHints,
   assembleV5TextSafePrompt,
   buildComicBubbleSlotPrompt,
   COMIC_AI_BUBBLE_EMPTY_GLOBAL_NEGATIVE_TAGS,
@@ -253,8 +254,9 @@ export const buildComicPanelInpaintRequest = (
     && enabledBubbleAnchors.some(anchor => Boolean(normalizeComicDialogueText(anchor.bubbleText)));
 
   const modeFramingTags: string[] = [];
+  const color = comicColorHints(page.colorPreference);
   const negParts: string[] = [
-    sanitizeComicNegativeConflicts(page.globalNegativePrompt || ''),
+    sanitizeComicNegativeConflicts(page.globalNegativePrompt || ''), color.negative,
     sanitizeComicNegativeConflicts(panel.negativePrompt || ''),
   ];
 
@@ -268,7 +270,7 @@ export const buildComicPanelInpaintRequest = (
 
   const quality = resolveComicQualityPreset(page.qualityPresetId, dialogueMode, hasTextBubble);
   const promptParts: Array<string | undefined> = [
-    page.globalBasePrompt,
+    page.globalBasePrompt, color.positive,
     ...modeFramingTags,
     quality.extraQualityTags,
     panel.prompt,

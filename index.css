@@ -1596,12 +1596,13 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
   container-type: inline-size;
 }
 
-/* 助手占用右侧操作区。保留属性页的输入和选中状态，关闭助手后原位继续。 */
+/* 助手并排时优先保留画布与属性面板。页码菜单仍可切页。 */
 @container workspace (max-width: 1100px) {
-  .agent-panel-docked .comic-inspector-pane { display: none; }
-}
-@container workspace (max-width: 520px) {
   .agent-panel-docked .comic-workspace-body > aside { display: none; }
+  .agent-panel-docked .comic-inspector-pane { --comic-inspector-limit: calc(100% - 320px); max-width: var(--comic-inspector-limit); }
+}
+@container workspace (max-width: 639px) {
+  .agent-panel-docked .comic-inspector-pane { display: none; }
 }
 
 @container workspace (max-width: 1240px) {

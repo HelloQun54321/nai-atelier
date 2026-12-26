@@ -162,6 +162,19 @@ describe('漫画生成范围', () => {
     expect(onGeneratePage).not.toHaveBeenCalled();
   });
 
+  it('角色入口带入正负词，主动勾选后才排除对应定位点', () => {
+    const onSubmit = vi.fn();
+    const anchor = { kind: 'character' as const, id: 'hero', enabled: true, label: '勇者', x: 0.5, y: 0.5, prompt: 'swordsman', negativePrompt: 'hat' };
+    render(<ComicBreakoutDialog panelNumber={1} sourceAnchor={anchor} anchors={[anchor, { ...anchor, id: 'other' }]}
+      busy={false} progress="" cast={[]} onSubmit={onSubmit} onClose={vi.fn()} onStop={vi.fn()} />);
+    const checkbox = screen.getByRole('checkbox', { name: '重绘底格时排除「勇者」' });
+    expect((checkbox as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(checkbox);
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(button('生成透明前景'));
+    expect(onSubmit).toHaveBeenCalledWith({ prompt: 'swordsman', negativePrompt: 'hat', excludeAnchorIdsOnRedraw: ['hero'] });
+  });
+
   it('角色短词与原词仅部分重合时也能完整带入，重复点选不叠词', () => {
     const onSubmit = vi.fn();
     render(<ComicBreakoutDialog

@@ -238,6 +238,7 @@ export const createInsertedComicPageDraft = (
     gutterPx: refPage.gutterPx,
     creationMode: 'manual',
     dialogueMode: normalizeComicDialogueMode(refPage.dialogueMode),
+    colorPreference: refPage.colorPreference,
     v5Model: refPage.v5Model,
     styleChainId: refPage.styleChainId,
     globalBasePrompt: refPage.globalBasePrompt,

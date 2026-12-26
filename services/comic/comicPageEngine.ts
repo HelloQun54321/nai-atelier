@@ -21,6 +21,7 @@ import {
   COMIC_ANCHOR_SOFT_LIMIT,
 } from './comicPromptBuilder';
 import {
+  comicColorHints,
   assembleV5TextSafePrompt,
   buildComicBubbleSlotPrompt,
   cleanCommaList,
@@ -532,7 +533,8 @@ export const buildComicPageZoneRequest = (
   const quality = resolveComicQualityPreset(page.qualityPresetId, page.dialogueMode, hasDialogueText);
 
   const framingTags: string[] = [];
-  const negParts: string[] = [sanitizeComicNegativeConflicts(page.globalNegativePrompt || '')];
+  const color = comicColorHints(page.colorPreference);
+  const negParts: string[] = [sanitizeComicNegativeConflicts(page.globalNegativePrompt || ''), color.negative];
 
   // 版式框架词：inpaint 由 1/8 二值掩码精确接管，不写冲突几何词；txt2img 写自然软分镜
   if (isFreeTxt2Img) {
@@ -742,7 +744,7 @@ export const buildComicPageZoneRequest = (
   const negative = cleanCommaList(negParts.join(', '));
   return {
     operation,
-    prompt: assembleV5TextSafePrompt([page.globalBasePrompt, ...framingTags]),
+    prompt: assembleV5TextSafePrompt([page.globalBasePrompt, color.positive, ...framingTags]),
     negative: isInfill ? withComicInfillBorderSuppression(negative) : negative,
     params,
     warnings,

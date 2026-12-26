@@ -160,6 +160,20 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           </div>
         </ComicInspectorSection>
 
+        <ComicInspectorSection title={t('画面偏好')}>
+          <SegmentedControl<'auto' | 'monochrome' | 'color'>
+            mode="buttons" size="sm" ariaLabel={t('画面偏好')}
+            value={draft.colorPreference ?? 'auto'}
+            onChange={value => onUpdateDraft(cur => ({ ...cur, colorPreference: value === 'auto' ? undefined : value }))}
+            className="w-full [&>button]:min-w-0 [&>button]:flex-1"
+            options={[
+              { value: 'monochrome', label: t('黑白') },
+              { value: 'color', label: t('彩色') },
+              { value: 'auto', label: t('自动') },
+            ]}
+          />
+        </ComicInspectorSection>
+
         <ComicInspectorSection title={t('气泡方式')}>
           <SegmentedControl<ComicDialogueMode>
             mode="buttons"

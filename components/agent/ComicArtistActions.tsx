@@ -36,13 +36,14 @@ const comicActions = (comic: ComicAgentSnapshot | null): Action[] => {
 
 export const ComicArtistActions: React.FC<{
   comic: ComicAgentSnapshot | null;
+  compact?: boolean;
   disabled: boolean;
   onFill: (prompt: string) => void;
-}> = ({ comic, disabled, onFill }) => (
-  <div className="mx-auto grid max-w-xs gap-2">
+}> = ({ comic, disabled, onFill, compact }) => (
+  <div className={compact ? "mx-3 mb-2 flex shrink-0 gap-1 overflow-x-auto [scrollbar-width:none] md:mx-5" : "mx-auto grid max-w-xs gap-2"}>
     {comicActions(comic).map(([Icon, label, prompt]) => (
       <button key={label} type="button" disabled={disabled} onClick={() => onFill(prompt)}
-        className="mobile-touch flex min-h-11 items-center gap-3 rounded-xl border border-gray-200 px-4 py-2 text-left text-sm text-gray-700 hover:border-indigo-300 hover:bg-indigo-50 disabled:opacity-40 dark:border-gray-700 dark:text-gray-200 dark:hover:border-indigo-600 dark:hover:bg-indigo-950/40">
+        className={`mobile-touch flex shrink-0 items-center rounded-xl border border-gray-200 text-left ${compact ? "min-h-9 gap-1 px-2 text-xs" : "min-h-11 gap-3 px-4 py-2 text-sm"} text-gray-700 hover:border-indigo-300 hover:bg-indigo-50 disabled:opacity-40 dark:border-gray-700 dark:text-gray-200 dark:hover:border-indigo-600 dark:hover:bg-indigo-950/40`}>
         <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-indigo-500 dark:text-indigo-300" />
         {label}
       </button>

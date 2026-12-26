@@ -545,6 +545,8 @@ export interface ComicPageDraft {
   readingDirection?: ComicReadingDirection;
   creationMode: ComicCreationMode;
   dialogueMode: ComicDialogueMode;
+  /** 仅在发送时附加色彩偏好，缺省跟随原提示词。 */
+  colorPreference?: ComicColorMode;
   /** 历史字段，仅用于向后兼容读取。 */
   colorMode?: ComicColorMode;
   v5Model: ComicV5ModelId;

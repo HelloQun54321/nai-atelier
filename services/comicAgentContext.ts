@@ -7,6 +7,7 @@ export interface ComicAgentSnapshot {
   pageNumber: number; // 1-based
   pageCount: number;
   canvas: { width: number; height: number };
+  colorPreference?: 'auto' | 'color' | 'monochrome';
   dialogueMode: 'clean-vector' | 'ai-bubble';
   v5Model: string;
   selection: { kind: string; panelId?: string; id?: string } | null;

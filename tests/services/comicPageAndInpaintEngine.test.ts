@@ -1,3 +1,4 @@
+import { buildComicBreakoutRequest } from '../../services/comic/comicBreakout';
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import {
@@ -522,6 +523,27 @@ describe('comicInpaintEngine 原生整页单格重绘', () => {
     expect(target.spec).toMatchObject({ borderColor: '#fc3', borderWidth: 4 });
     expect(target.spec.points.length).toBeGreaterThan(4);
     expect(target.spec.points.flat().every(x => x >= 0 && x <= 1)).toBe(true);
+  });
+
+  it.each(['monochrome', 'color'] as const)('整页、单格和前景统一使用 %s，自动模式保持原词', mode => {
+    const page = createInitialComicDraft();
+    const panel = makePanel('p1', { x: 0, y: 0, width: 1, height: 1 }, { prompt: 'street' });
+    page.panels = [panel];
+    page.globalBasePrompt = 'artist:test';
+    page.aiPage.generatedPageImage = { url: '/base.png', width: 832, height: 1216 };
+    const requests = () => [
+      buildComicPageZoneRequest(page, planComicPageZones(page).zones[0], 1, { runtime: makeV5Runtime() }),
+      buildComicPanelInpaintRequest(page, panel, { runtime: makeV5Runtime() }),
+      buildComicBreakoutRequest(page, panel, { prompt: '1girl' }),
+    ].map(({ prompt, negative }) => ({ prompt, negative }));
+    const original = requests();
+    page.colorPreference = mode;
+    for (const result of requests()) {
+      expect(result.prompt).toContain(mode === 'color' ? 'full color' : 'monochrome');
+      expect(result.negative).toContain(mode === 'color' ? 'monochrome' : 'full color');
+    }
+    page.colorPreference = undefined;
+    expect(requests()).toEqual(original);
   });
 
   it('破格角色只在所属格重绘时排除，保留原始定位点', () => {

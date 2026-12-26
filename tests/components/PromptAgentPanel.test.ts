@@ -391,8 +391,25 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
       fireEvent.change(input, { target: { value: '雨夜重逢' } });
       comic.change({ explicitPanelId: 'p1' });
       fireEvent.click(screen.getByRole('button', { name: '细化这格' }));
+      fireEvent.click(screen.getByRole('button', { name: '细化这格' }));
+      expect((input as HTMLTextAreaElement).value.split('\n')).toHaveLength(2);
       expect(input).toHaveProperty('value', expect.stringMatching(/^雨夜重逢\n.*第1格/));
       expect(document.activeElement).toBe(input);
+      expect(comic.run).not.toHaveBeenCalled();
+    } finally { comic.dispose(); }
+  });
+
+  it('漫画家旧会话跟随选格提供快捷动作，不主动发送', async () => {
+    const comic = stubComicWorkspace();
+    try {
+      vi.mocked(promptAgentService.getSession).mockResolvedValue([{ id: 'msg', role: 'user', text: '上一轮分镜' }]);
+      setAgentActiveView('comic');
+      renderPanel();
+      await screen.findByText('上一轮分镜');
+      await screen.findByRole('button', { name: '帮我构思' });
+      comic.change({ panelCount: 1, panels: [{ id: 'p1', index: 1, hasImage: false, anchorCount: 0 }], explicitPanelId: 'p1' });
+      fireEvent.click(screen.getByRole('button', { name: '细化这格' }));
+      expect(screen.getByRole('textbox', { name: '任务要求' })).toHaveProperty('value', expect.stringContaining('第1格'));
       expect(comic.run).not.toHaveBeenCalled();
     } finally { comic.dispose(); }
   });

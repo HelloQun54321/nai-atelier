@@ -1,9 +1,17 @@
 import { joinNaiTextPrompt, splitNaiTextPrompt } from '../transparentBackground.mjs';
 import type {
+  ComicColorMode,
   ComicAnchor,
   ComicBubbleShape,
   ComicDialogueMode,
 } from './comicTypes';
+
+/** 旧 colorMode 不参与生图，偏好只作用于本次请求的全局词。 */
+export const comicColorHints = (mode?: ComicColorMode) => {
+  if (mode === 'monochrome') return { positive: 'monochrome, greyscale, screentone', negative: 'full color' };
+  if (mode === 'color') return { positive: 'full color', negative: 'monochrome, greyscale' };
+  return { positive: '', negative: '' };
+};
 
 const COMIC_CONFLICT_NEGATIVE_PATTERNS = [
   /\bscreentone\b/gi,

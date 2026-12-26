@@ -1,3 +1,4 @@
+import { comicColorHints } from './comicPromptShared';
 import type { NAIParams } from '../../types';
 import { createUuid } from '../id';
 import { getDefaultStepsForModel, getNaiModelFixedSettings, getRuntimeNaiModelInfo } from '../naiModels';
@@ -71,11 +72,12 @@ export function buildComicBreakoutRequest(
   }
   if (!input.prompt.trim()) throw new Error('请输入前景提示词');
 
+  const color = comicColorHints(page.colorPreference);
   const style = inheritedStyle(page.globalBasePrompt);
   const subject = input.prompt.trim();
   const solo = parsePromptTags(subject).some(tag => tag.lookupTag === 'solo') ? '' : 'solo';
-  const prompt = withTransparentPromptTags([style, solo, subject].filter(Boolean).join(', '));
-  const negative = [inheritedStyle(page.globalNegativePrompt, true), input.negativePrompt?.trim()]
+  const prompt = withTransparentPromptTags([style, color.positive, solo, subject].filter(Boolean).join(', '));
+  const negative = [inheritedStyle(page.globalNegativePrompt, true), color.negative, input.negativePrompt?.trim()]
     .filter(Boolean).join(', ');
   const existing = new Set(parsePromptTags(negative).map(tag => tag.lookupTag));
   const params = buildComicBreakoutParams(page, panel, options);

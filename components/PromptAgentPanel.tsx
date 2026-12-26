@@ -361,7 +361,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     const sync = () => {
       const next = getComicAgentSnapshot();
       setComicSnapshot(prev => prev && next && prev.bookId === next.bookId && prev.pageId === next.pageId
-        && prev.v5Model === next.v5Model && prev.explicitPanelId === next.explicitPanelId
+        && prev.colorPreference === next.colorPreference && prev.v5Model === next.v5Model && prev.explicitPanelId === next.explicitPanelId
         && prev.hasPageImage === next.hasPageImage && prev.hasStoryboard === next.hasStoryboard
         && prev.panelCount === next.panelCount
         && prev.panels.every((panel, i) => panel.id === next.panels[i]?.id && panel.hasImage === next.panels[i]?.hasImage)
@@ -1451,6 +1451,10 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
     setSessions(previous => previous.map(item => item.id === updated.id ? { ...item, ...updated } : item));
   };
 
+  const fillComicAction = (prompt: string) => {
+    setInput(previous => previous.trimEnd().endsWith(prompt) ? previous : previous.trim() ? previous + '\n' + prompt : prompt);
+    inputRef.current?.focus();
+  };
   const workspaceMode = comicBookId !== null ? 'cartoonist' : 'default';
   const currentAgentMode: PromptAgentMode = switchingWorkspace ? workspaceMode : activeSession?.agentMode || pendingAgentMode;
   const updateSessionAgentMode = async (mode: PromptAgentMode): Promise<boolean> => {
@@ -1713,10 +1717,7 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           {messages.length === 0 && <div className="my-8 text-center">
             {currentAgentMode === 'cartoonist' ? (
               <ComicArtistActions comic={activeView === 'comic' ? comicSnapshot : null} disabled={!sessionReady || running || compacting || agentModeSaving}
-                onFill={prompt => {
-                  setInput(previous => previous.trim() ? previous + '\n' + prompt : prompt);
-                  inputRef.current?.focus();
-                }} />
+                onFill={fillComicAction} />
             ) : <><div className="appearance-group mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200"><Bot className="h-7 w-7" /></div><h3 className="mt-4 text-lg font-black dark:text-white">{t("告诉我你想在项目里做什么")}</h3><div className="mx-auto mt-5 grid max-w-lg gap-2 sm:grid-cols-2">{['查看最后一张图并改进动作', '检查整个项目的资料情况', '设计角色并调整实验室', '看看我的本地图片目录'].map(value => <button key={value} type="button" disabled={!sessionReady} onClick={() => void run(value)} className="mobile-touch rounded-xl border border-gray-200 px-3 py-2 text-xs text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-800 dark:text-gray-300 dark:hover:bg-gray-900">{value}</button>)}</div></>}
             {!sessionReady && !sessionInitError && (modelUnavailable ? <p className="mt-1 text-sm text-gray-500">{t("请接入模型")}</p> : <InlineSpinner label={t("正在加载对话…")} className="mt-1 text-sm" />)}
           </div>}
@@ -1740,6 +1741,10 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
           {isAgentTaskRunning(taskSnapshot.status) && taskSnapshot.pendingQuestions?.map(request => <AgentUserQuestionCard key={`${activeSessionId}:${questionKey(request)}`} request={request} initialDraft={questionDraftsRef.current.get(questionKey(request))} onDraftChange={draft => questionDraftsRef.current.set(questionKey(request), draft)} onAnswer={answers => answerQuestion(request, answers)} />)}
           {!followingBottom && <button type="button" onClick={() => { followBottomRef.current = true; setFollowingBottom(true); scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: appearanceScrollBehavior() }); }} className="appearance-surface sticky bottom-2 mx-auto flex items-center gap-1 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 shadow-md transition-colors hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:text-gray-100"><ArrowDown className="h-3.5 w-3.5" />{t("回到底部")}</button>}
         </div>
+        {messages.length > 0 && activeView === 'comic' && currentAgentMode === 'cartoonist'
+          && !editingMessageId && sessionReady && !running && !compacting && (
+            <ComicArtistActions compact comic={comicSnapshot} disabled={agentModeSaving} onFill={fillComicAction} />
+          )}
           <div onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); void addAttachments(event.dataTransfer.files); } }} className="appearance-surface relative mx-3 mb-3 rounded-2xl border border-gray-200 bg-gray-50/60 p-3 pb-[max(.75rem,env(safe-area-inset-bottom))] focus-within:border-gray-400 dark:border-gray-700 dark:bg-gray-900/80 dark:focus-within:border-gray-500 md:mx-5" aria-busy={!sessionReady}>
           {editingMessageId && !running && <div className="mb-2 flex items-center rounded-xl bg-amber-50 px-3 py-1.5 text-meta text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"><b>{t("正在编辑旧消息")}</b><span className="ml-1">{t("发送后将替换后续回答")}</span><span className="flex-1" /><button type="button" onClick={() => { setEditingMessageId(''); setInput(''); setCharacterReferences([]); setMention(null); setReferenceLimitNotice(''); }} className="font-bold">{t("取消")}</button></div>}
           {attachmentBusy && <p role="status" className="pointer-events-none absolute bottom-full right-2 z-20 mb-1 rounded-lg bg-gray-100 px-2 py-1 text-micro font-bold text-gray-700 shadow dark:bg-gray-800 dark:text-gray-200">{t("正在处理图片副本…")}</p>}

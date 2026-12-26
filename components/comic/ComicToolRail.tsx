@@ -85,7 +85,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
 }) => {
   useLanguage();
   const isToolbar = placement === 'toolbar';
-  const toolButtonSizeClass = isToolbar ? 'h-8 w-8 rounded-lg' : 'h-9 w-9 rounded-xl';
+  const toolButtonSizeClass = isToolbar ? 'h-8 w-8 rounded-lg' : 'h-10 w-10 rounded-xl max-[359px]:w-9';
   // 桌面展开阈值配合去壳后的舒展宽度，窄桌面保持图标成组，避免挤压左右区。
   const toolButtonExpandClass = isToolbar
     ? '@[32rem]:w-auto @[32rem]:px-3'
@@ -194,9 +194,10 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
               setTemplatesOpen(false);
               onOpenInspector();
             }}
-            className={`inline-flex h-9 w-9 flex-none items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${inspectorOpen ? activeButtonClass : idleButtonClass}`}
+            className={`inline-flex h-10 min-w-10 gap-1 px-2 flex-none items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${inspectorOpen ? activeButtonClass : idleButtonClass}`}
           >
             <SlidersHorizontal className="h-4 w-4 flex-none" aria-hidden="true" />
+            <span className="text-xs font-semibold max-[374px]:hidden">{t('编辑')}</span>
           </button>
         </span>
       )}

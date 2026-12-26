@@ -403,11 +403,14 @@ describe('comicStorage auto-draft isolation', () => {
     const draft = createInitialComicDraft('dynamic-l-shape');
     draft.title = '第 1 话草稿';
     draft.colorMode = 'monochrome';
+    draft.colorPreference = 'color';
     expect(saveComicDraft(draft)).toBe(true);
 
     const loaded = loadComicDraft();
     expect(loaded.title).toBe('第 1 话草稿');
     expect(loaded.colorMode).toBe('monochrome');
+    expect(loaded.colorPreference).toBe('color');
+    expect(normalizeComicDraft({ ...loaded, colorPreference: 'invalid' }).colorPreference).toBeUndefined();
     expect(loaded.panels).toHaveLength(4);
     expect(localStorage.getItem('nai_lab_workspace_session_playground')).toBe('{"untouched":true}');
   });
