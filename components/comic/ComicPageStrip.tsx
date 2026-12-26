@@ -50,7 +50,7 @@ const ADD_MENU_MARGIN = 8;
 const ADD_MENU_ESTIMATED_HEIGHT = 132;
 
 /**
- * 左侧页条与顶栏页面弹层共用的整页缩略图：
+ * 页条与顶栏页面弹层共用的整页缩略图：
  * 按真实图层栈顺序、显隐、不透明度与混合模式渲染分格/底图、手绘、图片层、气泡与台词、文字与贴纸，
  * 与主画布/导出保持同一套几何与字体模型。
  */
@@ -439,7 +439,7 @@ export const ComicPageThumbVisual: React.FC<{
 });
 
 /**
- * 左侧竖向作品组漫画滚动展示条：
+ * 右侧竖向作品组漫画滚动展示条：
  * - 直接浏览、切换、复制与移除本作品组内留存的漫画页（移出本组不影响全局生成历史原图）；
  * - 复用 Atelier 统一的 PressRevealSurface / ImageCardActions 图片悬浮操作与 ImageLightbox 大图查看器。
  */
@@ -522,9 +522,9 @@ export const ComicPageStrip: React.FC<ComicPageStripProps> = ({
     <>
       <aside
         aria-label={t('作品组漫画列表')}
-        className="appearance-panel hidden h-full w-[136px] flex-none flex-col border-r border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900 md:flex 2xl:w-[152px]"
+        className="appearance-panel hidden h-full w-[136px] flex-none flex-col border-l border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900 md:flex 2xl:w-[152px]"
       >
-        {/* 顶栏：页面标题 + 数量 + 新建/导入图标按钮（页条开关固定在顶栏左侧） */}
+        {/* 顶栏：页面标题 + 数量 + 新建/导入图标按钮 */}
         <div className="flex h-10 flex-none items-center gap-1.5 pl-3 pr-2">
           <span className="text-xs font-bold text-gray-800 dark:text-gray-100">{t('页面')}</span>
           <span className="text-micro tabular-nums text-gray-400">{pages.length}</span>

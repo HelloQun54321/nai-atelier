@@ -385,7 +385,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     const panel = draft.panels.find(p => p.id === layer.homePanelId);
     return panel ? [{ layer, panel }] : [];
   }), [draft.aiPage?.breakoutLayers, draft.panels]);
-  // 角标编号始终按 draft.panels 阅读序（与右侧「分镜」Tab 一致），SVG 叠框仍按 zIndex 升序绘制
+  // 角标编号始终按 draft.panels 阅读序（与工作台「分镜」顺序一致），SVG 叠框仍按 zIndex 升序绘制
   const panelReadingNumberMap = useMemo(
     () => new Map(draft.panels.map((panel, index) => [panel.id, index + 1])),
     [draft.panels],

@@ -294,7 +294,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('toolbar', { name: '当前格快捷操作' })).toBeNull();
     expect(screen.getByRole('tab', { name: /^设定/ }).getAttribute('aria-selected')).toBe('true');
     expect(screen.queryByRole('tab', { name: /图层/ })).toBeNull();
-    // 左侧作品组漫画页竖向滚动条默认可见，且支持直接新增一页
+    // 作品组漫画页竖向滚动条默认可见，且支持直接新增一页
     const pageStrip = screen.getByLabelText('作品组漫画列表');
     expect(within(pageStrip).getByText('01')).toBeTruthy();
     fireEvent.click(within(pageStrip).getByRole('button', { name: '新建页' }));
@@ -445,7 +445,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(createDialog).getByRole('button', { name: '创建作品' }));
     expect(screen.getAllByText('第 1 话 雨夜车站').length).toBeGreaterThan(0);
 
-    // 通过左侧页条快捷样式菜单新增空白画布页，验证新建页生效
+    // 通过页条快捷样式菜单新增空白画布页，验证新建页生效
     fireEvent.click(screen.getByRole('button', { name: '选择新建页样式' }));
     fireEvent.click(within(screen.getByRole('menu', { name: '新建页样式' })).getByRole('menuitem', { name: '空白画布' }));
     expect(within(screen.getByLabelText('作品组漫画列表')).getByText('02')).toBeTruthy();
@@ -550,7 +550,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('button', { name: '删除自定义模板 我的经典四格' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
 
-    // 添加矢量气泡后，右侧属性栏支持字体、旋转、边框粗细与颜色调节
+    // 添加矢量气泡后，工作台属性栏支持字体、旋转、边框粗细与颜色调节
     fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
     fireEvent.click(screen.getByRole('button', { name: '添加气泡' }));
     const stage = screen.getByRole('application', { name: '漫画分镜画布' });
@@ -643,7 +643,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByText('气泡预演')).toBeNull();
     expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
 
-    // 再添加一个角色锚点，画布点状锚点与右侧折叠卡片 1-based 序号 1:1 对齐
+    // 再添加一个角色锚点，画布点状锚点与工作台折叠卡片 1-based 序号 1:1 对齐
     fireEvent.click(screen.getByRole('button', { name: '添加角色定位' }));
     fireEvent.click(screen.getByRole('button', { name: '直接新建角色定位' }));
     expect(
@@ -656,7 +656,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：气泡定位 1' })[0].getAttribute('aria-expanded')).toBe('false');
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 2：角色定位 1' })[0].getAttribute('aria-expanded')).toBe('true');
 
-    // 点击画布任意锚点：同步选中并展开右侧对应折叠卡片
+    // 点击画布任意锚点：同步选中并展开工作台对应折叠卡片
     const pinsAfterAdd = Array.from(stage.querySelectorAll<HTMLButtonElement>('button[data-anchor-kind]'));
     fireEvent(pinsAfterAdd[0], new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 160, clientY: 140 }));
     fireEvent.pointerUp(stage, { button: 0, clientX: 160, clientY: 140 });
@@ -707,7 +707,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(editedBubble?.bubbleText).toBe('右卡改词成功');
     expect(editedBubble?.prompt).toBe('spiky shout bubble');
 
-    // 删除气泡定位点后：画布气泡锚点移除，剩余角色锚点与右侧列表同步重排为 1 号
+    // 删除气泡定位点后：画布气泡锚点移除，剩余角色锚点与工作台列表同步重排为 1 号
     fireEvent.click(within(inspectorAside).getByRole('button', { name: '删除定位点 1：气泡定位 1' }));
     expect(stage.querySelectorAll('button[data-anchor-kind="bubble"]')).toHaveLength(0);
     expect(
@@ -820,7 +820,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     ]);
     expect(pins[0].getAttribute('aria-label')).toBe('画布定位点 启用角色');
     expect(pins[1].getAttribute('aria-label')).toBe('画布定位点 走廊背景');
-    // 前置禁用锚点仍占用右侧列表 1 号位，画布可见锚点不因过滤重新从 1 编号
+    // 前置禁用锚点仍占用工作台列表 1 号位，画布可见锚点不因过滤重新从 1 编号
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：停用角色' })[0]).toBeTruthy();
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 2：启用角色' })[0]).toBeTruthy();
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 3：走廊背景' })[0]).toBeTruthy();
@@ -840,7 +840,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const stage = screen.getByRole('application', { name: '漫画分镜画布' });
     // clean-vector 模式画布隐藏历史气泡锚点
     expect(stage.querySelectorAll('button[data-anchor-kind="bubble"]')).toHaveLength(0);
-    // 右侧列表保留展示并标记「后期模式忽略」
+    // 工作台列表保留展示并标记「后期模式忽略」
     expect(screen.getAllByText('后期模式忽略')).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：旧气泡甲' })[0]).toBeTruthy();
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 2：旧气泡乙' })[0]).toBeTruthy();
@@ -883,7 +883,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
     fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
 
-    // 右侧不再提供「添加场景定位」与旧「叠框」图例
+    // 工作台不再提供「添加场景定位」与旧「叠框」图例
     expect(screen.queryByRole('button', { name: '添加场景定位' })).toBeNull();
     expect(screen.queryByText('叠框')).toBeNull();
 
@@ -893,7 +893,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(scenePin!.getAttribute('data-anchor-index')).toBe('1');
     expect(scenePin!.getAttribute('aria-label')).toBe('画布定位点 走廊背景');
 
-    // 点击画布旧场景锚点可同步选中并展开右侧卡片，名称可编辑
+    // 点击画布旧场景锚点可同步选中并展开工作台卡片，名称可编辑
     fireEvent(scenePin!, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 140, clientY: 160 }));
     fireEvent.pointerUp(stage, { button: 0, clientX: 140, clientY: 160 });
     expect(screen.getAllByRole('button', { name: '展开或收起定位点 1：走廊背景' })[0].getAttribute('aria-expanded')).toBe('true');
@@ -1650,16 +1650,16 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     const pane = handle.parentElement as HTMLElement;
     expect(pane.style.width).toBe('360px');
 
-    // 向左拖宽并写入本地偏好
-    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 800 }));
-    fireEvent(window, new MouseEvent('pointermove', { clientX: 700 }));
+    // 向右拖宽并写入本地偏好
+    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 360 }));
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 460 }));
     fireEvent(window, new MouseEvent('pointerup'));
     expect(pane.style.width).toBe('460px');
     expect(localStorage.getItem('nai_comic_inspector_width')).toBe('460');
 
-    // 向右拖过窄时钳制在最小宽度 300px
-    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 800 }));
-    fireEvent(window, new MouseEvent('pointermove', { clientX: 1400 }));
+    // 向左拖过窄时钳制在最小宽度 300px
+    fireEvent(handle, new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 460 }));
+    fireEvent(window, new MouseEvent('pointermove', { clientX: 100 }));
     fireEvent(window, new MouseEvent('pointerup'));
     expect(pane.style.width).toBe('300px');
     expect(localStorage.getItem('nai_comic_inspector_width')).toBe('300');
@@ -1744,7 +1744,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       // 作品与页码面包屑仍可在移动端打开页面弹层
       fireEvent.click(within(header).getByRole('button', { name: '切换页面与作品' }));
       expect(screen.getByRole('dialog', { name: '页面与作品' })).toBeTruthy();
-      // 底部悬浮胶囊的「编辑」按钮打开右侧操作台抽屉
+      // 底部悬浮胶囊的「编辑」按钮打开底部工作台
       fireEvent.click(within(rail).getByRole('button', { name: '编辑' }));
       expect(screen.getByRole('dialog', { name: '编辑' })).toBeTruthy();
     } finally {
@@ -2860,7 +2860,7 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.getByRole('button', { name: '整页底图' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '分镜格更多操作' })).toBeTruthy();
 
-    // 选中第 2 格后按 Esc 清空画布选框，右侧仍回退展示上一格，不出现空白态
+    // 选中第 2 格后按 Esc 清空画布选框，工作台仍回退展示上一格，不出现空白态
     fireEvent.click(screen.getByRole('button', { name: '切换到第 2 格' }));
     expect(screen.getByRole('button', { name: '切换到第 2 格' }).getAttribute('aria-pressed')).toBe('true');
     fireEvent.change(screen.getByRole('combobox', { name: '本格画面描述' }), { target: { value: '第二格画面描述' } });

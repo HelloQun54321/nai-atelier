@@ -2558,7 +2558,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [breakoutTarget, commitPageUpdate, confirmAction, forceEmptySeed, generationStreamPreview, handleSelectWithTab, notify, novelaiSubscription, runComicGenerationOnce]);
 
-  // 估算当前整页（含自动拆分区）总费用，与右侧操作台生成条保持一致。
+  // 估算当前整页（含自动拆分区）总费用，与工作台生成条保持一致。
   const estimatedCost = useMemo(() => {
     if (channelMode === 'per-use') return 0;
     const plan = planComicPageZones(draft);
@@ -4264,7 +4264,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       pane.style.width = `${width}px`;
     };
     const onMove = (moveEvent: PointerEvent) => {
-      nextWidth = Math.min(maxWidth, Math.max(COMIC_INSPECTOR_MIN_WIDTH, startWidth + startX - moveEvent.clientX));
+      nextWidth = Math.min(maxWidth, Math.max(COMIC_INSPECTOR_MIN_WIDTH, startWidth + moveEvent.clientX - startX));
       applyWidth(nextWidth);
     };
     const onEnd = () => {
@@ -5462,164 +5462,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         onSaveAsCopy={() => { void handleResolveConflictSaveAsCopy().finally(() => setConflictDialogOpen(false)); }}
       />
 
-      {/* 轻量化三栏布局：[左侧作品组漫画缩略图条] | [宽敞画布 + 底部悬浮轻工具条] | [右侧三步顺序操作栏] */}
+      {/* 桌面从左到右依次为工作台、画布和页栏。手机沿用底部工作台。 */}
       <div className="workspace-fixed-pane comic-workspace-body flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-        {!isMobileViewport && (
-          <ComicPageStrip
-            book={activeBook}
-            activePageId={draft.id}
-            notify={notify}
-            onSelectPage={handleSelectPage}
-            onAddPage={handleAddPageToBook}
-            onOpenInsertPage={bookId => setInsertPageBookId(bookId)}
-            onDuplicatePage={handleDuplicatePageInBook}
-            onDeletePage={(bookId, pageId) => void handleDeletePageInBook(bookId, pageId)}
-            onOpenBookshelf={() => setBookshelfOpen(true)}
-          />
-        )}
-
-        <div
-          ref={canvasWrapRef}
-          className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden"
-        >
-          {recent && !generatingMode && (
-            <div className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 rounded-xl bg-white p-1 text-xs shadow-md dark:bg-gray-900">
-              <button type="button" className="flex h-9 touch-none select-none items-center gap-1 whitespace-nowrap rounded-lg px-2 hover:bg-gray-100 dark:hover:bg-gray-800"
-                aria-pressed={comparing}
-                onContextMenu={e => e.preventDefault()}
-                onPointerDown={e => {
-                  if (e.button !== 0) return;
-                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                  setComparing(true);
-                }}
-                onPointerUp={() => setComparing(false)} onPointerCancel={() => setComparing(false)}
-                onLostPointerCapture={() => setComparing(false)} onBlur={() => setComparing(false)}
-                onKeyDown={e => {
-                  if (e.key === 'Escape') setComparing(false);
-                  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setComparing(true); }
-                }}
-                onKeyUp={() => setComparing(false)}>
-                <SplitSquareHorizontal size={16} />{t('按住对比')}
-              </button>
-              <button type="button" title={t('撤回本次重绘')} aria-label={t('撤回本次重绘')} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
-                onClick={() => applyDraftChange(cur => cur.id === recent.pageId && cur.aiPage.generatedPageImage?.url === recent.after
-                  ? { ...cur, aiPage: { ...cur.aiPage, ...recent.before } } : cur)}>
-                <UndoRedraw size={16} />
-              </button>
-            </div>
-          )}
-          <ComicCanvas
-            draft={canvasDraft}
-            activeTool={activeTool}
-            drawPanelAsOverlay={drawPanelAsOverlay}
-            autoAvoidPanels={comicPrefs.autoAvoidPanels}
-            onMenuPreview={setGenerationPreview}
-            generationPreview={generatingMode ? null : generationPreview}
-            constrainToMargins={comicPrefs.constrainToMargins}
-            showMarginGuides={comicPrefs.showMarginGuides}
-            linkedGutterResize={comicPrefs.linkedGutterResize}
-            allowFreeVertexEdit={comicPrefs.allowFreeVertexEdit}
-            selection={selection}
-            zoom={zoom}
-            hidePanelBadges={inspectorTab === 'layers'}
-            brushColor={brushColor}
-            brushSize={brushSize}
-            brushOpacity={brushOpacity}
-            generatingPanelId={generatingPanelId}
-            livePreviewImage={generatingMode === 'panel' ? activeSession?.preview?.image || null : null}
-            generatingPage={generatingMode === 'page'}
-            livePagePreviewImage={generatingMode === 'page' ? activeSession?.preview?.image || null : null}
-            canUndo={undoStack.length > 0}
-            canRedo={redoStack.length > 0}
-            onUndo={handleUndo}
-            onRedo={handleRedo}
-            onSelectTool={tool => {
-              if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
-              setActiveTool(tool);
-            }}
-            onSelect={handleSelectWithTab}
-            onColorSampled={setBrushColor}
-            cleaningInProgress={cleaningInProgress}
-            onCleanBubbleAtPoint={point => void handleCleanBubbleAtPoint(point)}
-            onCleanBubbleInRect={rect => void handleCleanBubbleInRect(rect)}
-            onCommitLamaEraseStroke={(points, size) => void handleCommitLamaEraseStroke(points, size)}
-            onZoomChange={handleManualZoomChange}
-            onZoomFit={handleZoomFit}
-            onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
-            onUpdatePanel={handleUpdatePanel}
-            onBatchUpdatePanels={handleBatchUpdatePanels}
-            onBeginPanelDrag={handleBeginPanelDrag}
-            onCommitPanelEdit={handleCommitPanelEdit}
-            onTogglePanelOverlay={handleTogglePanelOverlay}
-            onTogglePanelBorderless={handleTogglePanelBorderless}
-            onSetPanelBleed={handleSetPanelBleed}
-            onAddBreakout={handleOpenBreakout}
-            onChangeBreakout={handleChangeBreakout}
-            onBringPanelOrder={handleBringPanelOrder}
-            onDuplicatePanel={handleDuplicatePanel}
-            onDeletePanel={handleDeletePanel}
-            onAddPanel={handleAddPanel}
-            onSliceAtLine={handleSliceAtLine}
-            onDuplicateSelection={handleDuplicateSelection}
-            onDeleteSelection={handleDeleteSelection}
-            onCommitStroke={(stroke: ComicStroke, drawingLayerId?: string) => applyDraftChange(
-              cur => appendStrokeToDrawingLayer(
-                cur,
-                drawingLayerId || resolveActiveDrawingLayerId(cur, selection) || 'draw-1',
-                stroke,
-              ),
-              true,
-            )}
-            onAddBubbleAt={handleAddBubbleAt}
-            onAddTextAt={point => void handleAddTextAt(point)}
-            inlineEditRequest={inlineEditRequest}
-            onInlineEditClosed={closePlacementEdit}
-            onUpdateBubble={(id, updater, commit = true) => applyDraftChange(cur => ({
-              ...cur,
-              bubbles: cur.bubbles.map(b => b.id === id ? updater(b) : b),
-            }), commit)}
-            onDuplicateBubble={handleDuplicateBubble}
-            onDeleteBubble={id => {
-              applyDraftChange(cur => ({ ...cur, bubbles: cur.bubbles.filter(b => b.id !== id) }), true);
-              setSelection(null);
-            }}
-            onMoveBubble={(id, x, y, commit = false) => applyDraftChange(cur => ({
-              ...cur,
-              bubbles: cur.bubbles.map(b => b.id === id ? { ...b, x, y, tailX: b.tailX + (x - b.x), tailY: b.tailY + (y - b.y) } : b),
-            }), commit)}
-            onResizeBubble={(id, width, height, commit = false) => applyDraftChange(cur => ({
-              ...cur,
-              bubbles: cur.bubbles.map(b => b.id === id ? { ...b, width, height } : b),
-            }), commit)}
-            onEditBubbleText={(id, text, commit) => editLettering('bubble', id, text, commit)}
-            onMoveBubbleTail={(id, tailX, tailY, commit = false) => applyDraftChange(cur => ({
-              ...cur,
-              bubbles: cur.bubbles.map(b => b.id === id ? { ...b, tailX, tailY } : b),
-            }), commit)}
-            onMoveText={(id, x, y, commit = false) => applyDraftChange(cur => ({
-              ...cur,
-              texts: cur.texts.map(item => item.id === id ? { ...item, x, y } : item),
-            }), commit)}
-            onEditFreeText={(id, text, commit) => editLettering('text', id, text, commit)}
-          />
-
-          {isMobileViewport && (
-            /* 手机端：底部悬浮工具坞，只放轻量工具条，缩放条隐藏 */
-            <div className="pointer-events-none absolute inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 flex justify-center">
-              {toolRailNode}
-            </div>
-          )}
-
-          <div className="pointer-events-none absolute right-3 bottom-3 z-20 hidden md:block">
-            <ComicCanvasZoomBar
-              zoom={zoom}
-              className="pointer-events-auto"
-              onZoomChange={handleManualZoomChange}
-              onZoomFit={handleZoomFit}
-            />
-          </div>
-        </div>
-
         {(() => {
           const inspectorNode = (
                 <ComicInspector
@@ -5780,7 +5624,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                 title={t('拖动调整宽度；双击恢复默认')}
                 onPointerDown={handleInspectorResizeStart}
                 onDoubleClick={resetInspectorWidth}
-                className="comic-inspector-resize-handle group absolute -left-1 top-0 bottom-0 z-30 hidden w-2 cursor-col-resize outline-none md:block"
+                className="comic-inspector-resize-handle group absolute -right-1 touch-none top-0 bottom-0 z-30 hidden w-2 cursor-col-resize outline-none md:block"
               >
                 <span className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 transition-colors ${inspectorResizing ? 'bg-indigo-500' : 'bg-transparent group-hover:bg-indigo-400'}`} />
               </button>
@@ -5790,6 +5634,162 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             </div>
           );
         })()}
+
+        <div
+          ref={canvasWrapRef}
+          className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          {recent && !generatingMode && (
+            <div className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 rounded-xl bg-white p-1 text-xs shadow-md dark:bg-gray-900">
+              <button type="button" className="flex h-9 touch-none select-none items-center gap-1 whitespace-nowrap rounded-lg px-2 hover:bg-gray-100 dark:hover:bg-gray-800"
+                aria-pressed={comparing}
+                onContextMenu={e => e.preventDefault()}
+                onPointerDown={e => {
+                  if (e.button !== 0) return;
+                  e.currentTarget.setPointerCapture?.(e.pointerId);
+                  setComparing(true);
+                }}
+                onPointerUp={() => setComparing(false)} onPointerCancel={() => setComparing(false)}
+                onLostPointerCapture={() => setComparing(false)} onBlur={() => setComparing(false)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') setComparing(false);
+                  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setComparing(true); }
+                }}
+                onKeyUp={() => setComparing(false)}>
+                <SplitSquareHorizontal size={16} />{t('按住对比')}
+              </button>
+              <button type="button" title={t('撤回本次重绘')} aria-label={t('撤回本次重绘')} className="grid h-9 w-9 place-items-center rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800"
+                onClick={() => applyDraftChange(cur => cur.id === recent.pageId && cur.aiPage.generatedPageImage?.url === recent.after
+                  ? { ...cur, aiPage: { ...cur.aiPage, ...recent.before } } : cur)}>
+                <UndoRedraw size={16} />
+              </button>
+            </div>
+          )}
+          <ComicCanvas
+            draft={canvasDraft}
+            activeTool={activeTool}
+            drawPanelAsOverlay={drawPanelAsOverlay}
+            autoAvoidPanels={comicPrefs.autoAvoidPanels}
+            onMenuPreview={setGenerationPreview}
+            generationPreview={generatingMode ? null : generationPreview}
+            constrainToMargins={comicPrefs.constrainToMargins}
+            showMarginGuides={comicPrefs.showMarginGuides}
+            linkedGutterResize={comicPrefs.linkedGutterResize}
+            allowFreeVertexEdit={comicPrefs.allowFreeVertexEdit}
+            selection={selection}
+            zoom={zoom}
+            hidePanelBadges={inspectorTab === 'layers'}
+            brushColor={brushColor}
+            brushSize={brushSize}
+            brushOpacity={brushOpacity}
+            generatingPanelId={generatingPanelId}
+            livePreviewImage={generatingMode === 'panel' ? activeSession?.preview?.image || null : null}
+            generatingPage={generatingMode === 'page'}
+            livePagePreviewImage={generatingMode === 'page' ? activeSession?.preview?.image || null : null}
+            canUndo={undoStack.length > 0}
+            canRedo={redoStack.length > 0}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            onSelectTool={tool => {
+              if (tool === 'draw-panel') setDrawPanelAsOverlay(false);
+              setActiveTool(tool);
+            }}
+            onSelect={handleSelectWithTab}
+            onColorSampled={setBrushColor}
+            cleaningInProgress={cleaningInProgress}
+            onCleanBubbleAtPoint={point => void handleCleanBubbleAtPoint(point)}
+            onCleanBubbleInRect={rect => void handleCleanBubbleInRect(rect)}
+            onCommitLamaEraseStroke={(points, size) => void handleCommitLamaEraseStroke(points, size)}
+            onZoomChange={handleManualZoomChange}
+            onZoomFit={handleZoomFit}
+            onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
+            onUpdatePanel={handleUpdatePanel}
+            onBatchUpdatePanels={handleBatchUpdatePanels}
+            onBeginPanelDrag={handleBeginPanelDrag}
+            onCommitPanelEdit={handleCommitPanelEdit}
+            onTogglePanelOverlay={handleTogglePanelOverlay}
+            onTogglePanelBorderless={handleTogglePanelBorderless}
+            onSetPanelBleed={handleSetPanelBleed}
+            onAddBreakout={handleOpenBreakout}
+            onChangeBreakout={handleChangeBreakout}
+            onBringPanelOrder={handleBringPanelOrder}
+            onDuplicatePanel={handleDuplicatePanel}
+            onDeletePanel={handleDeletePanel}
+            onAddPanel={handleAddPanel}
+            onSliceAtLine={handleSliceAtLine}
+            onDuplicateSelection={handleDuplicateSelection}
+            onDeleteSelection={handleDeleteSelection}
+            onCommitStroke={(stroke: ComicStroke, drawingLayerId?: string) => applyDraftChange(
+              cur => appendStrokeToDrawingLayer(
+                cur,
+                drawingLayerId || resolveActiveDrawingLayerId(cur, selection) || 'draw-1',
+                stroke,
+              ),
+              true,
+            )}
+            onAddBubbleAt={handleAddBubbleAt}
+            onAddTextAt={point => void handleAddTextAt(point)}
+            inlineEditRequest={inlineEditRequest}
+            onInlineEditClosed={closePlacementEdit}
+            onUpdateBubble={(id, updater, commit = true) => applyDraftChange(cur => ({
+              ...cur,
+              bubbles: cur.bubbles.map(b => b.id === id ? updater(b) : b),
+            }), commit)}
+            onDuplicateBubble={handleDuplicateBubble}
+            onDeleteBubble={id => {
+              applyDraftChange(cur => ({ ...cur, bubbles: cur.bubbles.filter(b => b.id !== id) }), true);
+              setSelection(null);
+            }}
+            onMoveBubble={(id, x, y, commit = false) => applyDraftChange(cur => ({
+              ...cur,
+              bubbles: cur.bubbles.map(b => b.id === id ? { ...b, x, y, tailX: b.tailX + (x - b.x), tailY: b.tailY + (y - b.y) } : b),
+            }), commit)}
+            onResizeBubble={(id, width, height, commit = false) => applyDraftChange(cur => ({
+              ...cur,
+              bubbles: cur.bubbles.map(b => b.id === id ? { ...b, width, height } : b),
+            }), commit)}
+            onEditBubbleText={(id, text, commit) => editLettering('bubble', id, text, commit)}
+            onMoveBubbleTail={(id, tailX, tailY, commit = false) => applyDraftChange(cur => ({
+              ...cur,
+              bubbles: cur.bubbles.map(b => b.id === id ? { ...b, tailX, tailY } : b),
+            }), commit)}
+            onMoveText={(id, x, y, commit = false) => applyDraftChange(cur => ({
+              ...cur,
+              texts: cur.texts.map(item => item.id === id ? { ...item, x, y } : item),
+            }), commit)}
+            onEditFreeText={(id, text, commit) => editLettering('text', id, text, commit)}
+          />
+
+          {isMobileViewport && (
+            /* 手机端：底部悬浮工具坞，只放轻量工具条，缩放条隐藏 */
+            <div className="pointer-events-none absolute inset-x-3 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] z-20 flex justify-center">
+              {toolRailNode}
+            </div>
+          )}
+
+          <div className="pointer-events-none absolute right-3 bottom-3 z-20 hidden md:block">
+            <ComicCanvasZoomBar
+              zoom={zoom}
+              className="pointer-events-auto"
+              onZoomChange={handleManualZoomChange}
+              onZoomFit={handleZoomFit}
+            />
+          </div>
+        </div>
+
+        {!isMobileViewport && (
+          <ComicPageStrip
+            book={activeBook}
+            activePageId={draft.id}
+            notify={notify}
+            onSelectPage={handleSelectPage}
+            onAddPage={handleAddPageToBook}
+            onOpenInsertPage={bookId => setInsertPageBookId(bookId)}
+            onDuplicatePage={handleDuplicatePageInBook}
+            onDeletePage={(bookId, pageId) => void handleDeletePageInBook(bookId, pageId)}
+            onOpenBookshelf={() => setBookshelfOpen(true)}
+          />
+        )}
       </div>
 
       {breakoutDialogOpen && (
