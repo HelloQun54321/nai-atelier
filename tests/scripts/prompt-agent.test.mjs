@@ -1027,23 +1027,56 @@ test('漫画域转发当前页、切页、分镜与排版，校验写入回执�
   service.config.permissionMode = 'read_only';
   assert.deepEqual((await run('switch_comic_page', { pageNumber: 1 })).details, result);
   assert.deepEqual((await run('read_comic_page')).details, result);
+  result = { castMembers: [] };
+  assert.deepEqual((await run('list_comic_cast')).details, result);
+  result = { pageId: 'p', pageNumber: 1, bookId: 'book' };
   await assert.rejects(run('switch_comic_page', { pageId: 'other' }), /回执/);
   const before = calls.length;
-  for (const cmd of ['style_comic_bubbles', 'layout_comic_bubbles', 'generate_and_letter_comic', 'plan_comic_storyboard']) {
+  for (const cmd of [
+    'style_comic_bubbles', 'layout_comic_bubbles', 'apply_comic_storyboard', 'generate_comic_page',
+    'add_comic_page', 'duplicate_comic_page', 'reorder_comic_pages', 'delete_comic_page',
+    'update_comic_cast', 'apply_comic_cast_references',
+  ]) {
     await assert.rejects(run(cmd), /只读/);
   }
   service.config.permissionMode = 'standard';
   await assert.rejects(run('edit_image_canvas'), /漫画命令/);
   assert.equal(calls.length, before);
-  result = { pageId: 'p', panels: [{ id: 'panel' }] };
-  assert.deepEqual((await run('plan_comic_storyboard', { storyPrompt: '山中阵雨' })).details, result);
-  assert.equal(calls.at(-1).args.storyPrompt, '山中阵雨');
-  assert.ok(calls.at(-1).args.operationId);
+
+  // apply_comic_storyboard：一次落盘规划，回执必须含 pageId 与 panelCount
+  result = { pageId: 'p', panelCount: 4 };
+  const storyboard = { pageId: 'p', layoutHint: '4-panel', guidePanels: [{ label: '第 1 格' }] };
+  assert.deepEqual((await run('apply_comic_storyboard', storyboard)).details, result);
+  assert.deepEqual(calls.at(-1), { action: 'command', command: 'apply_comic_storyboard', args: storyboard, permissionMode: 'standard' });
+  result = { pageId: 'p' };
+  await assert.rejects(run('apply_comic_storyboard', storyboard), /回执/);
+
+  // 页管理命令基本回执透传，删除允许 cancelled
+  result = { pageId: 'p2', pageNumber: 2 };
+  assert.deepEqual((await run('add_comic_page', { title: '第 2 页' })).details, result);
+  result = { cancelled: true };
+  assert.deepEqual((await run('delete_comic_page', { pageId: 'p2' })).details, result);
+
+  // generate_comic_page：注入 requestId、5 分钟超时、回执校验与取消放行
+  result = { ok: true, outcome: 'completed', pageId: 'p', pageNumber: 1, bookId: 'book' };
+  assert.deepEqual((await run('generate_comic_page', { pageId: 'p' })).details, result);
+  const generationCall = calls.at(-1);
+  assert.equal(generationCall.timeoutMs, 300_000);
+  assert.match(generationCall.args.requestId, /^comic_gen_\d+_[a-z0-9]+$/);
+  assert.equal(generationCall.args.pageId, 'p');
+  result = { ok: true, outcome: 'completed', pageId: 'p', requestId: 'custom-req' };
+  await run('generate_comic_page', { pageId: 'p', requestId: 'custom-req' });
+  assert.equal(calls.at(-1).args.requestId, 'custom-req');
+  result = { ok: false, outcome: 'cancelled' };
+  assert.deepEqual((await run('generate_comic_page', { pageId: 'p' })).details, result);
+  result = { ok: true, outcome: 'completed' };
+  await assert.rejects(run('generate_comic_page', { pageId: 'p' }), /回执/);
+
+  // layout_comic_bubbles 保持旧回执契约，且不附带长超时字段
   result = { pageId: 'p', ids: ['b'] };
   const args = { pageId: 'p', ids: ['b'], avoid: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.3 }] };
   assert.deepEqual((await run('layout_comic_bubbles', args)).details, result);
   assert.deepEqual(calls.at(-1), { action: 'command', command: 'layout_comic_bubbles', args, permissionMode: 'standard' });
-  await assert.rejects(run('plan_comic_storyboard'), /回执/);
 }));
 
 test('漫画域按模型能力返回原生 JPEG，隐藏嵌字不改变默认观察', () => isolated(async service => {

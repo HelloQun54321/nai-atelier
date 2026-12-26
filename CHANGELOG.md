@@ -1,4 +1,8 @@
 ## 2026-12-26
+- v1.289.138 补齐漫画「出场角色表」与创作助手「漫画家」模式整本编排、落盘及受控整页生图闭环（`services/comic/comicTypes.ts`、`comicBookshelf.ts`、`comicStoryboardApply.ts`、`worker/routes/comicBookshelfRoutes.ts`、`scripts/agent-ui-bridge.mjs`、`scripts/prompt-agent.mjs`、`scripts/agent-tools-library.mjs`、`components/comic/ComicBookSpecModal.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicStudio.tsx`、`locales/messages.json`、`docs/PRODUCT_DECISIONS.md`）：
+  - **书架路由与助手页级闭环**：新增 `POST /api/comic-books` 建书路由（含重复 ID 409 守卫），修复助手 `create_book` 405 与 `update_book` 局部合并更新；清理已下线命令白名单，挂载页级管理（`add_comic_page` / `duplicate_comic_page` / `reorder_comic_pages` / `delete_comic_page`）与统一画布规划原子落盘（`apply_comic_storyboard`，直接承接 `plan_storyboard` 输出转格内局部定位点并支持一步撤销）。
+  - **轻量「本话出场角色」与按需精准参考装配**：`ComicBookSpec` 新增可选 `castMembers`（角色名、角色词、来源角色 ID 与可选精准参考资产快照），在作品规格弹窗维护，在设定页支持一键按需装配/清空精准参考（新建页仍不静默继承收费参考），在分镜页支持一键放置本话角色定位点；助手同步开放 `list_comic_cast` / `update_comic_cast` / `apply_comic_cast_references` 及 `add_comic_anchor` 的 `castId` 自动补全。
+  - **受控整页生图触发**：`AgentUiBridge` 与 `runClientCommand` 支持按调用指定长超时（漫画生图 5 分钟），挂载 `generate_comic_page` 命令并支持 `requestId` 幂等防重；严格沿用只读拦截、标准模式按预计 Anlas/分区数确认（单张免费 Opus 直行、取消返回 `cancelled` 回执）与完全访问直行三档权限。
 - v1.289.137 漫画「AI 自由排版」模式强化主题强调色参考分区视觉反馈与框线控件联动（`components/comic/ComicCanvasArtwork.tsx`、`ComicCanvas.tsx`、`ComicPageStrip.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicCanvasContextMenu.tsx`、`docs/PRODUCT_DECISIONS.md`）：
   - **画布与缩略图参考分区化**：开启「AI 自由排版」且未出图时，主画布与全部页缩略图（左侧页栏、顶栏页切换、书架卡片）同步改为随 `--nai-accent` 主题强调色联动的轻透参考填充与清晰虚线框（选中态同步保持虚线高亮、悬停实时提亮），隐藏格心「等待填图」占位图标与单格黑白网点，格号徽章弱化为虚线轻量区号牌；成图后维持非选中隐藏，避免与 AI 自画分镜线重叠。
   - **隐藏仅硬锁框生效的控件**：自由排版下，右侧分镜单格 `⋮` 菜单隐藏「无边框 / 边框粗细 / 边框色 / 底色」，画布右键菜单同步隐藏「无边框」，保留叠框、定位点、画面词、旋转与单格重绘等有效操作。

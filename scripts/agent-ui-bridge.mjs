@@ -14,20 +14,29 @@ export class AgentUiBridge {
     if (this.seen.size > 200) this.seen.delete(this.seen.keys().next().value);
   }
   seenSince(sessionId, clientId, time) { return (this.seen.get(`${sessionId}\u0000${clientId}`) || 0) > time; }
-  request(sessionId, operation, emit, signal, timeout = 20_000, clientId = '') {
-    if (signal?.aborted) return Promise.reject(new Error('客户端操作已停止'));
+  request(sessionId, operation, emit, signal, timeout, clientId = '') {
+    const timeoutOptions = timeout && typeof timeout === 'object' ? timeout : null;
+    const explicitTimeout = Number(timeoutOptions ? timeoutOptions.timeoutMs : timeout);
+    const operationTimeout = Number(operation?.timeoutMs);
+    const timeoutMs = Number.isFinite(explicitTimeout) && explicitTimeout > 0
+      ? explicitTimeout
+      : Number.isFinite(operationTimeout) && operationTimeout > 0
+        ? operationTimeout
+        : 20_000;
+    const abortSignal = timeoutOptions?.signal ?? signal;
+    if (abortSignal?.aborted) return Promise.reject(new Error('客户端操作已停止'));
     const requestId = randomUUID();
     return new Promise((resolve, reject) => {
       const finish = (error, result) => {
-        clearTimeout(timer); signal?.removeEventListener('abort', abort); this.pending.delete(requestId);
+        clearTimeout(timer); abortSignal?.removeEventListener('abort', abort); this.pending.delete(requestId);
         if (error) { try { emit({ type: 'ui_cancel', requestId, clientId }); } catch { /* 流已断开，失效请求不会再出现在恢复列表。 */ } }
         if (error) reject(error); else resolve(result);
       };
       const abort = () => finish(new Error('客户端操作已停止'));
-      const timer = setTimeout(() => finish(new Error('当前客户端未响应，请确认页面仍处于打开状态')), timeout);
-      const expiresAt = Date.now() + timeout;
+      const timer = setTimeout(() => finish(new Error('当前客户端未响应，请确认页面仍处于打开状态')), timeoutMs);
+      const expiresAt = Date.now() + timeoutMs;
       this.pending.set(requestId, { sessionId, clientId, operation, expiresAt, finish, emit, claimId: '' });
-      signal?.addEventListener('abort', abort, { once: true });
+      abortSignal?.addEventListener('abort', abort, { once: true });
       try { emit({ type: 'ui_request', requestId, operation, clientId, expiresAt }); } catch (error) { finish(error); }
     });
   }

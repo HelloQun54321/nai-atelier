@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import type { LocalGenItem, PromptChain } from '../../types';
+import type { CharacterReferenceSelection, LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import {
   estimateImageEditCost,
@@ -148,6 +148,7 @@ import {
   DEFAULT_COMIC_BOOK_ID,
   DEFAULT_COMIC_BOOK_TITLE,
   extractComicBookSpec,
+  normalizeComicBookCastMembers,
   type ComicBook,
 } from '../../services/comic/comicBookshelf';
 import {
@@ -167,15 +168,24 @@ import {
   type ComicInsertPosition,
 } from '../../services/comic/comicInsertPage';
 import { loadComicDraft, normalizeComicDraft, saveComicDraft } from '../../services/comic/comicStorage';
+import {
+  buildStoryboardPanelsFromPlan,
+  type ComicApplyStoryboardInput,
+} from '../../services/comic/comicStoryboardApply';
+import type { AgentPermissionMode } from '../../services/promptAgent';
 import { downloadFile } from '../../services/fileDownload';
 import type {
+  ComicAgentGeneratePageResult,
   ComicAiGeneratedPageImage,
+  ComicAiLayoutLockMode,
   ComicAnchor,
   ComicAnchorKind,
+  ComicBookCastMember,
   ComicBookSpec,
   ComicBubbleItem,
   ComicBubbleShape,
   ComicDialogueMode,
+  ComicNewPageLayout,
   ComicNewPageOptions,
   ComicPageDraft,
   ComicPanel,
@@ -389,6 +399,16 @@ export interface ComicStudioProps {
 const defaultPanelSelection = (panels: ComicPageDraft['panels']): ComicSelection => (
   panels[0] ? { kind: 'panel', id: panels[0].id } : null
 );
+
+const COMIC_CAST_REFERENCE_SLOT_LIMIT = 16;
+
+interface ComicPageMutationSummary {
+  bookId: string;
+  pageId: string;
+  pageNumber: number;
+  pageCount: number;
+  title: string;
+}
 
 const readActiveApiKey = (): string => {
   try {
@@ -711,6 +731,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const cancelRequestedRef = useRef(false);
   const activeSessionRef = useRef<GenerationSeriesSession | null>(null);
   const generationInFlightRef = useRef(false);
+  const generationRequestPromisesRef = useRef<Map<string, Promise<ComicAgentGeneratePageResult>>>(new Map());
   const fallbackBlobUrlsRef = useRef<Set<string>>(new Set());
   const [, setSessionTick] = useState(0);
 
@@ -2400,315 +2421,447 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, [handleUpdatePanel]);
 
   // 核心：整页生成（V5 Infill Variant C+ 精准锁框，超限自动拆双区并无缝拼合）
-  const handleGeneratePage = useCallback(async () => {
-    if (generationInFlightRef.current || generatingMode) {
-      notify(t('当前已有分镜格或整页正在生成，请等待完成'), 'error');
-      return;
-    }
-    generationInFlightRef.current = true;
-    const originPageId = draftRef.current.id;
-    try {
-    const currentDraft = draftRef.current;
-    const runtime = await getNaiRuntimeConfig().catch(() => null);
-    const plan = planComicPageZones(currentDraft);
-    const resolvedOp = resolveComicPageOperation(currentDraft, runtime);
-    if (plan.overallLevel === 'hard-exceeded') {
-      notify(t('当前页面分镜或定位点过多，已超出单页生成上限，请先精简后再生成'), 'error');
-      return;
-    }
-    const hasAnyPrompt = Boolean(
-      currentDraft.globalBasePrompt.trim()
-      || currentDraft.panels.some(panel => (
-        panel.prompt.trim()
-        || panel.anchors.some(anchor => anchor.enabled && (anchor.prompt.trim() || anchor.bubbleText?.trim()))
-      )),
-    );
-    if (!hasAnyPrompt) {
-      notify(t('请先填写全页画风或分镜描述后再生成'), 'error');
-      return;
+  const handleGeneratePage = useCallback(async (options?: {
+    agent?: boolean;
+    agentPermissionMode?: AgentPermissionMode;
+    requestId?: string;
+    signal?: AbortSignal;
+  }): Promise<ComicAgentGeneratePageResult> => {
+    const requestId = typeof options?.requestId === 'string' && options.requestId.trim() ? options.requestId.trim() : undefined;
+    const isAgent = options?.agent === true;
+    const agentPermissionMode = options?.agentPermissionMode ?? 'standard';
+    if (isAgent && agentPermissionMode === 'read_only') {
+      return {
+        ok: false,
+        outcome: 'blocked',
+        requestId,
+        pageId: draftRef.current.id,
+        error: '当前为只读权限，不能生成漫画图片',
+      };
     }
 
-    const sharedSeed = currentDraft.seed ?? Math.floor(Math.random() * 4294967295);
-    const effectiveSeed = forceEmptySeed ? undefined : sharedSeed;
-    const compiledZones = plan.zones.map(zone => ({
-      zone,
-      compiled: buildComicPageZoneRequest(currentDraft, zone, plan.zones.length, {
-        operation: resolvedOp.operation,
-        sharedSeed: effectiveSeed,
-        forceEmptySeed,
-        runtime,
-      }),
-    }));
-    const firstCompiled = compiledZones[0].compiled;
-    const estimateZoneCost = (
-      compiled: typeof firstCompiled,
-      opusTier: number,
-      usageExhausted: boolean,
-    ): number => {
-      if (compiled.operation === 'text-to-image') {
-        return estimateV45GenerationCost(compiled.params, opusTier >= 3, usageExhausted);
-      }
-      if (compiled.operation === 'inpaint') {
-        return estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, usageExhausted);
-      }
-      return estimateImageEditCost(compiled.params, 'image-to-image', compiled.img2ImgStrength, false, opusTier, usageExhausted);
-    };
-
-    let submitKey = readActiveApiKey();
-    const opusBaseCost = compiledZones.reduce((sum, item) => sum + estimateZoneCost(item.compiled, 3, false), 0);
-    const poolCheck = await prepareGenerationWithPool({
-      model: firstCompiled.params.model,
-      estimatedCostWithOpus: opusBaseCost,
-    });
-    if (poolCheck.pooled) {
-      if (!poolCheck.ok) {
-        notify(poolCheck.message || t('Key 池当前无可用免费额度'), 'error');
-        return;
-      }
-      submitKey = poolCheck.key;
-    }
-    if (!submitKey) {
-      notify(t('请先在全局设置中配置 NovelAI API Key'), 'error');
-      return;
-    }
-
-    const perUseChannel = getNaiChannelMode() === 'per-use';
-    const opusTier = poolCheck.pooled ? (poolCheck.info?.tier ?? 3) : (novelaiSubscription.info?.tier ?? 3);
-    const exhausted = poolCheck.pooled
-      ? poolCheck.info?.usage?.isNegative === true
-      : await usageForCostEstimate(novelaiSubscription.info?.usage, () => novelaiSubscription.refresh(), firstCompiled.params.model);
-    const zoneCosts = compiledZones.map(item => (perUseChannel ? 0 : estimateZoneCost(item.compiled, opusTier, exhausted)));
-    const totalCost = zoneCosts.reduce((sum, value) => sum + value, 0);
-
-    if (totalCost > 0) {
-      const approved = await confirmAction({
-        rememberKey: 'comic.generation-paid',
-        rememberScope: { cost: totalCost, model: firstCompiled.params.model },
-        title: t('确认消耗 Anlas 生成漫画整页'),
-        message: t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model)]),
-        confirmLabel: t('消耗 {0} 点生成', [totalCost]),
-        tone: 'danger',
+    const runGeneration = async (): Promise<ComicAgentGeneratePageResult> => {
+      const fail = (error: string): ComicAgentGeneratePageResult => {
+        notify(error, 'error');
+        return { ok: false, outcome: 'failed', requestId, pageId: draftRef.current.id, error };
+      };
+      const cancelled = (cost: number, zones: number): ComicAgentGeneratePageResult => ({
+        ok: false,
+        outcome: 'cancelled',
+        requestId,
+        pageId: draftRef.current.id,
+        zoneCount: zones,
+        estimatedCost: cost,
       });
-      if (!approved) return;
-    }
-
-    if (resolvedOp.usedImg2ImgRefFallback) {
-      notify('V5 局部重绘暂不支持精准参考，本次已自动使用图生图锁框以保留你的精准参考', 'success');
-    }
-    if (plan.autoSplitTriggered) {
-      notify(`当前页面分镜或定位点较多，已自动拆分为 ${plan.zones.length} 区生成并无缝拼合`, 'success');
-    }
-    const firstWarning = compiledZones.find(item => item.compiled.warnings.length > 0)?.compiled.warnings[0];
-    if (firstWarning) notify(firstWarning);
-
-    cancelRequestedRef.current = false;
-    setGeneratingMode('page');
-    setGeneratingPanelId(null);
-    setZoneProgressPrefix(plan.zones.length > 1 ? `第 1/${plan.zones.length} 区 · ` : '');
-    try {
-      const savedZones: LocalGenItem[] = [];
-      for (let index = 0; index < compiledZones.length; index += 1) {
-        if (cancelRequestedRef.current) break;
-        const { zone, compiled } = compiledZones[index];
-        if (plan.zones.length > 1) {
-          setZoneProgressPrefix(`第 ${index + 1}/${plan.zones.length} 区 · `);
-        }
-        const zoneCost = zoneCosts[index] ?? 0;
-        const history = {
-          basePrompt: compiled.prompt,
-          subjectPrompt: currentDraft.title,
-          sourceChainId: currentDraft.styleChainId || 'comic',
-          sourceChainName: `漫画整页 · ${currentDraft.title || '未命名'}`,
-          sourceChainType: 'comic' as const,
-        };
-        let descriptor: GenerationJobDescriptor;
-        if (compiled.operation === 'inpaint') {
-          const infillTpl = await renderComicZoneInfillTemplate(currentDraft, { resolution: zone.resolution, rect: zone.rect }, { seed: effectiveSeed });
-          descriptor = await buildGenerationJobDescriptor({
-            operation: 'inpaint',
-            prompt: compiled.prompt,
-            negative: compiled.negative,
-            params: compiled.params,
-            approvedCost: zoneCost,
-            stream: generationStreamPreview,
-            forceEmptySeed,
-            apiKey: submitKey,
-            estimatedCost: zoneCost,
-            edit: {
-              image: infillTpl.baseDataUrl,
-              mask: infillTpl.maskDataUrl,
-              strength: compiled.lockConfig.strength,
-              noise: compiled.lockConfig.noise,
-              focused: false,
-            },
-            history,
-          }, infillTpl.preparedEdit);
-        } else if (compiled.operation === 'image-to-image') {
-          const tpl = renderComicZoneLayoutTemplate(currentDraft, { resolution: zone.resolution, rect: zone.rect }, { seed: effectiveSeed });
-          descriptor = await buildGenerationJobDescriptor({
-            operation: 'image-to-image',
-            prompt: compiled.prompt,
-            negative: compiled.negative,
-            params: compiled.params,
-            approvedCost: zoneCost,
-            stream: generationStreamPreview,
-            forceEmptySeed,
-            apiKey: submitKey,
-            estimatedCost: zoneCost,
-            edit: {
-              image: tpl.dataUrl,
-              strength: compiled.img2ImgStrength,
-              noise: compiled.img2ImgNoise,
-            },
-            history,
-          });
-        } else {
-          descriptor = await buildGenerationJobDescriptor({
-            operation: 'text-to-image',
-            prompt: compiled.prompt,
-            negative: compiled.negative,
-            params: compiled.params,
-            approvedCost: zoneCost,
-            stream: generationStreamPreview,
-            forceEmptySeed,
-            apiKey: submitKey,
-            estimatedCost: zoneCost,
-            history,
-          });
-        }
-        const run = await runComicGenerationOnce(descriptor, submitKey, plan.zones.length > 1 ? `第 ${index + 1} 区` : '整页');
-        if (run.status === 'failed') {
-          notify(run.error || t('整页生成失败'), 'error');
-          return;
-        }
-        if (run.status !== 'saved') return;
-        savedZones.push(run.saved);
-        if (plan.zones.length > 1 && index === 0) {
-          // 双区生成中先写回第 1 区，后续取消或第 2 区失败也不丢失已计费结果
-          const zone0Img: ComicAiGeneratedPageImage = {
-            url: run.saved.imageUrl,
-            historyId: run.saved.id,
-            width: run.saved.params?.width || compiled.params.width,
-            height: run.saved.params?.height || compiled.params.height,
-          };
-          commitPageUpdate(originPageId, cur => {
-            const next: ComicPageDraft = {
-              ...cur,
-              aiPage: {
-                ...cur.aiPage,
-                zoneImages: { ...cur.aiPage.zoneImages, '0': zone0Img },
-              },
-            };
-            revokeRemovedFallbackUrls(cur, next);
-            return next;
-          }, true);
-        }
+      if (options?.signal?.aborted) return cancelled(0, 0);
+      if (generationInFlightRef.current || generatingMode) {
+        return fail(t('当前已有分镜格或整页正在生成，请等待完成'));
       }
-
-      if (savedZones.length !== compiledZones.length) return;
-      const zoneImages: ComicAiGeneratedPageImage[] = compiledZones.map((item, index) => {
-        const saved = savedZones[index];
-        return {
-          url: saved.imageUrl,
-          historyId: saved.id,
-          width: saved.params?.width || item.compiled.params.width,
-          height: saved.params?.height || item.compiled.params.height,
-        };
-      });
-
-      if (zoneImages.length === 1) {
-        const finalImg = zoneImages[0];
-        commitPageUpdate(originPageId, cur => {
-          const next: ComicPageDraft = {
-            ...cur,
-            aiPage: {
-              ...cur.aiPage,
-              generatedPageImage: { ...finalImg },
-              originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage
-                ? { ...cur.aiPage.originalGeneratedPageImage }
-                : { ...finalImg },
-              zoneImages: undefined,
-            },
-          };
-          revokeRemovedFallbackUrls(cur, next);
-          return next;
-        }, true);
-        notify(t('整页生成完成并已填入画布'));
-        return;
-      }
-
-      if (zoneImages.length === 2) {
-        const [z0, z1] = zoneImages;
-        const stitchBg = currentDraft.aiPage?.gutterStyle === 'black-flashback' ? '#08080a' : '#ffffff';
-        const stitchedBlob = await stitchComicZoneImages(
-          [z0.url, z1.url],
-          plan.effectiveSplit as 'dual-vertical' | 'dual-horizontal',
-          plan.splitRatio,
-          currentDraft.width,
-          currentDraft.height,
-          stitchBg,
-          currentDraft.gutterPx,
+      generationInFlightRef.current = true;
+      const originPageId = draftRef.current.id;
+      let zoneCount = 0;
+      let estimatedCost = 0;
+      try {
+        const currentDraft = draftRef.current;
+        const runtime = await getNaiRuntimeConfig().catch(() => null);
+        const plan = planComicPageZones(currentDraft);
+        const resolvedOp = resolveComicPageOperation(currentDraft, runtime);
+        zoneCount = plan.zones.length;
+        if (plan.overallLevel === 'hard-exceeded') {
+          return fail(t('当前页面分镜或定位点过多，已超出单页生成上限，请先精简后再生成'));
+        }
+        const hasAnyPrompt = Boolean(
+          currentDraft.globalBasePrompt.trim()
+          || currentDraft.panels.some(panel => (
+            panel.prompt.trim()
+            || panel.anchors.some(anchor => anchor.enabled && (anchor.prompt.trim() || anchor.bubbleText?.trim()))
+          )),
         );
-        const zoneHistoryIds = [z0.historyId, z1.historyId].filter((id): id is string => Boolean(id));
-        let finalImg: ComicAiGeneratedPageImage;
+        if (!hasAnyPrompt) {
+          return fail(t('请先填写全页画风或分镜描述后再生成'));
+        }
+
+        const sharedSeed = currentDraft.seed ?? Math.floor(Math.random() * 4294967295);
+        const effectiveSeed = forceEmptySeed ? undefined : sharedSeed;
+        const compiledZones = plan.zones.map(zone => ({
+          zone,
+          compiled: buildComicPageZoneRequest(currentDraft, zone, plan.zones.length, {
+            operation: resolvedOp.operation,
+            sharedSeed: effectiveSeed,
+            forceEmptySeed,
+            runtime,
+          }),
+        }));
+        const firstCompiled = compiledZones[0].compiled;
+        const estimateZoneCost = (
+          compiled: typeof firstCompiled,
+          opusTier: number,
+          usageExhausted: boolean,
+        ): number => {
+          if (compiled.operation === 'text-to-image') {
+            return estimateV45GenerationCost(compiled.params, opusTier >= 3, usageExhausted);
+          }
+          if (compiled.operation === 'inpaint') {
+            return estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, usageExhausted);
+          }
+          return estimateImageEditCost(compiled.params, 'image-to-image', compiled.img2ImgStrength, false, opusTier, usageExhausted);
+        };
+
+        let submitKey = readActiveApiKey();
+        const opusBaseCost = compiledZones.reduce((sum, item) => sum + estimateZoneCost(item.compiled, 3, false), 0);
+        const poolCheck = await prepareGenerationWithPool({
+          model: firstCompiled.params.model,
+          estimatedCostWithOpus: opusBaseCost,
+        });
+        if (poolCheck.pooled) {
+          if (!poolCheck.ok) {
+            return fail(poolCheck.message || t('Key 池当前无可用免费额度'));
+          }
+          submitKey = poolCheck.key;
+        }
+        if (!submitKey) {
+          return fail(t('请先在全局设置中配置 NovelAI API Key'));
+        }
+
+        const perUseChannel = getNaiChannelMode() === 'per-use';
+        const opusTier = poolCheck.pooled ? (poolCheck.info?.tier ?? 3) : (novelaiSubscription.info?.tier ?? 3);
+        const exhausted = poolCheck.pooled
+          ? poolCheck.info?.usage?.isNegative === true
+          : await usageForCostEstimate(novelaiSubscription.info?.usage, () => novelaiSubscription.refresh(), firstCompiled.params.model);
+        const zoneCosts = compiledZones.map(item => (perUseChannel ? 0 : estimateZoneCost(item.compiled, opusTier, exhausted)));
+        const totalCost = zoneCosts.reduce((sum, value) => sum + value, 0);
+        estimatedCost = totalCost;
+        zoneCount = compiledZones.length;
+
+        if (isAgent) {
+          if (agentPermissionMode !== 'full' && (totalCost > 0 || zoneCount > 1)) {
+            const approved = await confirmAction({
+              ...(totalCost > 0
+                ? {
+                  rememberKey: 'comic.generation-paid',
+                  rememberScope: { cost: totalCost, model: firstCompiled.params.model },
+                  tone: 'danger' as const,
+                }
+                : {}),
+              title: totalCost > 0 ? t('确认消耗 Anlas 生成漫画整页') : t('确认生成漫画整页'),
+              message: t('本次生成分为 {0} 区，预计消耗 {1}。确认后才会向 NovelAI 提交。', [
+                zoneCount,
+                formatGenerationCostLabel(totalCost, firstCompiled.params.model),
+              ]),
+              confirmLabel: totalCost > 0
+                ? t('消耗 {0} 点生成', [totalCost])
+                : t('生成 {0} 区', [zoneCount]),
+            });
+            if (!approved) return cancelled(totalCost, zoneCount);
+          }
+        } else if (totalCost > 0) {
+          const approved = await confirmAction({
+            rememberKey: 'comic.generation-paid',
+            rememberScope: { cost: totalCost, model: firstCompiled.params.model },
+            title: t('确认消耗 Anlas 生成漫画整页'),
+            message: t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model)]),
+            confirmLabel: t('消耗 {0} 点生成', [totalCost]),
+            tone: 'danger',
+          });
+          if (!approved) return cancelled(totalCost, zoneCount);
+        }
+
+        if (resolvedOp.usedImg2ImgRefFallback) {
+          notify('V5 局部重绘暂不支持精准参考，本次已自动使用图生图锁框以保留你的精准参考', 'success');
+        }
+        if (plan.autoSplitTriggered) {
+          notify(`当前页面分镜或定位点较多，已自动拆分为 ${plan.zones.length} 区生成并无缝拼合`, 'success');
+        }
+        const firstWarning = compiledZones.find(item => item.compiled.warnings.length > 0)?.compiled.warnings[0];
+        if (firstWarning) notify(firstWarning);
+
+        const resultBook = booksRef.current.find(book => book.id === activeBookIdRef.current)
+          || booksRef.current.find(book => book.pages.some(page => page.id === originPageId));
+        const resultBookId = resultBook?.id || activeBookIdRef.current;
+        const resultPageNumber = Math.max(
+          1,
+          (resultBook?.pages.findIndex(page => page.id === originPageId) ?? 0) + 1,
+        );
+        const currentLayoutLockMode: ComicAiLayoutLockMode = currentDraft.aiPage?.layoutLockMode === 'txt2img' ? 'txt2img' : 'infill';
+
+        cancelRequestedRef.current = false;
+        setGeneratingMode('page');
+        setGeneratingPanelId(null);
+        setZoneProgressPrefix(plan.zones.length > 1 ? `第 1/${plan.zones.length} 区 · ` : '');
         try {
-          const persisted = await localHistory.add(
-            stitchedBlob,
-            firstCompiled.prompt,
-            { ...firstCompiled.params, width: currentDraft.width, height: currentDraft.height },
-            firstCompiled.negative,
-            {
-              basePrompt: firstCompiled.prompt,
+          const savedZones: LocalGenItem[] = [];
+          for (let index = 0; index < compiledZones.length; index += 1) {
+            if (cancelRequestedRef.current || options?.signal?.aborted) break;
+            const { zone, compiled } = compiledZones[index];
+            if (plan.zones.length > 1) {
+              setZoneProgressPrefix(`第 ${index + 1}/${plan.zones.length} 区 · `);
+            }
+            const zoneCost = zoneCosts[index] ?? 0;
+            const history = {
+              basePrompt: compiled.prompt,
               subjectPrompt: currentDraft.title,
               sourceChainId: currentDraft.styleChainId || 'comic',
               sourceChainName: `漫画整页 · ${currentDraft.title || '未命名'}`,
-              sourceChainType: 'comic',
-            },
-          );
-          finalImg = {
-            url: persisted.imageUrl || trackFallbackBlobUrl(URL.createObjectURL(stitchedBlob)),
-            historyId: persisted.id,
-            width: currentDraft.width,
-            height: currentDraft.height,
-            zoneHistoryIds,
-          };
-        } catch {
-          finalImg = {
-            url: trackFallbackBlobUrl(URL.createObjectURL(stitchedBlob)),
-            width: currentDraft.width,
-            height: currentDraft.height,
-            zoneHistoryIds,
-          };
+              sourceChainType: 'comic' as const,
+            };
+            let descriptor: GenerationJobDescriptor;
+            if (compiled.operation === 'inpaint') {
+              const infillTpl = await renderComicZoneInfillTemplate(currentDraft, { resolution: zone.resolution, rect: zone.rect }, { seed: effectiveSeed });
+              descriptor = await buildGenerationJobDescriptor({
+                operation: 'inpaint',
+                prompt: compiled.prompt,
+                negative: compiled.negative,
+                params: compiled.params,
+                approvedCost: zoneCost,
+                stream: generationStreamPreview,
+                forceEmptySeed,
+                apiKey: submitKey,
+                estimatedCost: zoneCost,
+                edit: {
+                  image: infillTpl.baseDataUrl,
+                  mask: infillTpl.maskDataUrl,
+                  strength: compiled.lockConfig.strength,
+                  noise: compiled.lockConfig.noise,
+                  focused: false,
+                },
+                history,
+              }, infillTpl.preparedEdit);
+            } else if (compiled.operation === 'image-to-image') {
+              const tpl = renderComicZoneLayoutTemplate(currentDraft, { resolution: zone.resolution, rect: zone.rect }, { seed: effectiveSeed });
+              descriptor = await buildGenerationJobDescriptor({
+                operation: 'image-to-image',
+                prompt: compiled.prompt,
+                negative: compiled.negative,
+                params: compiled.params,
+                approvedCost: zoneCost,
+                stream: generationStreamPreview,
+                forceEmptySeed,
+                apiKey: submitKey,
+                estimatedCost: zoneCost,
+                edit: {
+                  image: tpl.dataUrl,
+                  strength: compiled.img2ImgStrength,
+                  noise: compiled.img2ImgNoise,
+                },
+                history,
+              });
+            } else {
+              descriptor = await buildGenerationJobDescriptor({
+                operation: 'text-to-image',
+                prompt: compiled.prompt,
+                negative: compiled.negative,
+                params: compiled.params,
+                approvedCost: zoneCost,
+                stream: generationStreamPreview,
+                forceEmptySeed,
+                apiKey: submitKey,
+                estimatedCost: zoneCost,
+                history,
+              });
+            }
+            const run = await runComicGenerationOnce(descriptor, submitKey, plan.zones.length > 1 ? `第 ${index + 1} 区` : '整页');
+            if (run.status === 'failed') {
+              return fail(run.error || t('整页生成失败'));
+            }
+            if (run.status !== 'saved') return cancelled(totalCost, zoneCount);
+            savedZones.push(run.saved);
+            if (plan.zones.length > 1 && index === 0) {
+              // 双区生成中先写回第 1 区，后续取消或第 2 区失败也不丢失已计费结果
+              const zone0Img: ComicAiGeneratedPageImage = {
+                url: run.saved.imageUrl,
+                historyId: run.saved.id,
+                width: run.saved.params?.width || compiled.params.width,
+                height: run.saved.params?.height || compiled.params.height,
+              };
+              commitPageUpdate(originPageId, cur => {
+                const next: ComicPageDraft = {
+                  ...cur,
+                  aiPage: {
+                    ...cur.aiPage,
+                    zoneImages: { ...cur.aiPage.zoneImages, '0': zone0Img },
+                  },
+                };
+                revokeRemovedFallbackUrls(cur, next);
+                return next;
+              }, true);
+            }
+          }
+
+          if (savedZones.length !== compiledZones.length) return cancelled(totalCost, zoneCount);
+          const zoneImages: ComicAiGeneratedPageImage[] = compiledZones.map((item, index) => {
+            const saved = savedZones[index];
+            return {
+              url: saved.imageUrl,
+              historyId: saved.id,
+              width: saved.params?.width || item.compiled.params.width,
+              height: saved.params?.height || item.compiled.params.height,
+            };
+          });
+
+          if (zoneImages.length === 1) {
+            const finalImg = zoneImages[0];
+            commitPageUpdate(originPageId, cur => {
+              const next: ComicPageDraft = {
+                ...cur,
+                aiPage: {
+                  ...cur.aiPage,
+                  generatedPageImage: { ...finalImg },
+                  originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage
+                    ? { ...cur.aiPage.originalGeneratedPageImage }
+                    : { ...finalImg },
+                  zoneImages: undefined,
+                },
+              };
+              revokeRemovedFallbackUrls(cur, next);
+              return next;
+            }, true);
+            notify(t('整页生成完成并已填入画布'));
+            return {
+              ok: true,
+              outcome: 'completed',
+              requestId,
+              pageId: originPageId,
+              bookId: resultBookId,
+              pageNumber: resultPageNumber,
+              layoutLockMode: currentLayoutLockMode,
+              operation: resolvedOp.operation,
+              zoneCount,
+              estimatedCost: totalCost,
+              historyId: finalImg.historyId,
+              historyIds: finalImg.historyId ? [finalImg.historyId] : [],
+              finalImage: {
+                url: finalImg.url,
+                width: finalImg.width || currentDraft.width,
+                height: finalImg.height || currentDraft.height,
+              },
+            };
+          }
+
+          if (zoneImages.length === 2) {
+            const [z0, z1] = zoneImages;
+            const stitchBg = currentDraft.aiPage?.gutterStyle === 'black-flashback' ? '#08080a' : '#ffffff';
+            const stitchedBlob = await stitchComicZoneImages(
+              [z0.url, z1.url],
+              plan.effectiveSplit as 'dual-vertical' | 'dual-horizontal',
+              plan.splitRatio,
+              currentDraft.width,
+              currentDraft.height,
+              stitchBg,
+              currentDraft.gutterPx,
+            );
+            const zoneHistoryIds = [z0.historyId, z1.historyId].filter((id): id is string => Boolean(id));
+            let finalImg: ComicAiGeneratedPageImage;
+            try {
+              const persisted = await localHistory.add(
+                stitchedBlob,
+                firstCompiled.prompt,
+                { ...firstCompiled.params, width: currentDraft.width, height: currentDraft.height },
+                firstCompiled.negative,
+                {
+                  basePrompt: firstCompiled.prompt,
+                  subjectPrompt: currentDraft.title,
+                  sourceChainId: currentDraft.styleChainId || 'comic',
+                  sourceChainName: `漫画整页 · ${currentDraft.title || '未命名'}`,
+                  sourceChainType: 'comic',
+                },
+              );
+              finalImg = {
+                url: persisted.imageUrl || trackFallbackBlobUrl(URL.createObjectURL(stitchedBlob)),
+                historyId: persisted.id,
+                width: currentDraft.width,
+                height: currentDraft.height,
+                zoneHistoryIds,
+              };
+            } catch {
+              finalImg = {
+                url: trackFallbackBlobUrl(URL.createObjectURL(stitchedBlob)),
+                width: currentDraft.width,
+                height: currentDraft.height,
+                zoneHistoryIds,
+              };
+            }
+            commitPageUpdate(originPageId, cur => {
+              const next: ComicPageDraft = {
+                ...cur,
+                aiPage: {
+                  ...cur.aiPage,
+                  generatedPageImage: { ...finalImg },
+                  originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage
+                    ? { ...cur.aiPage.originalGeneratedPageImage }
+                    : { ...finalImg },
+                  zoneImages: { '0': z0, '1': z1 },
+                },
+              };
+              revokeRemovedFallbackUrls(cur, next);
+              return next;
+            }, true);
+            notify(t('整页已拆分双区生成并无缝拼合完成'));
+            const historyIds = [
+              ...zoneHistoryIds,
+              ...(finalImg.historyId && !zoneHistoryIds.includes(finalImg.historyId) ? [finalImg.historyId] : []),
+            ];
+            return {
+              ok: true,
+              outcome: 'completed',
+              requestId,
+              pageId: originPageId,
+              bookId: resultBookId,
+              pageNumber: resultPageNumber,
+              layoutLockMode: currentLayoutLockMode,
+              operation: resolvedOp.operation,
+              zoneCount,
+              estimatedCost: totalCost,
+              historyId: finalImg.historyId,
+              historyIds,
+              finalImage: {
+                url: finalImg.url,
+                width: finalImg.width || currentDraft.width,
+                height: finalImg.height || currentDraft.height,
+              },
+            };
+          }
+          return fail(t('整页生成失败'));
+        } catch (error) {
+          if (options?.signal?.aborted) return cancelled(totalCost, zoneCount);
+          return fail(error instanceof Error ? error.message : t('整页生成失败'));
+        } finally {
+          setZoneProgressPrefix('');
+          setGeneratingMode(null);
+          setGeneratingPanelId(null);
         }
-        commitPageUpdate(originPageId, cur => {
-          const next: ComicPageDraft = {
-            ...cur,
-            aiPage: {
-              ...cur.aiPage,
-              generatedPageImage: { ...finalImg },
-              originalGeneratedPageImage: cur.aiPage.originalGeneratedPageImage
-                ? { ...cur.aiPage.originalGeneratedPageImage }
-                : { ...finalImg },
-              zoneImages: { '0': z0, '1': z1 },
-            },
-          };
-          revokeRemovedFallbackUrls(cur, next);
-          return next;
-        }, true);
-        notify(t('整页已拆分双区生成并无缝拼合完成'));
+      } catch (error) {
+        if (options?.signal?.aborted) return cancelled(estimatedCost, zoneCount);
+        return fail(error instanceof Error ? error.message : t('整页生成失败'));
+      } finally {
+        generationInFlightRef.current = false;
       }
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('整页生成失败'), 'error');
-    } finally {
-      setZoneProgressPrefix('');
-      setGeneratingMode(null);
-      setGeneratingPanelId(null);
+    };
+
+    if (isAgent && requestId) {
+      const pending = generationRequestPromisesRef.current;
+      const cached = pending.get(requestId);
+      if (cached) return cached;
+      const promise = runGeneration().then(result => {
+        const map = generationRequestPromisesRef.current;
+        if (result.outcome === 'completed') {
+          map.set(requestId, Promise.resolve(result));
+          while (map.size > 20) {
+            const oldest = map.keys().next().value;
+            if (oldest === undefined) break;
+            map.delete(oldest);
+          }
+        } else {
+          map.delete(requestId);
+        }
+        return result;
+      }, error => {
+        generationRequestPromisesRef.current.delete(requestId);
+        throw error;
+      });
+      pending.set(requestId, promise);
+      return promise;
     }
-    } catch (error) {
-      notify(error instanceof Error ? error.message : t('整页生成失败'), 'error');
-    } finally {
-      generationInFlightRef.current = false;
-    }
+    return runGeneration();
   }, [commitPageUpdate, confirmAction, forceEmptySeed, generatingMode, generationStreamPreview, notify, novelaiSubscription, revokeRemovedFallbackUrls, runComicGenerationOnce, trackFallbackBlobUrl]);
 
   // 核心：单格逆向像素锁重绘（以当前整页成图为底图，仅重绘目标格并回贴）
@@ -3639,7 +3792,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     notify(t('已删除作品「{0}」', [target.title]));
   }, [activeBookId, bumpBookMutation, confirmAction, notify, persistBooks, switchToPage]);
 
-  const handleAddPageToBook = useCallback((bookId: string, options?: ComicNewPageOptions) => {
+  const handleAddPageToBook = useCallback((bookId: string, options?: ComicNewPageOptions & {
+    title?: string;
+    layoutLockMode?: ComicAiLayoutLockMode;
+    switchToNewPage?: boolean;
+  }) => {
     const target = booksRef.current.find(b => b.id === bookId);
     if (!target) return;
     const leaving = draftRef.current;
@@ -3648,8 +3805,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       : target.pages;
     const refPage = mergedBasePages[mergedBasePages.length - 1] || leaving;
     const bookSpec = extractComicBookSpec(target, refPage, comicPrefs);
+    const pageTitle = typeof options?.title === 'string' && options.title.trim()
+      ? options.title.trim()
+      : `第 ${mergedBasePages.length + 1} 页`;
     const created = createComicDraftFromSpec(bookSpec, {
-      title: `第 ${mergedBasePages.length + 1} 页`,
+      title: pageTitle,
       layout: options?.layout || 'classic-4-121',
       paperPresetIdOverride: options?.paperPresetId,
     });
@@ -3665,6 +3825,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     created.characterReferences = undefined;
     if (refPage.vibes) created.vibes = structuredClone(refPage.vibes);
     if (refPage.seed !== undefined) created.seed = refPage.seed;
+    if (options?.layoutLockMode === 'infill' || options?.layoutLockMode === 'txt2img') {
+      created.aiPage = { ...created.aiPage, layoutLockMode: options.layoutLockMode };
+    }
     let updated: ComicBook | undefined;
     const nextBooks = booksRef.current.map(b => {
       if (b.id !== bookId) return b;
@@ -3673,10 +3836,23 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return updated;
     });
     if (updated) persistBooks(nextBooks, updated);
-    // 已合并离页改动并单次落盘，切页跳过冗余离页保存与 600ms 补发，杜绝同标签页 409 冲突
-    switchToPage(bookId, created, { persistLeaving: bookId === activeBookIdRef.current ? 'none' : 'server' });
+    const nextPages = updated?.pages || [];
+    const createdIndex = nextPages.findIndex(page => page.id === created.id);
+    if (options?.switchToNewPage === false) {
+      if (bookId === activeBookIdRef.current) syncActiveDraftTitle(nextPages);
+    } else {
+      // 已合并离页改动并单次落盘，切页跳过冗余离页保存与 600ms 补发，杜绝同标签页 409 冲突
+      switchToPage(bookId, created, { persistLeaving: bookId === activeBookIdRef.current ? 'none' : 'server' });
+    }
     notify(t('已新增「{0}」（自动沿用当前话画风）', [created.title]));
-  }, [comicPrefs, notify, persistBooks, switchToPage]);
+    return {
+      bookId,
+      pageId: created.id,
+      pageNumber: createdIndex >= 0 ? createdIndex + 1 : nextPages.length,
+      pageCount: nextPages.length,
+      title: created.title,
+    };
+  }, [comicPrefs, notify, persistBooks, switchToPage, syncActiveDraftTitle]);
 
   const handleConfirmInsertPages = useCallback((
     entries: ComicInsertedPageEntry[],
@@ -3712,7 +3888,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       : t('已导入 {0} 张插入页（已统一为 {1}×{2}）', [createdPages.length, refPage.width, refPage.height]));
   }, [activeBookId, insertPageBookId, notify, persistBooks, switchToPage]);
 
-  const handleDuplicatePageInBook = useCallback((bookId: string, pageId: string) => {
+  const handleDuplicatePageInBook = useCallback((bookId: string, pageId: string, options?: { switchToNewPage?: boolean }) => {
     const target = booksRef.current.find(b => b.id === bookId);
     const leaving = draftRef.current;
     const mergedBasePages = target && bookId === activeBookIdRef.current
@@ -3737,21 +3913,39 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return updated;
     });
     if (updated) persistBooks(nextBooks, updated);
-    switchToPage(bookId, clone, { persistLeaving: bookId === activeBookIdRef.current ? 'none' : 'server' });
+    if (options?.switchToNewPage === false) {
+      if (bookId === activeBookIdRef.current) syncActiveDraftTitle(nextPages);
+    } else {
+      switchToPage(bookId, clone, { persistLeaving: bookId === activeBookIdRef.current ? 'none' : 'server' });
+    }
     notify(t('已复制漫画页'));
-  }, [notify, persistBooks, switchToPage]);
+    const cloneIndex = nextPages.findIndex(page => page.id === clone.id);
+    return {
+      bookId,
+      pageId: clone.id,
+      pageNumber: cloneIndex >= 0 ? cloneIndex + 1 : nextPages.length,
+      pageCount: nextPages.length,
+      title: clone.title,
+    };
+  }, [notify, persistBooks, switchToPage, syncActiveDraftTitle]);
 
-  const handleDeletePageInBook = useCallback(async (bookId: string, pageId: string) => {
+  const handleDeletePageInBook = useCallback(async (
+    bookId: string,
+    pageId: string,
+    options?: { skipConfirm?: boolean },
+  ) => {
     const target = booksRef.current.find(b => b.id === bookId);
     if (!target || target.pages.length <= 1) return;
     const page = target.pages.find(p => p.id === pageId);
-    const ok = await confirmAction({
-      title: t('删除「{0}」？', [page?.title || '该漫画页']),
-      message: t('删除后该页排版将从本话移除（生成历史原图不受影响）。'),
-      confirmLabel: t('删除页'),
-      tone: 'danger',
-    });
-    if (!ok) return;
+    if (!options?.skipConfirm) {
+      const ok = await confirmAction({
+        title: t('删除「{0}」？', [page?.title || '该漫画页']),
+        message: t('删除后该页排版将从本话移除（生成历史原图不受影响）。'),
+        confirmLabel: t('删除页'),
+        tone: 'danger',
+      });
+      if (!ok) return { ok: false as const, cancelled: true as const, pageId };
+    }
     const leaving = draftRef.current;
     const mergedBasePages = bookId === activeBookIdRef.current
       ? target.pages.map(p => (p.id === leaving.id ? leaving : p))
@@ -3769,6 +3963,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     } else {
       syncActiveDraftTitle(nextPages);
     }
+    return {
+      ok: true as const,
+      bookId,
+      deletedPageId: pageId,
+      activePageId: draftRef.current.id,
+      pageCount: nextPages.length,
+    };
   }, [confirmAction, persistBooks, switchToPage, syncActiveDraftTitle]);
 
   const handleReorderPageInBook = useCallback((bookId: string, fromIndex: number, toIndex: number) => {
@@ -3861,6 +4062,66 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   const activeBook = books.find(b => b.id === activeBookId) || books[0];
   const activeBookSpec = extractComicBookSpec(activeBook, draft, comicPrefs);
   const activePageIndex = Math.max(0, activeBook?.pages.findIndex(p => p.id === draft.id) ?? 0);
+  const bookCastMembers = activeBook?.spec?.castMembers || [];
+  const characterChains = useMemo(
+    () => chains.filter(chain => chain.type === 'character'),
+    [chains],
+  );
+  const handleToggleCastReference = useCallback((member: ComicBookCastMember) => {
+    const reference = member.reference;
+    const assetId = reference?.assetId;
+    if (!reference || !assetId) return;
+    applyDraftChange(current => {
+      const existing = current.characterReferences;
+      const currentSlots = existing?.slots ? [...existing.slots] : [];
+      const isActive = existing?.enabled === true && currentSlots.some(slot => slot.assetId === assetId);
+      if (isActive) {
+        const nextSlots = currentSlots.filter(slot => slot.assetId !== assetId);
+        return {
+          ...current,
+          characterReferences: {
+            enabled: nextSlots.length > 0,
+            slots: nextSlots,
+          },
+        };
+      }
+      const withoutDuplicate = currentSlots.filter(slot => slot.assetId !== assetId);
+      const nextSlots = [...withoutDuplicate, structuredClone(reference)].slice(0, COMIC_CAST_REFERENCE_SLOT_LIMIT);
+      return {
+        ...current,
+        characterReferences: {
+          enabled: true,
+          slots: nextSlots,
+        },
+      };
+    }, true);
+  }, [applyDraftChange]);
+  const handleApplyAllCastReferences = useCallback((members: ComicBookCastMember[]) => {
+    applyDraftChange(current => {
+      if (!members.length) {
+        return current.characterReferences === undefined
+          ? current
+          : { ...current, characterReferences: undefined };
+      }
+      const seen = new Set<string>();
+      const slots: NonNullable<ComicPageDraft['characterReferences']>['slots'] = [];
+      for (const member of members) {
+        const reference = member.reference;
+        const assetId = reference?.assetId;
+        if (!reference || !assetId || seen.has(assetId)) continue;
+        seen.add(assetId);
+        slots.push(structuredClone(reference));
+        if (slots.length >= COMIC_CAST_REFERENCE_SLOT_LIMIT) break;
+      }
+      return {
+        ...current,
+        characterReferences: {
+          enabled: slots.length > 0,
+          slots,
+        },
+      };
+    }, true);
+  }, [applyDraftChange]);
 
   const activeSession = activeSessionRef.current;
   const handleInspectorResizeStart = (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -3997,6 +4258,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (currentSelection?.kind === 'panel-anchor') return currentDraft.panels.find(panel => panel.id === currentSelection.panelId) || currentDraft.panels[0] || null;
     return currentDraft.panels[0] || null;
   };
+  const getLatestActiveBook = () => (
+    booksRef.current.find(book => book.id === activeBookIdRef.current) || booksRef.current[0]
+  );
+  const getLatestActiveBookCastMembers = () => getLatestActiveBook()?.spec?.castMembers || [];
+  const resolvePageBookId = (rawBookId: unknown) => (
+    typeof rawBookId === 'string' && rawBookId.trim() ? rawBookId.trim() : activeBookIdRef.current
+  );
 
   const layoutParameters = {
     pageId: 'read_comic_page 返回的页面 ID',
@@ -4519,6 +4787,446 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   });
 
   useAgentCommand({
+    name: 'list_comic_cast',
+    label: '读取本话出场角色表',
+    description: '读取当前漫画作品的本话出场角色表与当前页已启用的精准参考资产。',
+    parameters: { type: 'object', properties: {} },
+    readOnly: true,
+    scope: () => comicAgentScopeRef.current,
+    execute: () => {
+      const book = getLatestActiveBook();
+      const castMembers = normalizeComicBookCastMembers(book?.spec?.castMembers);
+      const currentDraft = draftRef.current;
+      const referencesEnabled = currentDraft.characterReferences?.enabled === true;
+      const activeReferenceAssetIds = referencesEnabled
+        ? (currentDraft.characterReferences?.slots || []).map(slot => slot.assetId).filter(Boolean)
+        : [];
+      return {
+        bookId: book?.id || activeBookIdRef.current,
+        castMembers,
+        activeReferenceAssetIds,
+        referencesEnabled,
+      };
+    },
+  });
+
+  useAgentCommand({
+    name: 'update_comic_cast',
+    label: '更新本话出场角色表',
+    description: '按 upsert/replace/remove 更新当前作品的本话出场角色表并落盘，成员可带精准参考快照。',
+    parameters: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['upsert', 'replace', 'remove'], description: '默认 upsert' },
+        members: { type: 'array', description: '部分或完整角色成员数组' },
+        ids: { type: 'array', items: { type: 'string' }, description: 'remove 模式要移除的角色 id' },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const book = getLatestActiveBook();
+      if (!book) throw new Error('当前没有可更新的漫画作品');
+      const rawMode = typeof args.mode === 'string' && args.mode.trim() ? args.mode.trim() : 'upsert';
+      if (rawMode !== 'upsert' && rawMode !== 'replace' && rawMode !== 'remove') {
+        throw new Error(`不支持的更新模式「${rawMode}」，仅支持 upsert / replace / remove`);
+      }
+      if (args.members !== undefined && !Array.isArray(args.members)) {
+        throw new Error('members 必须为角色成员数组');
+      }
+      if (args.ids !== undefined && (!Array.isArray(args.ids) || args.ids.some(id => typeof id !== 'string'))) {
+        throw new Error('ids 必须为角色 id 字符串数组');
+      }
+      const baseSpec = extractComicBookSpec(book, draftRef.current, comicPrefs);
+      const existing = normalizeComicBookCastMembers(baseSpec.castMembers);
+      const rawMembers = (Array.isArray(args.members) ? args.members : []) as Partial<ComicBookCastMember>[];
+      let nextMembers: ComicBookCastMember[];
+      if (rawMode === 'replace') {
+        nextMembers = normalizeComicBookCastMembers(rawMembers);
+      } else if (rawMode === 'remove') {
+        const removeIds = new Set(
+          (Array.isArray(args.ids) ? args.ids : [])
+            .map(id => String(id).trim())
+            .filter(Boolean),
+        );
+        if (removeIds.size === 0) throw new Error('remove 模式需要提供 ids');
+        nextMembers = normalizeComicBookCastMembers(existing.filter(member => !removeIds.has(member.id)));
+      } else {
+        const merged: Partial<ComicBookCastMember>[] = existing.map(member => ({ ...member }));
+        for (const raw of rawMembers) {
+          if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+          const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+          const index = id ? merged.findIndex(member => String(member.id || '').trim() === id) : -1;
+          if (index >= 0) merged[index] = { ...merged[index], ...raw, id: merged[index].id };
+          else merged.push(raw);
+        }
+        nextMembers = normalizeComicBookCastMembers(merged);
+      }
+      const nextSpec: ComicBookSpec = { ...baseSpec, castMembers: nextMembers };
+      const updatedBook: ComicBook = { ...book, spec: nextSpec, updatedAt: Date.now() };
+      const nextBooks = booksRef.current.map(item => (item.id === book.id ? updatedBook : item));
+      persistBooks(nextBooks, updatedBook);
+      return { ok: true, bookId: book.id, castCount: nextMembers.length, castMembers: nextMembers };
+    },
+  });
+
+  useAgentCommand({
+    name: 'apply_comic_cast_references',
+    label: '装配本话角色精准参考',
+    description: '按角色表显式装配或清空当前页精准参考（收费参考，须先告知用户并按需装配）。',
+    parameters: {
+      type: 'object',
+      properties: {
+        castIds: { type: 'array', items: { type: 'string' }, description: '要装配的角色 id；省略时取全表有参考图的成员' },
+        mode: { type: 'string', enum: ['replace', 'merge', 'clear'], description: '默认 replace' },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const rawMode = typeof args.mode === 'string' && args.mode.trim() ? args.mode.trim() : 'replace';
+      if (rawMode !== 'replace' && rawMode !== 'merge' && rawMode !== 'clear') {
+        throw new Error(`不支持的参考装配模式「${rawMode}」，仅支持 replace / merge / clear`);
+      }
+      if (rawMode === 'clear') {
+        flushSync(() => applyDraftChange(current => (
+          current.characterReferences === undefined ? current : { ...current, characterReferences: undefined }
+        ), true));
+        return { ok: true, pageId: draftRef.current.id, enabled: false, slotCount: 0, assetIds: [] };
+      }
+      const castMembers = normalizeComicBookCastMembers(getLatestActiveBook()?.spec?.castMembers);
+      let selected: ComicBookCastMember[];
+      if (args.castIds !== undefined) {
+        if (!Array.isArray(args.castIds) || args.castIds.some(id => typeof id !== 'string' || !id.trim())) {
+          throw new Error('castIds 必须为角色 id 字符串数组');
+        }
+        selected = [];
+        for (const rawId of args.castIds as string[]) {
+          const id = rawId.trim();
+          const member = castMembers.find(item => item.id === id || item.label === id);
+          if (!member) throw new Error(`未找到本话角色「${id}」，请先调用 list_comic_cast 核对`);
+          selected.push(member);
+        }
+      } else {
+        selected = castMembers.filter(member => Boolean(member.reference?.assetId));
+      }
+      const selectedRefs: CharacterReferenceSelection[] = [];
+      const seenAssets = new Set<string>();
+      for (const member of selected) {
+        const reference = member.reference;
+        const assetId = reference?.assetId;
+        if (!reference || !assetId || seenAssets.has(assetId)) continue;
+        seenAssets.add(assetId);
+        selectedRefs.push(structuredClone(reference));
+        if (selectedRefs.length >= COMIC_CAST_REFERENCE_SLOT_LIMIT) break;
+      }
+      const currentDraft = draftRef.current;
+      let nextSlots: CharacterReferenceSelection[];
+      if (rawMode === 'merge') {
+        const byAssetId = new Map<string, CharacterReferenceSelection>();
+        for (const slot of currentDraft.characterReferences?.slots || []) {
+          if (slot.assetId) byAssetId.set(slot.assetId, structuredClone(slot));
+        }
+        for (const reference of selectedRefs) byAssetId.set(reference.assetId, reference);
+        nextSlots = [...byAssetId.values()].slice(0, COMIC_CAST_REFERENCE_SLOT_LIMIT);
+      } else {
+        nextSlots = selectedRefs.slice(0, COMIC_CAST_REFERENCE_SLOT_LIMIT);
+      }
+      const enabled = nextSlots.length > 0;
+      flushSync(() => applyDraftChange(current => ({
+        ...current,
+        characterReferences: enabled ? { enabled: true, slots: nextSlots } : undefined,
+      }), true));
+      return {
+        ok: true,
+        pageId: draftRef.current.id,
+        enabled,
+        slotCount: nextSlots.length,
+        assetIds: nextSlots.map(slot => slot.assetId),
+      };
+    },
+  });
+
+  useAgentCommand({
+    name: 'add_comic_page',
+    label: '新增漫画页',
+    description: '在指定作品末尾新增一页，沿用当前话画风且不继承收费精准参考。',
+    parameters: {
+      type: 'object',
+      properties: {
+        bookId: { type: 'string' },
+        title: { type: 'string' },
+        layout: { type: 'string', enum: ['single-frame', 'classic-4-121', 'blank'] },
+        paperPresetId: { type: 'string' },
+        layoutLockMode: { type: 'string', enum: ['infill', 'txt2img'] },
+        switchToNewPage: { type: 'boolean', description: '默认 true' },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const bookId = resolvePageBookId(args.bookId);
+      if (!booksRef.current.some(book => book.id === bookId)) throw new Error('未找到目标漫画作品');
+      const rawLayout = args.layout === undefined ? undefined : String(args.layout).trim();
+      if (rawLayout !== undefined && rawLayout !== 'single-frame' && rawLayout !== 'classic-4-121' && rawLayout !== 'blank') {
+        throw new Error(`不支持的页面布局「${rawLayout}」`);
+      }
+      if (args.layoutLockMode !== undefined && args.layoutLockMode !== 'infill' && args.layoutLockMode !== 'txt2img') {
+        throw new Error(`不支持的分镜方式「${String(args.layoutLockMode)}」`);
+      }
+      let created: ComicPageMutationSummary | undefined;
+      flushSync(() => {
+        created = handleAddPageToBook(bookId, {
+          title: typeof args.title === 'string' ? args.title : undefined,
+          layout: rawLayout as ComicNewPageLayout | undefined,
+          paperPresetId: typeof args.paperPresetId === 'string' && args.paperPresetId.trim() ? args.paperPresetId.trim() : undefined,
+          layoutLockMode: args.layoutLockMode as ComicAiLayoutLockMode | undefined,
+          switchToNewPage: args.switchToNewPage !== false,
+        });
+      });
+      if (!created) throw new Error('新增漫画页失败');
+      return { ok: true, ...created };
+    },
+  });
+
+  useAgentCommand({
+    name: 'duplicate_comic_page',
+    label: '复制漫画页',
+    description: '复制指定或当前漫画页并插入其后。',
+    parameters: {
+      type: 'object',
+      properties: {
+        bookId: { type: 'string' },
+        pageId: { type: 'string', description: '省略默认当前页' },
+        switchToNewPage: { type: 'boolean', description: '默认 true' },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const bookId = resolvePageBookId(args.bookId);
+      const book = booksRef.current.find(item => item.id === bookId);
+      if (!book) throw new Error('未找到目标漫画作品');
+      const pageId = typeof args.pageId === 'string' && args.pageId.trim() ? args.pageId.trim() : draftRef.current.id;
+      if (!book.pages.some(page => page.id === pageId)) throw new Error('未找到指定漫画页');
+      let duplicated: ComicPageMutationSummary | undefined;
+      flushSync(() => {
+        duplicated = handleDuplicatePageInBook(bookId, pageId, { switchToNewPage: args.switchToNewPage !== false });
+      });
+      if (!duplicated) throw new Error('复制漫画页失败');
+      return { ok: true, ...duplicated };
+    },
+  });
+
+  useAgentCommand({
+    name: 'reorder_comic_pages',
+    label: '调整漫画页顺序',
+    description: '按 1 起始页码 fromIndex/toIndex 或完整 pageIds 排列调整页序并落盘。',
+    parameters: {
+      type: 'object',
+      properties: {
+        bookId: { type: 'string' },
+        fromIndex: { type: 'number', description: '1 起始起始页序号' },
+        toIndex: { type: 'number', description: '1 起始目标页序号' },
+        pageIds: { type: 'array', items: { type: 'string' }, description: '完整页面 id 新排列' },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const bookId = resolvePageBookId(args.bookId);
+      const book = booksRef.current.find(item => item.id === bookId);
+      if (!book) throw new Error('未找到目标漫画作品');
+      const leaving = draftRef.current;
+      const basePages = bookId === activeBookIdRef.current
+        ? book.pages.map(page => (page.id === leaving.id ? leaving : page))
+        : book.pages;
+      let rawNextPages: ComicPageDraft[];
+      if (args.pageIds !== undefined) {
+        if (
+          !Array.isArray(args.pageIds)
+          || args.pageIds.length !== basePages.length
+          || args.pageIds.some(id => typeof id !== 'string')
+        ) {
+          throw new Error(`pageIds 必须包含当前作品全部 ${basePages.length} 页的 id`);
+        }
+        const requested = args.pageIds.map(id => String(id).trim());
+        if (new Set(requested).size !== basePages.length) throw new Error('pageIds 不能包含重复页面 id');
+        const pageMap = new Map(basePages.map(page => [page.id, page]));
+        const reordered: ComicPageDraft[] = [];
+        for (const id of requested) {
+          const page = pageMap.get(id);
+          if (!page) throw new Error(`pageIds 包含不属于当前作品的页面「${id}」`);
+          reordered.push(page);
+        }
+        rawNextPages = reordered;
+      } else {
+        const fromRaw = Number(args.fromIndex);
+        const toRaw = Number(args.toIndex);
+        if (!Number.isInteger(fromRaw) || !Number.isInteger(toRaw)) {
+          throw new Error('请提供 pageIds，或同时提供 1 起始的整数 fromIndex 与 toIndex');
+        }
+        if (fromRaw < 1 || fromRaw > basePages.length || toRaw < 1 || toRaw > basePages.length) {
+          throw new Error(`页码超出当前作品范围 1–${basePages.length}`);
+        }
+        rawNextPages = [...basePages];
+        if (fromRaw !== toRaw) {
+          const [moved] = rawNextPages.splice(fromRaw - 1, 1);
+          rawNextPages.splice(toRaw - 1, 0, moved);
+        }
+      }
+      const nextPages = syncDefaultComicPageTitles(rawNextPages);
+      const updatedBook: ComicBook = { ...book, pages: nextPages, updatedAt: Date.now() };
+      const nextBooks = booksRef.current.map(item => (item.id === bookId ? updatedBook : item));
+      flushSync(() => {
+        persistBooks(nextBooks, updatedBook);
+        syncActiveDraftTitle(nextPages);
+      });
+      return {
+        ok: true,
+        bookId,
+        pageCount: nextPages.length,
+        pageIds: nextPages.map(page => page.id),
+        activePageId: draftRef.current.id,
+      };
+    },
+  });
+
+  useAgentCommand({
+    name: 'delete_comic_page',
+    label: '删除漫画页',
+    description: '删除指定或当前漫画页；仅剩 1 页时拒绝。完全访问权限直接删除，否则弹窗确认。',
+    parameters: {
+      type: 'object',
+      properties: {
+        bookId: { type: 'string' },
+        pageId: { type: 'string', description: '省略默认当前页' },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: async (args) => {
+      const bookId = resolvePageBookId(args.bookId);
+      const book = booksRef.current.find(item => item.id === bookId);
+      if (!book) throw new Error('未找到目标漫画作品');
+      const pageId = typeof args.pageId === 'string' && args.pageId.trim() ? args.pageId.trim() : draftRef.current.id;
+      if (!book.pages.some(page => page.id === pageId)) throw new Error('未找到指定漫画页');
+      if (book.pages.length <= 1) throw new Error('至少保留 1 页，不能删除最后一页');
+      const result = await handleDeletePageInBook(bookId, pageId, {
+        skipConfirm: args.agentPermissionMode === 'full',
+      });
+      if (!result) throw new Error('删除漫画页失败');
+      if (result.cancelled) return { ok: false, cancelled: true, pageId };
+      return result;
+    },
+  });
+
+  useAgentCommand({
+    name: 'apply_comic_storyboard',
+    label: '落盘漫画分镜规划',
+    description: '将 plan_storyboard 结果或统一 panels 格式一次原子写入当前页分格与格内锚点，可一次撤销。',
+    parameters: {
+      type: 'object',
+      properties: {
+        pageId: { type: 'string', description: '当前页 id（省略默认当前页）' },
+        title: { type: 'string' },
+        guidePanels: { type: 'array' },
+        anchors: { type: 'array' },
+        panels: { type: 'array' },
+        preserveExistingPanels: { type: 'boolean' },
+        dialogueMode: { type: 'string', enum: ['clean-vector', 'ai-bubble'] },
+        layoutLockMode: { type: 'string', enum: ['infill', 'txt2img'] },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: (args) => {
+      const currentDraft = draftRef.current;
+      const targetPageId = typeof args.pageId === 'string' && args.pageId.trim() ? args.pageId.trim() : currentDraft.id;
+      if (targetPageId !== currentDraft.id) {
+        throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+      }
+      if (args.layoutLockMode !== undefined && args.layoutLockMode !== 'infill' && args.layoutLockMode !== 'txt2img') {
+        throw new Error(`不支持的分镜方式「${String(args.layoutLockMode)}」`);
+      }
+      const built = buildStoryboardPanelsFromPlan(
+        currentDraft,
+        args as ComicApplyStoryboardInput,
+        getLatestActiveBookCastMembers(),
+      );
+      let changed = false;
+      flushSync(() => {
+        applyDraftChange(current => {
+          if (current.id !== targetPageId) throw new Error('当前页已变化，请重新读取漫画页');
+          changed = true;
+          return {
+            ...current,
+            ...(built.title ? { title: built.title } : {}),
+            dialogueMode: built.dialogueMode,
+            ...(built.layoutLockMode ? { aiPage: { ...current.aiPage, layoutLockMode: built.layoutLockMode } } : {}),
+            panels: built.panels,
+          };
+        }, true);
+      });
+      if (!changed) throw new Error('漫画分镜落盘失败，请重新读取漫画页');
+      const applied = draftRef.current;
+      const nextSelection = defaultPanelSelection(applied.panels);
+      latestComicSelectionRef.current = nextSelection;
+      setSelection(nextSelection);
+      const effectiveLayoutLockMode: ComicAiLayoutLockMode = applied.aiPage?.layoutLockMode === 'txt2img' ? 'txt2img' : 'infill';
+      return {
+        ok: true,
+        pageId: applied.id,
+        panelCount: built.panelCount,
+        panelIds: built.panels.map(panel => panel.id),
+        anchorCount: built.anchorCount,
+        layoutLockMode: effectiveLayoutLockMode,
+        dialogueMode: applied.dialogueMode,
+      };
+    },
+  });
+
+  useAgentCommand({
+    name: 'generate_comic_page',
+    label: '生成漫画整页',
+    description: '受控整页生成：只读拦截、标准权限确认费用、完全访问直行；支持 requestId 幂等防重。',
+    parameters: {
+      type: 'object',
+      properties: {
+        pageId: { type: 'string', description: '当前页 id（省略默认当前页）' },
+        layoutLockMode: { type: 'string', enum: ['infill', 'txt2img'], description: '生成前切换当前页分镜方式' },
+        requestId: { type: 'string', description: '幂等请求 ID' },
+        agentPermissionMode: { type: 'string', enum: ['read_only', 'standard', 'full'] },
+      },
+    },
+    scope: () => comicAgentScopeRef.current,
+    execute: async (args, signal) => {
+      const currentDraft = draftRef.current;
+      const targetPageId = typeof args.pageId === 'string' && args.pageId.trim() ? args.pageId.trim() : currentDraft.id;
+      if (targetPageId !== currentDraft.id) {
+        throw new Error('当前页与目标页不同，请先用 switch_comic_page 切换到目标页');
+      }
+      if (args.layoutLockMode !== undefined && args.layoutLockMode !== 'infill' && args.layoutLockMode !== 'txt2img') {
+        throw new Error(`不支持的分镜方式「${String(args.layoutLockMode)}」`);
+      }
+      if (args.layoutLockMode === 'infill' || args.layoutLockMode === 'txt2img') {
+        flushSync(() => {
+          applyDraftChange(current => ({
+            ...current,
+            aiPage: { ...current.aiPage, layoutLockMode: args.layoutLockMode as ComicAiLayoutLockMode },
+          }), true);
+        });
+      }
+      const rawPermissionMode = typeof args.agentPermissionMode === 'string' ? args.agentPermissionMode : undefined;
+      const agentPermissionMode: AgentPermissionMode | undefined = rawPermissionMode === 'read_only'
+        || rawPermissionMode === 'standard'
+        || rawPermissionMode === 'full'
+        ? rawPermissionMode
+        : undefined;
+      const requestId = typeof args.requestId === 'string' && args.requestId.trim() ? args.requestId.trim() : undefined;
+      return handleGeneratePage({
+        agent: true,
+        agentPermissionMode,
+        requestId,
+        signal,
+      });
+    },
+  });
+
+  useAgentCommand({
     name: 'add_comic_anchor',
     label: '新增漫画角色或定位点',
     description: '直接向当前漫画页（AI 整页或当前手动分镜格）添加一个角色／气泡定位点并选中，无需点击页面按钮或搜索框。',
@@ -4532,6 +5240,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         x: { type: 'number', description: '归一化横坐标 0.05~0.95' },
         y: { type: 'number', description: '归一化纵坐标 0.05~0.95' },
         bubbleText: { type: 'string', description: '气泡定位台词文本' },
+        castId: { type: 'string', description: '本话角色表成员 id 或名称；自动带入角色词与来源角色' },
+        sourceCharacterId: { type: 'string', description: '可选来源角色链 id' },
         panelId: { type: 'string', description: '手动模式下可选指定分镜格 id' },
       },
     },
@@ -4545,7 +5255,20 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       }
       const kind = rawKind === 'bubble' ? 'bubble' : 'character';
       const defaultPrefix = kind === 'character' ? '角色' : '气泡';
-      
+      const rawCastId = typeof args.castId === 'string' ? args.castId.trim() : '';
+      let castMember: ComicBookCastMember | undefined;
+      if (rawCastId) {
+        const activeBookNow = booksRef.current.find(book => book.id === activeBookIdRef.current) || booksRef.current[0];
+        const castMembers = activeBookNow?.spec?.castMembers || [];
+        castMember = castMembers.find(member => member.id === rawCastId || member.label === rawCastId);
+        if (!castMember) throw new Error(`未找到本话角色「${rawCastId}」，请先调用 list_comic_cast 核对`);
+      }
+      const explicitLabel = typeof args.label === 'string' && args.label.trim() ? args.label.trim() : '';
+      const explicitPrompt = typeof args.prompt === 'string' ? args.prompt : undefined;
+      const explicitNegative = typeof args.negativePrompt === 'string' ? args.negativePrompt : undefined;
+      const explicitSource = typeof args.sourceCharacterId === 'string' ? args.sourceCharacterId.trim() : '';
+      const sourceCharacterId = explicitSource || (castMember ? (castMember.characterChainId || castMember.id) : '');
+
       const panel = resolveTargetManualPanel(currentDraft, currentSelection, args.panelId);
       if (!panel) throw new Error('当前没有可添加定位点的分镜格');
       if (panel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT) {
@@ -4555,12 +5278,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const anchor: ComicAnchor = {
         id: createUuid(),
         kind,
-        label: typeof args.label === 'string' && args.label.trim() ? args.label.trim() : `${defaultPrefix} ${count + 1}`,
-        prompt: typeof args.prompt === 'string' ? args.prompt : '',
-        negativePrompt: typeof args.negativePrompt === 'string' ? args.negativePrompt : '',
+        label: explicitLabel || (castMember?.label || `${defaultPrefix} ${count + 1}`),
+        prompt: explicitPrompt !== undefined ? explicitPrompt : (castMember?.prompt || ''),
+        negativePrompt: explicitNegative !== undefined ? explicitNegative : (castMember?.negativePrompt || ''),
         x: clampAnchorCoord(args.x, 0.3 + ((count * 0.2) % 0.45)),
         y: clampAnchorCoord(args.y, 0.3 + ((count * 0.2) % 0.45)),
         enabled: true,
+        ...(sourceCharacterId ? { sourceCharacterId } : {}),
         ...(kind === 'bubble' ? { bubbleText: typeof args.bubbleText === 'string' ? args.bubbleText : '', bubbleShape: undefined, bubbleWritingMode: 'vertical' as const } : {}),
       };
       const nextSelection: ComicSelection = { kind: 'panel-anchor', panelId: panel.id, id: anchor.id };
@@ -4889,6 +5613,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   forceEmptySeed={forceEmptySeed}
                   onForceEmptySeedChange={onForceEmptySeedChange}
                   notify={notify}
+                  bookCastMembers={bookCastMembers}
+                  onToggleCastReference={handleToggleCastReference}
+                  onApplyAllCastReferences={handleApplyAllCastReferences}
+                  onOpenBookSpec={() => setBookSpecModal({ mode: 'edit', bookId: activeBookId })}
                   onSelectTab={setInspectorTab}
                   onSelect={handleSelectWithTab}
                   onQuickAddPanel={() => handleAddPanel(rectToPolygon(0.18, 0.22, 0.64, 0.32))}
@@ -5092,6 +5820,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           return buildDefaultComicBookSpec('manga-portrait', comicPrefs);
         })()}
         chains={chains}
+        characterChains={characterChains}
         onClose={() => setBookSpecModal(null)}
         onConfirm={handleConfirmBookSpec}
       />

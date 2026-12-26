@@ -263,24 +263,103 @@ export async function handleComicBookshelfRoute({
   const prefix = comicBookKeyPrefix(currentUser.id);
 
   if (isCollection) {
-    if (method !== 'GET') return error('Method not allowed', 405);
-    const rows = await db
-      .prepare('SELECT value FROM settings WHERE key >= ? AND key < ?')
-      .bind(prefix, prefix + '\uffff')
-      .all<{ value: string }>();
-    const books: ComicBook[] = [];
-    for (const row of rows.results || []) {
-      try {
-        const parsed: unknown = JSON.parse(row.value);
-        validateComicBook(parsed);
-        books.push(parsed);
-      } catch {
-        // 跳过单条损坏记录，避免阻塞其余作品加载
+    if (method === 'GET') {
+      const rows = await db
+        .prepare('SELECT value FROM settings WHERE key >= ? AND key < ?')
+        .bind(prefix, prefix + '\uffff')
+        .all<{ value: string }>();
+      const books: ComicBook[] = [];
+      for (const row of rows.results || []) {
+        try {
+          const parsed: unknown = JSON.parse(row.value);
+          validateComicBook(parsed);
+          books.push(parsed);
+        } catch {
+          // 跳过单条损坏记录，避免阻塞其余作品加载
+        }
       }
+      books.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      const wantSummary = url.searchParams.get('summary') === '1' || url.searchParams.get('summary') === 'true';
+      return json({ books: wantSummary ? books.map(summarizeComicBook) : books });
     }
-    books.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    const wantSummary = url.searchParams.get('summary') === '1' || url.searchParams.get('summary') === 'true';
-    return json({ books: wantSummary ? books.map(summarizeComicBook) : books });
+    if (method !== 'POST') return error('Method not allowed', 405);
+
+    const raw = await request.text();
+    if (raw.length > COMIC_BOOK_MAX_CHARS) {
+      return error('单部漫画作品资料过大，请拆分新话保存', 413);
+    }
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return error('漫画作品资料无效', 400);
+    }
+    const envelope = isPlainRecord(parsed) ? parsed : null;
+    const candidateRaw = envelope && envelope.book && typeof envelope.book === 'object' ? envelope.book : parsed;
+    if (!isPlainRecord(candidateRaw)) return error('漫画作品资料无效', 400);
+
+    const now = Date.now();
+    const candidate: Record<string, unknown> = { ...candidateRaw };
+    if (typeof candidate.id !== 'string' || !candidate.id.trim()) {
+      candidate.id = `book_${now}_${Math.random().toString(36).slice(2, 8)}`;
+    }
+    if (candidate.revision === undefined || candidate.revision === null) candidate.revision = 0;
+    if (typeof candidate.createdAt !== 'number' || !Number.isFinite(candidate.createdAt)) candidate.createdAt = now;
+    if (typeof candidate.updatedAt !== 'number' || !Number.isFinite(candidate.updatedAt)) candidate.updatedAt = now;
+
+    let incoming: ComicBook;
+    try {
+      validateComicBook(candidate);
+      incoming = candidate;
+    } catch (cause) {
+      return error(cause instanceof Error ? cause.message : '漫画作品资料无效', 400);
+    }
+
+    const key = comicBookStorageKey(currentUser.id, incoming.id);
+    const existingRow = await db.prepare('SELECT key FROM settings WHERE key = ?').bind(key).first<{ key: string }>();
+    if (existingRow) {
+      return json({ error: 'Comic book already exists', code: 'book_already_exists' }, 409);
+    }
+
+    const {
+      expectedRevision: _ignoredExpectedRevision,
+      forceOverwrite: _ignoredForceOverwrite,
+      ...bookFields
+    } = incoming as ComicBook & { expectedRevision?: unknown; forceOverwrite?: unknown };
+
+    const saved: ComicBook = {
+      ...bookFields,
+      id: incoming.id,
+      title: incoming.title.trim(),
+      description: (incoming.description || '').trim(),
+      pages: incoming.pages,
+      revision: (incoming.revision ?? 0) + 1,
+      createdAt: incoming.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    try {
+      await ensureHistoryRecycleSchema(db);
+      await db
+        .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
+        .bind(key, JSON.stringify(saved))
+        .run();
+    } catch (cause) {
+      const msg = cause instanceof Error ? cause.message : String(cause);
+      if (msg.includes('history_reference_target_recycled')) {
+        return json({
+          error: '该漫画页引用了已移入回收站的历史原图，请先从回收站恢复该图后再保存',
+          code: 'history_reference_target_recycled',
+        }, 409);
+      }
+      if (/UNIQUE constraint failed/i.test(msg)) {
+        return json({ error: 'Comic book already exists', code: 'book_already_exists' }, 409);
+      }
+      throw cause;
+    }
+
+    return json({ book: saved }, 201);
   }
 
   const bookId = decodeURIComponent(itemMatch![1]);

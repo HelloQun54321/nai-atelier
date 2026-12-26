@@ -276,19 +276,25 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
     'get_comic_studio_state',
     'list_comic_templates',
     'list_comic_anchors',
-    'apply_comic_template',
-    'apply_comic_storyboard',
-    'add_comic_anchor',
-    'update_comic_anchor',
+    'list_comic_cast',
     'read_comic_page',
     'switch_comic_page',
-    'plan_comic_storyboard',
+    'inspect_comic_canvas',
+    'add_comic_page',
+    'duplicate_comic_page',
+    'reorder_comic_pages',
+    'delete_comic_page',
+    'update_comic_cast',
+    'apply_comic_cast_references',
+    'apply_comic_template',
+    'apply_comic_storyboard',
     'edit_comic_panel',
+    'add_comic_anchor',
+    'update_comic_anchor',
     'apply_comic_layout',
     'style_comic_bubbles',
     'layout_comic_bubbles',
-    'generate_and_letter_comic',
-    'inspect_comic_canvas',
+    'generate_comic_page',
   ]);
   for (const field of ['storyPrompt', 'targetPanelCount', 'width', 'height', 'dialogueMode', 'castCharacters', 'existingGuidePanels', 'preserveExistingLayout', 'templateId', 'custom', 'scope', 'category']) {
     assert.ok(field in comicTool.parameters.properties, `缺少顶层可选字段 ${field}`);
@@ -297,13 +303,17 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
     assert.ok(!(removedField in comicTool.parameters.properties), `不应再暴露过时字段 ${removedField}`);
   }
 
-  for (const roCmd of ['get_comic_studio_state', 'list_comic_templates', 'list_comic_anchors']) {
+  for (const roCmd of ['get_comic_studio_state', 'list_comic_templates', 'list_comic_anchors', 'list_comic_cast']) {
     const res = JSON.parse((await comicTool.execute('ro', { action: 'canvas_command', command: roCmd, category: roCmd === 'list_comic_templates' ? '4-panel' : undefined })).content[0].text);
     assert.equal(res.command, roCmd);
   }
   assert.equal(uiCalls[1].args.category, '4-panel');
 
-  for (const rwCmd of ['apply_comic_template', 'apply_comic_storyboard', 'add_comic_anchor', 'update_comic_anchor', 'unknown_cmd']) {
+  for (const rwCmd of [
+    'apply_comic_template', 'apply_comic_storyboard', 'add_comic_anchor', 'update_comic_anchor',
+    'add_comic_page', 'duplicate_comic_page', 'reorder_comic_pages', 'delete_comic_page',
+    'update_comic_cast', 'apply_comic_cast_references', 'generate_comic_page', 'unknown_cmd',
+  ]) {
     await assert.rejects(() => comicTool.execute('rw', { action: 'canvas_command', command: rwCmd }), /只读权限/);
   }
 
@@ -380,4 +390,161 @@ test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼
   });
   assert.deepEqual(compactPlanInputs[0], { storyPrompt: '不再自动带入自定义素材' });
   assert.equal(assetPaths.some(path => path.includes('comic-assets')), false);
+});
+
+test('manage_comic_studio 建书/改书安全合并与受控整页生图回执', async () => {
+  const requests = [];
+  const uiCalls = [];
+  let uiResult = { pageId: 'page-1', panelCount: 4 };
+  const existingBook = {
+    id: 'book-1',
+    title: '旧标题',
+    description: '旧简介',
+    pages: [{ id: 'page-1', version: 1 }],
+    revision: 3,
+    createdAt: 100,
+    updatedAt: 200,
+    spec: {
+      paperPresetId: 'manga-portrait',
+      dialogueMode: 'clean-vector',
+      marginX: 0.04,
+      gutterX: 14,
+      castMembers: [{ id: 'old', label: '旧角色', prompt: 'old' }],
+    },
+  };
+  const svc = createSvc('full');
+  const tools = Object.fromEntries(svc.createTools({ params: {} }, { clientSettings: {} }, () => {}, {
+    requestJson: async (path, options = {}) => {
+      requests.push({ path, options });
+      if (path === '/api/comic-books' && options.method === 'POST') return { book: options.body };
+      if (path === '/api/comic-books/book-1' && (!options.method || options.method === 'GET')) return { book: existingBook };
+      if (path === '/api/comic-books/book-1' && options.method === 'PUT') return { book: options.body.book };
+      return {};
+    },
+    requestUI: async op => {
+      uiCalls.push(op);
+      return { result: uiResult };
+    },
+  }, { imageInput: true }).map(t => [t.name, t]));
+
+  // create_book：缺省 id/pages 时生成合法单格首页并同步 spec 画幅与 dialogueMode
+  await tools.manage_comic_studio.execute('c1', {
+    action: 'create_book',
+    name: '  超长标题'.padEnd(130, '字'),
+    payload: {
+      description: ' 简介 ',
+      spec: { paperPresetId: 'square-page', dialogueMode: 'ai-bubble', castMembers: [{ id: 'hero', label: '主角', prompt: 'heroine' }] },
+    },
+  });
+  const createRequest = requests[0];
+  const createBody = createRequest.options.body;
+  assert.equal(createRequest.path, '/api/comic-books');
+  assert.equal(createRequest.options.method, 'POST');
+  assert.match(createBody.id, /^book_\d+_[a-z0-9]+$/);
+  assert.equal(createBody.title.length, 120);
+  assert.ok(createBody.title.startsWith('超长标题'));
+  assert.equal(createBody.description, '简介');
+  assert.equal(createBody.revision, 0);
+  assert.equal(createBody.pages.length, 1);
+  const createdPage = createBody.pages[0];
+  assert.equal(createdPage.version, 1);
+  assert.equal(createdPage.title, '第 1 页');
+  assert.equal(createdPage.width, 1024);
+  assert.equal(createdPage.height, 1024);
+  assert.equal(createdPage.paperPresetId, 'square-page');
+  assert.equal(createdPage.dialogueMode, 'ai-bubble');
+  assert.equal(createdPage.panels.length, 1);
+  assert.equal(createdPage.panels[0].points.length, 4);
+  assert.equal(createdPage.aiPage.layoutLockMode, 'infill');
+  assert.equal(createdPage.aiPage.guidePanels.length, 1);
+  assert.deepEqual(createdPage.bubbles, []);
+  assert.deepEqual(createdPage.texts, []);
+  assert.deepEqual(createdPage.strokes, []);
+  assert.deepEqual(createdPage.stickers, []);
+  assert.deepEqual(createBody.spec.castMembers[0], { id: 'hero', label: '主角', prompt: 'heroine' });
+
+  // create_book：已有 pages 时保留原页
+  await tools.manage_comic_studio.execute('c2', {
+    action: 'create_book',
+    payload: { id: 'custom-book', title: ' 已存在页 ', pages: [{ id: 'p0' }] },
+  });
+  const secondCreateBody = requests.at(-1).options.body;
+  assert.equal(secondCreateBody.id, 'custom-book');
+  assert.equal(secondCreateBody.title, '已存在页');
+  assert.deepEqual(secondCreateBody.pages, [{ id: 'p0' }]);
+
+  // update_book：未传完整 pages 时先 GET，合并 title/description/spec 并携带 expectedRevision
+  await tools.manage_comic_studio.execute('u1', {
+    action: 'update_book',
+    id: 'book-1',
+    name: '  新标题  ',
+    payload: { spec: { castMembers: [{ id: 'new', label: '新角色', prompt: 'new' }] } },
+  });
+  const getRequest = requests.find(item => item.path === '/api/comic-books/book-1' && (!item.options.method || item.options.method === 'GET'));
+  assert.ok(getRequest);
+  const putRequest = requests.find(item => item.options.method === 'PUT');
+  assert.equal(putRequest.path, '/api/comic-books/book-1');
+  assert.equal(putRequest.options.body.expectedRevision, 3);
+  const mergedBook = putRequest.options.body.book;
+  assert.equal(mergedBook.title, '新标题');
+  assert.equal(mergedBook.description, '旧简介');
+  assert.deepEqual(mergedBook.pages, existingBook.pages);
+  assert.equal(mergedBook.spec.paperPresetId, 'manga-portrait');
+  assert.equal(mergedBook.spec.marginX, 0.04);
+  assert.deepEqual(mergedBook.spec.castMembers, [{ id: 'new', label: '新角色', prompt: 'new' }]);
+
+  // update_book：传完整 pages 时直接 PUT，不先 GET，并截断超长标题
+  const beforeFullUpdate = requests.length;
+  await tools.manage_comic_studio.execute('u2', {
+    action: 'update_book',
+    id: 'book-1',
+    payload: {
+      title: '完整页标题'.repeat(40),
+      description: '新简介',
+      pages: [{ id: 'page-2', version: 1 }],
+      expectedRevision: 4,
+    },
+  });
+  assert.equal(requests.length - beforeFullUpdate, 1);
+  const fullPut = requests.at(-1);
+  assert.equal(fullPut.options.method, 'PUT');
+  assert.equal(fullPut.options.body.expectedRevision, 4);
+  assert.equal(fullPut.options.body.book.title.length, 120);
+  assert.equal(fullPut.options.body.book.description, '新简介');
+  assert.deepEqual(fullPut.options.body.book.pages, [{ id: 'page-2', version: 1 }]);
+
+  // canvas_command：apply_comic_storyboard 回执校验、generate_comic_page 超时/requestId/取消回执
+  uiResult = { pageId: 'page-1', panelCount: 4 };
+  await tools.manage_comic_studio.execute('s1', {
+    action: 'canvas_command',
+    command: 'apply_comic_storyboard',
+    payload: { storyPrompt: 'xxx' },
+  });
+  uiResult = { pageId: 'page-1' };
+  await assert.rejects(
+    () => tools.manage_comic_studio.execute('s2', { action: 'canvas_command', command: 'apply_comic_storyboard' }),
+    /回执/,
+  );
+
+  uiResult = { ok: true, outcome: 'completed', pageId: 'page-1', pageNumber: 1 };
+  await tools.manage_comic_studio.execute('g1', { action: 'canvas_command', command: 'generate_comic_page', payload: { pageId: 'page-1' } });
+  const generationCall = uiCalls.at(-1);
+  assert.equal(generationCall.timeoutMs, 300_000);
+  assert.match(generationCall.args.requestId, /^comic_gen_\d+_[a-z0-9]+$/);
+
+  uiResult = { ok: false, outcome: 'cancelled' };
+  const cancelled = await tools.manage_comic_studio.execute('g2', {
+    action: 'canvas_command',
+    command: 'generate_comic_page',
+    payload: { pageId: 'page-1', requestId: 'req-user' },
+  });
+  assert.deepEqual(cancelled.details, { ok: false, outcome: 'cancelled' });
+  assert.equal(uiCalls.at(-1).args.requestId, 'req-user');
+  assert.equal(uiCalls.at(-1).timeoutMs, 300_000);
+
+  uiResult = { ok: true, outcome: 'failed' };
+  await assert.rejects(
+    () => tools.manage_comic_studio.execute('g3', { action: 'canvas_command', command: 'generate_comic_page', payload: { pageId: 'page-1' } }),
+    /回执/,
+  );
 });

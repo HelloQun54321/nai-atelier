@@ -31,6 +31,7 @@ import { useNaiRuntime } from '../../services/naiRuntime';
 import type {
   ComicAnchor,
   ComicAnchorKind,
+  ComicBookCastMember,
   ComicPageDraft,
   ComicPanel,
   ComicSelection,
@@ -60,6 +61,7 @@ interface ComicInspectorManualPanelTabProps {
   activePanel?: ComicPanel;
   selection?: ComicSelection;
   allCharacterChains: PromptChain[];
+  bookCastMembers?: ComicBookCastMember[];
   promptTidyOption?: PromptTidyOptions;
   copyPrompt: (value: string, label: string) => void;
   hasPageImage: boolean;
@@ -91,6 +93,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   activePanel,
   selection,
   allCharacterChains,
+  bookCastMembers,
   promptTidyOption,
   copyPrompt,
   hasPageImage,
@@ -569,6 +572,35 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             </>
           )}
         >
+          {bookCastMembers && bookCastMembers.length > 0 && (
+            <div className="flex min-w-0 flex-wrap items-center gap-1" data-manual-cast-members>
+              <span className="flex-none pr-0.5 text-micro font-semibold text-gray-400">{t('本话角色')}</span>
+              {bookCastMembers.map(member => {
+                const label = member.label.trim() || t('未命名角色');
+                return (
+                  <button
+                    key={member.id}
+                    type="button"
+                    {...COMIC_CONTROL_PROPS}
+                    data-control-size="compact"
+                    aria-label={t('添加本话角色定位：{0}', [label])}
+                    disabled={reachedAnchorHardLimit}
+                    title={reachedAnchorHardLimit ? t('单格已达 24 个定位点上限') : label}
+                    onClick={() => addAnchorToPanel(activePanel, 'character', {
+                      label: member.label,
+                      prompt: member.prompt,
+                      negativePrompt: member.negativePrompt || '',
+                      sourceCharacterId: member.characterChainId,
+                    })}
+                    className="inline-flex h-6 max-w-full items-center rounded-md border border-gray-200 bg-white px-1.5 text-micro font-medium text-gray-600 transition-colors hover:border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] hover:text-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                  >
+                    <span className="max-w-[7rem] truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {characterPickerOpen && (
             <AnchorCharacterPicker
               query={charQuery}

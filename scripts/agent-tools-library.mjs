@@ -26,6 +26,7 @@ export const COMIC_READ_COMMANDS = [
   'get_comic_studio_state',
   'list_comic_templates',
   'list_comic_anchors',
+  'list_comic_cast',
   'read_comic_page',
   'switch_comic_page',
   'inspect_comic_canvas',
@@ -34,20 +35,155 @@ const COMIC_CANVAS_COMMANDS = [
   'get_comic_studio_state',
   'list_comic_templates',
   'list_comic_anchors',
-  'apply_comic_template',
-  'apply_comic_storyboard',
-  'add_comic_anchor',
-  'update_comic_anchor',
+  'list_comic_cast',
   'read_comic_page',
   'switch_comic_page',
-  'plan_comic_storyboard',
+  'inspect_comic_canvas',
+  'add_comic_page',
+  'duplicate_comic_page',
+  'reorder_comic_pages',
+  'delete_comic_page',
+  'update_comic_cast',
+  'apply_comic_cast_references',
+  'apply_comic_template',
+  'apply_comic_storyboard',
   'edit_comic_panel',
+  'add_comic_anchor',
+  'update_comic_anchor',
   'apply_comic_layout',
   'style_comic_bubbles',
   'layout_comic_bubbles',
-  'generate_and_letter_comic',
-  'inspect_comic_canvas',
+  'generate_comic_page',
 ];
+
+const comicRandomSuffix = () => randomBytes(3).toString('hex');
+const isComicObject = value => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+const COMIC_PAPER_LAYOUT_PRESETS = {
+  'manga-portrait': { width: 832, height: 1216, readingDirection: 'rtl', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 3, borderColor: '#111827' },
+  'manga-spread': { width: 1216, height: 832, readingDirection: 'rtl', marginX: 0.035, marginY: 0.035, gutterX: 14, gutterY: 14, borderWidth: 3, borderColor: '#111827' },
+  'webtoon-strip': { width: 832, height: 2048, readingDirection: 'ltr', marginX: 0.03, marginY: 0.03, gutterX: 12, gutterY: 22, borderWidth: 2, borderColor: '#111827' },
+  'webtoon-vertical': { width: 832, height: 2048, readingDirection: 'ltr', marginX: 0.03, marginY: 0.03, gutterX: 12, gutterY: 22, borderWidth: 2, borderColor: '#111827' },
+  'square-page': { width: 1024, height: 1024, readingDirection: 'ltr', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 3, borderColor: '#111827' },
+  'square-1024': { width: 1024, height: 1024, readingDirection: 'ltr', marginX: 0.04, marginY: 0.04, gutterX: 14, gutterY: 14, borderWidth: 3, borderColor: '#111827' },
+};
+
+const normalizeComicPageDialogueMode = value =>
+  value === 'ai-bubble' || value === 'empty-bubble' || value === 'ai-text' ? 'ai-bubble' : 'clean-vector';
+
+const createBlankComicPage = spec => {
+  const safeSpec = isComicObject(spec) ? spec : {};
+  const rawPresetId = typeof safeSpec.paperPresetId === 'string' && safeSpec.paperPresetId.trim()
+    ? safeSpec.paperPresetId.trim()
+    : 'manga-portrait';
+  const preset = COMIC_PAPER_LAYOUT_PRESETS[rawPresetId] || COMIC_PAPER_LAYOUT_PRESETS['manga-portrait'];
+  const numberOr = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Number(value))) : fallback;
+  const width = Math.round(numberOr(safeSpec.width, 256, 4096, preset.width));
+  const height = Math.round(numberOr(safeSpec.height, 256, 4096, preset.height));
+  const marginX = Math.round(numberOr(safeSpec.marginX, 0, 0.2, preset.marginX) * 10000) / 10000;
+  const marginY = safeSpec.marginLinked === true ? marginX : Math.round(numberOr(safeSpec.marginY, 0, 0.2, preset.marginY) * 10000) / 10000;
+  const gutterX = Math.round(numberOr(safeSpec.gutterX, 0, 64, preset.gutterX));
+  const gutterY = safeSpec.gutterLinked === true ? gutterX : Math.round(numberOr(safeSpec.gutterY, 0, 64, preset.gutterY));
+  const gutterPx = Math.round((gutterX + gutterY) / 2);
+  const borderWidth = Math.round(numberOr(safeSpec.borderWidth, 0, 64, preset.borderWidth));
+  const borderColor = typeof safeSpec.borderColor === 'string' && safeSpec.borderColor.trim() ? safeSpec.borderColor.trim() : preset.borderColor;
+  const backgroundColor = typeof safeSpec.backgroundColor === 'string' && safeSpec.backgroundColor.trim() ? safeSpec.backgroundColor.trim() : '#ffffff';
+  const readingDirection = safeSpec.readingDirection === 'rtl' || safeSpec.readingDirection === 'ltr' ? safeSpec.readingDirection : preset.readingDirection;
+  const dialogueMode = normalizeComicPageDialogueMode(safeSpec.dialogueMode);
+  const spanX = Math.max(0.1, 1 - marginX * 2);
+  const spanY = Math.max(0.1, 1 - marginY * 2);
+  const points = [
+    { x: marginX, y: marginY },
+    { x: marginX + spanX, y: marginY },
+    { x: marginX + spanX, y: marginY + spanY },
+    { x: marginX, y: marginY + spanY },
+  ];
+  const now = Date.now();
+  const pageId = `page_${now}_${comicRandomSuffix()}`;
+  return {
+    version: 1,
+    id: pageId,
+    title: '第 1 页',
+    paperPresetId: rawPresetId,
+    width,
+    height,
+    backgroundColor,
+    gutterPx,
+    gutterX,
+    gutterY,
+    marginX,
+    marginY,
+    readingDirection,
+    creationMode: 'manual',
+    dialogueMode,
+    ...(safeSpec.colorMode === 'color' || safeSpec.colorMode === 'monochrome' ? { colorMode: safeSpec.colorMode } : {}),
+    v5Model: 'nai-diffusion-5-full',
+    ...(typeof safeSpec.styleChainId === 'string' && safeSpec.styleChainId ? { styleChainId: safeSpec.styleChainId } : {}),
+    globalBasePrompt: typeof safeSpec.globalBasePrompt === 'string' ? safeSpec.globalBasePrompt : '',
+    globalNegativePrompt: typeof safeSpec.globalNegativePrompt === 'string' ? safeSpec.globalNegativePrompt : '',
+    steps: 23,
+    scale: 5,
+    sampler: 'k_euler_ancestral',
+    noiseSchedule: 'karras',
+    cfgRescale: 0,
+    variety: false,
+    qualityPresetId: 'standard',
+    ucPresetId: 'light',
+    panels: [{
+      id: `panel_${now}_${comicRandomSuffix()}`,
+      name: '第 1 格',
+      points,
+      rotation: 0,
+      zIndex: 1,
+      borderColor,
+      borderWidth,
+      backgroundColor: '#ffffff',
+      prompt: '',
+      negativePrompt: '',
+      anchors: [],
+      useCoords: true,
+    }],
+    aiPage: {
+      storyPrompt: '',
+      targetPanelCount: 1,
+      castCharacterIds: [],
+      splitMode: 'auto',
+      layoutHint: 'single full-page panel, crisp white gutters',
+      guidePanels: [{
+        id: `guide_${now}_${comicRandomSuffix()}`,
+        label: '第 1 格',
+        summary: '',
+        x: marginX,
+        y: marginY,
+        width: spanX,
+        height: spanY,
+        points: points.map(point => ({ ...point })),
+      }],
+      anchors: [],
+      showGuideOverlay: true,
+      layoutLockMode: 'infill',
+      autoTrimFrames: true,
+      gutterStyle: backgroundColor.toLowerCase() === '#0f172a' ? 'black-flashback' : 'white',
+      carveBubbleHoles: true,
+      projectSketchLayer: false,
+      projectSfxText: false,
+      sceneAtmosphere: '',
+      breakoutZones: [],
+    },
+    strokes: [],
+    bubbles: [],
+    texts: [],
+    stickers: [],
+    layers: {
+      panels: { visible: true, locked: false, order: 0 },
+      drawing: { visible: true, locked: false, order: 1 },
+      bubbles: { visible: true, locked: false, order: 2 },
+      stickers: { visible: true, locked: false, order: 3 },
+    },
+    snapEnabled: true,
+    updatedAt: now,
+  };
+};
 
 const pickDefined = (source, keys) => {
   const out = {};
@@ -1130,7 +1266,7 @@ export function createLibraryAgentTools(ctx) {
     {
       name: 'manage_comic_studio',
       label: '管理漫画工坊',
-      description: '管理漫画书架、漫画字体、读取当前漫画页与分镜模板列表、直接套用分镜模板、分镜规划（plan_storyboard）并应用到当前页、画布锚点管理以及当前页分镜与排版嵌字指令。统一格子画布（多格=分格，单满页格=整页图），不假设旧 AI 整页模式、后端素材库或贴纸/独立图片图层。plan_storyboard 只返回规划，须经用户确认后再用 canvas_command(apply_comic_storyboard) 落盘；当前漫画页操作用 canvas_command，command 指定命令，payload 传参数。先 read_comic_page 取得 pageId、图层 ID 和命令参数。视觉排版先 inspect_comic_canvas({hideLettering:true})，再 layout_comic_bubbles({pageId,ids,avoid,speakers})。',
+      description: '管理漫画作品与漫画工坊：list_books/get_book/create_book/update_book/delete_book 维护书架，管理漫画字体；canvas_command 提供统一格子画布操作（多格=分格，单满页格=整页图，不假设旧 AI 整页模式、后端素材库或贴纸/独立图片图层）：读取当前状态/模板/锚点/本话出场角色表/当前页/画布预览，页级管理（add_comic_page/duplicate_comic_page/reorder_comic_pages/delete_comic_page/switch_comic_page），更新本话角色表与装配精准参考（apply_comic_cast_references 为收费参考，须先明确告知并按需装配），套用模板/分镜格/锚点/排版嵌字，以及受控整页生图 generate_comic_page（生图后用 inspect_comic_canvas 审图再嵌气泡）。plan_storyboard 只返回规划，须经用户确认后用 canvas_command(apply_comic_storyboard) 一次写入统一格子画布；add_comic_anchor 传 castId 可自动带入角色词。画布命令用 command 指定命令，payload 传参数；先 read_comic_page 取得 pageId、图层 ID 和命令参数。视觉排版先 inspect_comic_canvas({hideLettering:true})，再 layout_comic_bubbles({pageId,ids,avoid,speakers})。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('list_books'), Type.Literal('get_book'), Type.Literal('create_book'), Type.Literal('update_book'), Type.Literal('delete_book'),
@@ -1141,10 +1277,10 @@ export function createLibraryAgentTools(ctx) {
         id: Type.Optional(Type.String()),
         name: Type.Optional(Type.String()),
         payload: Type.Optional(Type.Record(Type.String(), Type.Unknown(), {
-          description: '附加参数对象（顶层同名可选字段会合并覆盖 payload）。plan_storyboard：{ storyPrompt（必填）, targetPanelCount（2..8）, width, height, dialogueMode（clean-vector|ai-bubble）, castCharacters（[{ name, prompt }]）, existingGuidePanels（[{ label, x, y, width, height, points? }]）, preserveExistingLayout（bool）}；apply_comic_template：{ templateId（必填）, custom（bool）, scope（full|top|bottom|left|right）}；apply_comic_storyboard：直接传 plan_storyboard 返回对象（含 title/layoutHint/guidePanels/anchors）；list_comic_templates：{ category }；add_comic_anchor：{ kind（character | bubble，背景/环境写进画格 prompt）, label, prompt, x, y, bubbleText? }。',
+          description: '附加参数对象（顶层同名可选字段会合并覆盖 payload）。plan_storyboard：{ storyPrompt（必填）, targetPanelCount（2..8）, width, height, dialogueMode（clean-vector|ai-bubble）, castCharacters（[{ name, prompt }]）, existingGuidePanels（[{ label, x, y, width, height, points? }]）, preserveExistingLayout（bool）}；create_book：{ title?, description?, spec?, pages?（缺省自动生成单格首页）}；update_book：{ title?, description?, spec?（合并原 spec 字段，含 castMembers）, pages?（缺省保留现有页）}；apply_comic_template：{ templateId（必填）, custom（bool）, scope（full|top|bottom|left|right）}；apply_comic_storyboard：直接传 plan_storyboard 返回对象（含 title/layoutHint/guidePanels/anchors）；list_comic_templates：{ category }；list_comic_cast：{}；update_comic_cast：{ castMembers（[{ id?, characterChainId?, label, prompt, negativePrompt?, reference? }]）}；apply_comic_cast_references：{ castIds?, pageId? }；页管理：{ pageId?, pageNumber? }；add_comic_anchor：{ kind（character | bubble，背景/环境写进画格 prompt）, label, prompt, x, y, bubbleText?, castId?（传 castId 自动带入角色词）}；generate_comic_page：{ pageId?, requestId?, operation?, layoutLockMode? }。',
         })),
         command: Type.Optional(Type.Union(COMIC_CANVAS_COMMANDS.map(cmd => Type.Literal(cmd)), {
-          description: 'canvas_command 命令名：只读 get_comic_studio_state（当前漫画页/分镜格/画布尺寸/模板数量）、list_comic_templates（内置与自定义分镜模板列表）、list_comic_anchors（当前页锚点列表）、read_comic_page（当前页、图层与命令参数）、switch_comic_page（按 pageNumber/pageId 切页）、inspect_comic_canvas（漫画画布预览）；写入 apply_comic_template（套用模板）、apply_comic_storyboard（应用 plan_storyboard 结果）、plan_comic_storyboard（按漫画 AI 配置编排当前页）、edit_comic_panel（切模式/选格/填词）、add_comic_anchor（新增定位点；kind 仅支持 character | bubble，背景/环境写进画格 prompt）、update_comic_anchor（更新锚点）、apply_comic_layout（嵌字）、style_comic_bubbles（调整气泡样式）、layout_comic_bubbles（智能气泡排版）、generate_and_letter_comic（整页生成并嵌字）。',
+          description: 'canvas_command 命令名：只读 get_comic_studio_state（当前漫画页/分镜格/画布尺寸/模板数量）、list_comic_templates（内置与自定义分镜模板列表）、list_comic_anchors（当前页锚点列表）、list_comic_cast（本话出场角色表）、read_comic_page（当前页、图层与命令参数）、switch_comic_page（按 pageNumber/pageId 切页）、inspect_comic_canvas（漫画画布预览）；页管理 add_comic_page（新增页）、duplicate_comic_page（复制页）、reorder_comic_pages（调整页序）、delete_comic_page（删除页）；角色表与参考 update_comic_cast（更新本话出场角色表）、apply_comic_cast_references（按角色表装配精准参考）；编排与画布 apply_comic_template（套用模板）、apply_comic_storyboard（一次写入 plan_storyboard 规划）、edit_comic_panel（切模式/选格/填词）、add_comic_anchor（新增定位点，支持 castId 自动带入角色词；kind 仅支持 character | bubble，背景/环境写进画格 prompt）、update_comic_anchor（更新锚点）、apply_comic_layout（嵌字）、style_comic_bubbles（调整气泡样式）、layout_comic_bubbles（智能气泡排版）；受控整页生图 generate_comic_page（遵循只读拦截/标准确认/完全访问直行，生成后用 inspect_comic_canvas 审图再嵌气泡）。',
         })),
         storyPrompt: Type.Optional(Type.String({ description: 'plan_storyboard：本页剧情大纲或分镜台本（与 payload.storyPrompt 等价）' })),
         targetPanelCount: Type.Optional(Type.Number({ minimum: 2, maximum: 8, description: 'plan_storyboard：目标分镜格数（2~8）' })),
@@ -1167,8 +1303,119 @@ export function createLibraryAgentTools(ctx) {
         switch (args.action) {
           case 'list_books': return { content: jsonText(await readProject('/api/comic-books')) };
           case 'get_book': if (!id) throw new Error('读取漫画作品必须提供 id'); return { content: jsonText(await readProject(`/api/comic-books/${encoded}`)) };
-          case 'create_book': { const res = await readProject('/api/comic-books', { method: 'POST', body: { ...payload, ...(args.name ? { title: text(args.name).slice(0, 160) } : {}) } }); changed('comic_books'); return { content: jsonText(res), details: res }; }
-          case 'update_book': { if (!id) throw new Error('更新漫画作品必须提供 id'); const res = await readProject(`/api/comic-books/${encoded}`, { method: 'PUT', body: { ...payload, ...(args.name ? { title: text(args.name).slice(0, 160) } : {}) } }); changed('comic_books'); return { content: jsonText(res), details: res }; }
+          case 'create_book': {
+            const { spec: rawSpec, title: rawTitleValue, description: rawDescription, pages: rawPages, id: rawId, revision: _revision, ...rest } = payload;
+            const spec = isComicObject(rawSpec) ? rawSpec : undefined;
+            const rawTitle = text(args.name ?? '').trim() || text(rawTitleValue ?? '').trim();
+            const title = rawTitle.slice(0, 120) || '未命名漫画';
+            const pages = Array.isArray(rawPages) && rawPages.length > 0 ? rawPages : [createBlankComicPage(spec)];
+            const bookId = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : `book_${Date.now()}_${comicRandomSuffix()}`;
+            const body = {
+              ...rest,
+              id: bookId,
+              title,
+              description: typeof rawDescription === 'string' ? rawDescription.trim().slice(0, 500) : '',
+              pages,
+              revision: 0,
+              ...(spec ? { spec } : {}),
+            };
+            const res = await readProject('/api/comic-books', { method: 'POST', body });
+            changed('comic_books');
+            return { content: jsonText(res), details: res };
+          }
+          case 'update_book': {
+            if (!id) throw new Error('更新漫画作品必须提供 id');
+            if (payload.spec !== undefined && !isComicObject(payload.spec)) throw new Error('漫画作品 spec 必须为对象');
+            if (payload.description !== undefined && typeof payload.description !== 'string') throw new Error('漫画作品简介无效');
+            const payloadSpec = isComicObject(payload.spec) ? payload.spec : undefined;
+            const requestedTitle = (text(args.name ?? '').trim() || text(payload.title ?? '').trim()).slice(0, 120);
+            const hasFullPages = Array.isArray(payload.pages) && payload.pages.length > 0;
+            let res;
+            if (!hasFullPages) {
+              const existingResponse = await readProject(`/api/comic-books/${encoded}`);
+              const existing = isComicObject(existingResponse?.book)
+                ? existingResponse.book
+                : isComicObject(existingResponse)
+                  ? existingResponse
+                  : null;
+              if (!existing) throw new Error('漫画作品不存在或读取失败');
+              const existingSpec = isComicObject(existing.spec) ? existing.spec : undefined;
+              const cleanPayloadSpec = payloadSpec
+                ? Object.fromEntries(Object.entries(payloadSpec).filter(([, value]) => value !== undefined))
+                : undefined;
+              let mergedSpec;
+              if (cleanPayloadSpec || payload.castMembers !== undefined) {
+                mergedSpec = { ...(existingSpec || {}), ...(cleanPayloadSpec || {}) };
+                if ((!cleanPayloadSpec || !Object.prototype.hasOwnProperty.call(cleanPayloadSpec, 'castMembers')) && payload.castMembers !== undefined) {
+                  mergedSpec.castMembers = payload.castMembers;
+                }
+              }
+              const {
+                pages: _pages,
+                expectedRevision: _expectedRevision,
+                forceOverwrite: _forceOverwrite,
+                id: _id,
+                revision: _existingRevision,
+                createdAt: _createdAt,
+                updatedAt: _updatedAt,
+                title: _title,
+                description: _description,
+                spec: _spec,
+                castMembers: _castMembers,
+                ...extraPatch
+              } = payload;
+              const mergedBook = {
+                ...existing,
+                ...extraPatch,
+                id,
+                title: requestedTitle || text(existing.title).trim().slice(0, 120),
+                description: payload.description !== undefined ? payload.description.trim().slice(0, 500) : existing.description,
+                pages: existing.pages,
+                ...(mergedSpec !== undefined ? { spec: mergedSpec } : {}),
+              };
+              res = await readProject(`/api/comic-books/${encoded}`, {
+                method: 'PUT',
+                body: { book: mergedBook, expectedRevision: existing.revision },
+              });
+            } else {
+              const {
+                pages,
+                expectedRevision,
+                forceOverwrite,
+                id: _id,
+                title: _title,
+                description: _description,
+                spec: _spec,
+                castMembers: _castMembers,
+                ...bookPatch
+              } = payload;
+              const finalSpec = payloadSpec
+                ? (payload.castMembers !== undefined && !Object.prototype.hasOwnProperty.call(payloadSpec, 'castMembers')
+                    ? { ...payloadSpec, castMembers: payload.castMembers }
+                    : payloadSpec)
+                : payload.castMembers !== undefined
+                  ? { castMembers: payload.castMembers }
+                  : undefined;
+              const book = {
+                ...bookPatch,
+                id,
+                pages,
+                ...(requestedTitle || payload.title !== undefined ? { title: requestedTitle } : {}),
+                ...(payload.description !== undefined ? { description: payload.description.trim().slice(0, 500) } : {}),
+                ...(finalSpec !== undefined ? { spec: finalSpec } : {}),
+              };
+              res = await readProject(`/api/comic-books/${encoded}`, {
+                method: 'PUT',
+                body: {
+                  book,
+                  ...(expectedRevision !== undefined ? { expectedRevision } : {}),
+                  ...(forceOverwrite === true ? { forceOverwrite: true } : {}),
+                },
+              });
+            }
+            changed('comic_books');
+            return { content: jsonText(res), details: res };
+          }
           case 'delete_book': { if (!id) throw new Error('删除漫画作品必须提供 id'); return pending('delete_comic_book', id, `删除漫画作品「${text(args.name || id).slice(0, 100)}」？`, [text(args.reason), '确认后将从漫画书架移除该作品记录。'].filter(Boolean).join('\n'), { id }); }
           case 'list_fonts': return { content: jsonText(await readGateway('/api/comic-fonts/status')) };
           case 'download_font': { if (!id) throw new Error('下载内置字体必须提供字体 id'); return { content: jsonText(await readGateway('/api/comic-fonts/download', { method: 'POST', body: { id } })) }; }
@@ -1190,11 +1437,16 @@ export function createLibraryAgentTools(ctx) {
               ...payload,
               ...pickDefined(args, ['templateId', 'custom', 'scope', 'category']),
             };
-            const input = cmd === 'plan_comic_storyboard'
-              ? { ...commandPayload, operationId: operationId([cmd, commandPayload]) }
+            const input = cmd === 'generate_comic_page'
+              ? {
+                  ...commandPayload,
+                  ...((typeof commandPayload.requestId === 'string' && commandPayload.requestId.trim())
+                    ? {}
+                    : { requestId: `comic_gen_${Date.now()}_${comicRandomSuffix()}` }),
+                }
               : commandPayload;
             try {
-              const res = await runClientCommand(cmd, input);
+              const res = await runClientCommand(cmd, input, cmd === 'generate_comic_page' ? { timeoutMs: 300_000 } : undefined);
               const result = res?.result ?? res;
               if (cmd === 'inspect_comic_canvas') {
                 if (typeof result?.canvas?.pageId !== 'string' || !result.canvas.pageId.trim()) throw new Error('未收到漫画画布页面回执，请重新读取漫画页');
@@ -1213,11 +1465,15 @@ export function createLibraryAgentTools(ctx) {
               )) {
                 throw new Error('未收到目标漫画页的切换回执，请重新读取漫画页');
               }
-              if (cmd === 'plan_comic_storyboard' && (
-                !result?.pageId || !Array.isArray(result.panels) || !result.panels.length
-                || (commandPayload.pageId !== undefined && result.pageId !== commandPayload.pageId)
+              if (cmd === 'apply_comic_storyboard' && (
+                !result?.pageId || typeof result?.panelCount !== 'number'
               )) {
-                throw new Error('未收到漫画分镜写入回执，请读取漫画页核实');
+                throw new Error('未收到漫画分镜落盘回执，请读取漫画页核实');
+              }
+              if (cmd === 'generate_comic_page' && result?.outcome !== 'cancelled' && (
+                typeof result?.pageId !== 'string' || !result.pageId.trim()
+              )) {
+                throw new Error('未收到漫画整页生成回执，请读取漫画页核实');
               }
               if (['layout_comic_bubbles', 'style_comic_bubbles', 'apply_comic_layout'].includes(cmd) && (
                 !result?.pageId || !Array.isArray(result.ids) || !result.ids.length

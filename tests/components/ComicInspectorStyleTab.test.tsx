@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComicInspectorStyleTab } from '../../components/comic/ComicInspectorStyleTab';
 import { ComicReferenceField } from '../../components/comic/ComicReferenceField';
 import { createInitialComicDraft } from '../../services/comic/comicGeometry';
-import type { ComicPageDraft } from '../../services/comic/comicTypes';
+import type { ComicBookCastMember, ComicPageDraft } from '../../services/comic/comicTypes';
 
 const baseDraft = createInitialComicDraft();
 
@@ -16,6 +16,24 @@ const styleTabProps = {
   onDialogueModeChange: vi.fn(),
   onSelectTab: vi.fn(),
 };
+
+const renderStyleTab = (
+  overrides: Partial<React.ComponentProps<typeof ComicInspectorStyleTab>> = {},
+) => render(
+  <ComicInspectorStyleTab
+    {...styleTabProps}
+    draft={baseDraft}
+    positiveWarningTags={new Map()}
+    positiveWarningCount={0}
+    positiveOpen={false}
+    onPositiveOpenChange={vi.fn()}
+    negativeOpen={false}
+    onNegativeOpenChange={vi.fn()}
+    advancedOpen={false}
+    onAdvancedOpenChange={vi.fn()}
+    {...overrides}
+  />,
+);
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false }) as MediaQueryList));
@@ -292,5 +310,103 @@ describe('漫画画风页签', () => {
     expect(updater(draft).characterReferences).toBeUndefined();
     expect(onUpdateDraft.mock.calls[0][1]).toBe(false);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('renders book cast chips and wires toggle, select-all, clear and book spec callbacks', () => {
+    const onToggleCastReference = vi.fn();
+    const onApplyAllCastReferences = vi.fn();
+    const onOpenBookSpec = vi.fn();
+    const members: ComicBookCastMember[] = [
+      {
+        id: 'cast-1',
+        label: '银发女主',
+        prompt: 'silver hair',
+        reference: { assetId: 'asset-1', type: 'character', strength: 1, fidelity: 1 },
+      },
+      {
+        id: 'cast-2',
+        label: '黑发少年',
+        prompt: 'black hair',
+        reference: { assetId: 'asset-2', type: 'character', strength: 1, fidelity: 1 },
+      },
+      { id: 'cast-3', label: '待绑角色', prompt: 'no ref' },
+    ];
+    const draft: ComicPageDraft = {
+      ...baseDraft,
+      characterReferences: {
+        enabled: true,
+        slots: [{ assetId: 'asset-1', assetName: '女主参考', type: 'character', strength: 1, fidelity: 1 }],
+      },
+    };
+    const { container } = renderStyleTab({
+      draft,
+      bookCastMembers: members,
+      onToggleCastReference,
+      onApplyAllCastReferences,
+      onOpenBookSpec,
+    });
+
+    expect(screen.getByText('本话角色')).toBeTruthy();
+    const castBlock = container.querySelector('[data-comic-cast-members]') as HTMLElement;
+    const assembledChip = within(castBlock).getByRole('button', { name: '银发女主' });
+    const idleChip = within(castBlock).getByRole('button', { name: '黑发少年' });
+    expect(assembledChip.getAttribute('aria-pressed')).toBe('true');
+    expect(idleChip.getAttribute('aria-pressed')).toBe('false');
+    expect(assembledChip.getAttribute('data-control-size')).toBe('compact');
+    const imageSources = Array.from(castBlock.querySelectorAll('img')).map(
+      img => decodeURIComponent(img.getAttribute('src') || ''),
+    );
+    expect(imageSources).toHaveLength(2);
+    expect(imageSources[0]).toContain('/api/character-references/asset-1/thumbnail');
+    expect(imageSources[1]).toContain('/api/character-references/asset-2/thumbnail');
+
+    fireEvent.click(idleChip);
+    expect(onToggleCastReference).toHaveBeenCalledTimes(1);
+    expect(onToggleCastReference).toHaveBeenCalledWith(members[1]);
+
+    const unboundChip = within(castBlock).getByRole('button', { name: '待绑角色：尚未绑定参考图' });
+    expect(unboundChip.getAttribute('title')).toBe('尚未绑定参考图，点击到作品规格中绑定');
+    fireEvent.click(unboundChip);
+    expect(onOpenBookSpec).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(castBlock).getByRole('button', { name: '全选参考' }));
+    expect(onApplyAllCastReferences).toHaveBeenLastCalledWith([members[0], members[1]]);
+    fireEvent.click(within(castBlock).getByRole('button', { name: '清空' }));
+    expect(onApplyAllCastReferences).toHaveBeenLastCalledWith([]);
+    expect(onApplyAllCastReferences).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not render the book cast block when no cast members are configured', () => {
+    for (const bookCastMembers of [undefined, [] as ComicBookCastMember[]]) {
+      cleanup();
+      renderStyleTab({ bookCastMembers });
+      expect(screen.queryByText('本话角色')).toBeNull();
+      expect(document.querySelector('[data-comic-cast-members]')).toBeNull();
+    }
+  });
+
+  it('shows select-all and clear only when at least two cast members have bound references', () => {
+    const draft: ComicPageDraft = {
+      ...baseDraft,
+      characterReferences: {
+        enabled: true,
+        slots: [{ assetId: 'asset-1', assetName: '女主参考', type: 'character', strength: 1, fidelity: 1 }],
+      },
+    };
+    renderStyleTab({
+      draft,
+      bookCastMembers: [
+        {
+          id: 'cast-1',
+          label: '银发女主',
+          prompt: 'silver hair',
+          reference: { assetId: 'asset-1', type: 'character', strength: 1, fidelity: 1 },
+        },
+        { id: 'cast-2', label: '黑发少年', prompt: 'black hair' },
+      ],
+    });
+    expect(screen.getByRole('button', { name: '银发女主' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByRole('button', { name: '全选参考' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '清空' })).toBeNull();
   });
 });

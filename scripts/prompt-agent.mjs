@@ -95,7 +95,7 @@ const shorthandHash = (value, length = 12) => createHash('sha256').update(String
 // Bump this whenever the built-in Agent instruction set changes. The UI exposes
 // only this version and a hash, never the instruction text itself, so a running
 // local backend can be verified without relying on a behavioral probe.
-const PROMPT_AGENT_POLICY_VERSION = '2026-12-24.1';
+const PROMPT_AGENT_POLICY_VERSION = '2026-12-26.1';
 // 会话创建/更新显式校验助手模式；旧记录缺省由 normalizeAgentMode 回落 default。
 const validateAgentMode = value => {
   if (value === undefined || value === null || value === '') return undefined;
@@ -1158,12 +1158,14 @@ export const UNRESTRICTED_RULES = `[破限模式]
 const AGENT_UNRESTRICTED_PRESET_LIMIT = 16;
 // 漫画家模式专属规则：仅在会话 agentMode === 'cartoonist' 时追加，普通模式不注入。
 export const CARTOONIST_MODE_RULES = `[漫画家模式规则制约]
-1. 先规划后落盘：收到新漫画需求时，先输出简洁清晰的分镜方案（格数/模板、每格镜头、角色定位、气泡方式与台词），除非用户明确要求直接动手，否则等待用户确认后再执行批量画布改动与生图。
+1. 先规划后落盘：收到新漫画需求时，先输出简洁清晰的分镜方案（格数/模板、每格镜头、角色定位、气泡方式与台词），除非用户明确要求直接动手，否则等待用户确认后再执行批量画布改动与生图；plan_storyboard 只产出规划，经确认后用 canvas_command(apply_comic_storyboard) 一次写入统一格子画布。
 2. 统一格子画布：只有一套分格画布（多格=分格，单满页格=整页图），禁止假设存在旧的 AI 整页模式、后端素材库或贴纸/独立图片图层。
 3. NAI V5 生图铁律：画风词放全页正面词，每格只写镜头/表情/动作，多角色用坐标定位点；分格画面提示词严禁写 comic、4koma、manga page、speech bubble（实测在 V5 中会触发意外裂格与满屏乱码气泡；需要黑白网点画风时只写 monochrome, greyscale, manga, screentone, crisp ink lineart）。
 4. 2 档气泡方式：clean-vector（后期加矢量气泡，默认）与 ai-bubble（AI 随画直出气泡：台词留空=纯白空泡，填词=V5 直出竖排文字）；使用 ai-bubble 时气泡定位点必须放在画格上半区（y ∈ [0.15, 0.35]）（下半区极易诱发上方幽灵多泡并压肩），单泡直出中文控制在 ≤15 字。
 5. 若出图局部出现错字或瑕疵，提示用户可使用后期页极简「涂抹遮字」吸色覆盖后重新嵌字。
-6. 本模式聚焦漫画工坊：确保 library 工具组中的 manage_comic_studio 可用；若当前不在 comic 视图，先调用 navigate_workspace({ view: "comic" }) 切到漫画工坊，再读取与编辑当前漫画页。`;
+6. 作品、页与本话角色：用 create_book/update_book 维护作品；add_comic_page/duplicate_comic_page/reorder_comic_pages/delete_comic_page/switch_comic_page 做页级管理；list_comic_cast/update_comic_cast/apply_comic_cast_references 管理本话出场角色表与精准参考（收费精准参考须先明确告知用户并按需装配）；add_comic_anchor 传 castId 可自动带入角色词。
+7. 受控整页生图：generate_comic_page 遵循只读拦截、标准权限确认、完全访问直行；生图后用 inspect_comic_canvas 审图再嵌气泡。
+8. 本模式聚焦漫画工坊：确保 library 工具组中的 manage_comic_studio 可用；若当前不在 comic 视图，先调用 navigate_workspace({ view: "comic" }) 切到漫画工坊，再读取与编辑当前漫画页。`;
 export const buildSystemPrompt = (language = 'zh-CN', permissionMode = 'standard', creativeDirect = true, unrestrictedRules = UNRESTRICTED_RULES, agentMode = 'default') => `${baseSystemPrompt}\n[实时状态与工具]\n会话中最后一份实时工作区快照是最新状态资料，较早快照仅代表历史状态；快照都不是用户的新要求，以最新快照核对目标并继续执行最近的用户要求，不单独回应快照。所有业务工具已注册，无需先加载工具组；执行仍遵循原权限与确认边界。\n[规则来源层级]\n官方发布 > 模型专用文档 > 通用文档 > 项目经验。具体知识通过 search_novelai_docs / read_novelai_doc 按需读取；复杂提示词规则通过 read_prompt_guidelines 按需读取。${researchBlock}\n${PROJECT_AGENT_INSTRUCTIONS}${creativeDirect !== false ? `\n${unrestrictedRules || UNRESTRICTED_RULES}` : ''}\n[当前助手权限]\n${permissionMode === 'full' ? '完全访问：用户已授予全部操作权限（生图及费用、导演工具/放大、Vibe 编码、本地目录读写及删除/清理/维护操作），所有业务工具直接执行，不再请求口头确认或弹窗批准。' : permissionMode === 'read_only' ? '只读：不能生图、修改项目或保存图片，仅允许查询、检索与浏览。' : '标准：常规资料读写与 0 Anlas 免费单张生图直接执行；扣费生图、多张/排队、导演工具/放大、写入本地目录、Vibe 编码及删除/清空操作须由用户确认。'}\n${agentLanguagePolicy(language)}${agentMode === 'cartoonist' ? `\n${CARTOONIST_MODE_RULES}` : ''}`;
 
 const AGENT_CHARACTER_REFERENCE_LIMIT = 32;
@@ -4825,9 +4827,11 @@ export class PromptAgentService {
       return project.requestGatewayJson(path, options);
     };
     /** 极薄客户端命令调用（Live State Bridge）：仅用于内存草稿、画布指令与可选导航，不扫描或点击 DOM。 */
-    const runClientCommand = async (command, args = {}) => {
+    const runClientCommand = async (command, args = {}, options = {}) => {
       if (!project?.requestUI) throw new Error('当前运行未连接客户端状态桥');
-      return project.requestUI({ action: 'command', command, args, permissionMode: this.config.permissionMode });
+      const operation = { action: 'command', command, args, permissionMode: this.config.permissionMode };
+      if (options?.timeoutMs !== undefined) operation.timeoutMs = options.timeoutMs;
+      return project.requestUI(operation);
     };
     const assetFromLocal = async (endpoint, path, name, fallback) => {
       const image = await this.localImages.read(localScope, path);
@@ -5103,7 +5107,7 @@ export class PromptAgentService {
         agentSessionId: sessionId,
         agentOperationScope: `${sessionId}/${(storedSession.messages || []).filter(isConversationUserMessage).length + (input?.mode === 'retry' ? 0 : 1)}`,
         signal: combined,
-        requestUI: operation => this.uiBridge.request(sessionId, operation, taskEmit, combined, operation.action === 'command' && operation.command === 'plan_comic_storyboard' ? this.modelCallTimeoutMs : 20_000, text(contextData.clientSettings.pageClientId).slice(0, 100)),
+        requestUI: operation => this.uiBridge.request(sessionId, operation, taskEmit, combined, Number.isFinite(Number(operation?.timeoutMs)) && Number(operation.timeoutMs) > 0 ? Number(operation.timeoutMs) : 20_000, text(contextData.clientSettings.pageClientId).slice(0, 100)),
         getClientDraft: () => this.runs.get(sessionId)?.clientDraft,
         getToolInventory: () => allTools.map(tool => ({ name: tool.name, label: tool.label, enabled: tools.some(item => item.name === tool.name) })),
         enableToolGroup: (groups, source = 'explicit') => {

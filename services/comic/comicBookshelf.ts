@@ -1,4 +1,5 @@
-import type { ComicBookSpec, ComicPageDraft, ComicStudioPreferences } from './comicTypes';
+import type { ComicBookCastMember, ComicBookSpec, ComicPageDraft, ComicStudioPreferences } from './comicTypes';
+import type { CharacterReferenceSelection } from '../../types';
 import {
   COMIC_PAPER_PRESETS,
   normalizeComicCreationMode,
@@ -68,6 +69,64 @@ export const comicBookStorageKey = (userId: string, bookId: string) => `${comicB
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+const CAST_REFERENCE_TYPES: Record<CharacterReferenceSelection['type'], true> = {
+  character: true,
+  style: true,
+  costume: true,
+  character_style: true,
+  delta: true,
+};
+
+const normalizeCastMemberReference = (value: unknown): CharacterReferenceSelection | undefined => {
+  if (!isRecord(value)) return undefined;
+  const assetId = typeof value.assetId === 'string' ? value.assetId.trim() : '';
+  if (!assetId) return undefined;
+  const reference: CharacterReferenceSelection = {
+    assetId,
+    type: typeof value.type === 'string' && CAST_REFERENCE_TYPES[value.type as CharacterReferenceSelection['type']] === true
+      ? value.type as CharacterReferenceSelection['type']
+      : 'character_style',
+    strength: typeof value.strength === 'number' && Number.isFinite(value.strength) ? value.strength : 1,
+    fidelity: typeof value.fidelity === 'number' && Number.isFinite(value.fidelity) ? value.fidelity : 1,
+  };
+  if (typeof value.assetName === 'string' && value.assetName.trim()) reference.assetName = value.assetName.trim();
+  if (typeof value.preferSameOutfit === 'boolean') reference.preferSameOutfit = value.preferSameOutfit;
+  if (typeof value.informationExtracted === 'number' && Number.isFinite(value.informationExtracted)) {
+    reference.informationExtracted = value.informationExtracted;
+  }
+  return reference;
+};
+
+/** 清洗本话出场角色表：仅保留对象项，清洗字段、去重同 id 并最多保留 24 人。 */
+export const normalizeComicBookCastMembers = (raw: unknown): ComicBookCastMember[] => {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const castMembers: ComicBookCastMember[] = [];
+  for (let index = 0; index < raw.length && castMembers.length < 24; index++) {
+    const item = raw[index];
+    if (!isRecord(item)) continue;
+    const label = typeof item.label === 'string' ? item.label.trim().slice(0, 60) : '';
+    if (!label) continue;
+    const explicitId = typeof item.id === 'string' ? item.id.trim().slice(0, 80) : '';
+    const id = explicitId || `cast_${index + 1}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const prompt = typeof item.prompt === 'string' ? item.prompt.trim().slice(0, 2000) : '';
+    const negativePrompt = typeof item.negativePrompt === 'string' ? item.negativePrompt.trim().slice(0, 1000) : '';
+    const characterChainId = typeof item.characterChainId === 'string' ? item.characterChainId.trim() : '';
+    const reference = normalizeCastMemberReference(item.reference);
+    castMembers.push({
+      id,
+      label,
+      prompt,
+      ...(negativePrompt ? { negativePrompt } : {}),
+      ...(characterChainId ? { characterChainId } : {}),
+      ...(reference ? { reference } : {}),
+    });
+  }
+  return castMembers;
+};
 
 export function validateComicBook(value: unknown): asserts value is ComicBook {
   if (!isRecord(value)) throw new Error('漫画作品资料无效');
@@ -203,6 +262,7 @@ export const buildDefaultComicBookSpec = (
   prefs?: Partial<ComicStudioPreferences> & {
     creationMode?: ComicBookSpec['creationMode'];
     dialogueMode?: ComicBookSpec['dialogueMode'];
+    castMembers?: unknown;
   },
 ): ComicBookSpec => {
   const preset = COMIC_PAPER_PRESETS.find(p => p.id === paperPresetId) || COMIC_PAPER_PRESETS[0];
@@ -224,6 +284,7 @@ export const buildDefaultComicBookSpec = (
     borderColor: layout.borderColor,
     backgroundColor: '#ffffff',
     defaultBubbleWritingMode: layout.defaultBubbleWritingMode,
+    ...(prefs?.castMembers !== undefined ? { castMembers: normalizeComicBookCastMembers(prefs.castMembers) } : {}),
   };
 };
 
@@ -237,12 +298,14 @@ export const extractComicBookSpec = (
   const page = fallbackPage || book?.pages?.[0];
   const base = buildDefaultComicBookSpec(page?.paperPresetId || 'manga-portrait', merged);
   if (book?.spec) {
+    const { castMembers: rawCastMembers, ...specRest } = book.spec;
     return {
       ...base,
-      ...book.spec,
+      ...specRest,
       creationMode: normalizeComicCreationMode(book.spec.creationMode),
       dialogueMode: normalizeComicDialogueMode(book.spec.dialogueMode),
       ...(book.spec.colorMode ? { colorMode: book.spec.colorMode } : {}),
+      ...(rawCastMembers !== undefined ? { castMembers: normalizeComicBookCastMembers(rawCastMembers) } : {}),
     };
   }
   if (!page) return base;
@@ -283,6 +346,11 @@ export const createComicBook = (
   const safeId = options.id && /^[a-zA-Z0-9_-]{1,100}$/.test(options.id)
     ? options.id
     : `book_${now}_${Math.random().toString(36).slice(2, 8)}`;
+  const normalizedSpec = options.spec
+    ? (options.spec.castMembers !== undefined
+        ? { ...options.spec, castMembers: normalizeComicBookCastMembers(options.spec.castMembers) }
+        : options.spec)
+    : undefined;
   return {
     id: safeId,
     title: title.trim() || DEFAULT_COMIC_BOOK_TITLE,
@@ -291,7 +359,7 @@ export const createComicBook = (
     revision: 0,
     createdAt: now,
     updatedAt: now,
-    ...(options.spec ? { spec: options.spec } : {}),
+    ...(normalizedSpec ? { spec: normalizedSpec } : {}),
   };
 };
 

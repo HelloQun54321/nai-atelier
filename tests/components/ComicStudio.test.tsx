@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
 import { ComicStudio } from '../../components/comic/ComicStudio';
 import { promptAgentService } from '../../services/promptAgent';
@@ -28,7 +28,7 @@ import {
   type ComicCrossTabEvent,
 } from '../../services/comic/comicBookshelfService';
 import * as comicBookshelfServiceModule from '../../services/comic/comicBookshelfService';
-import { createComicBook, type ComicBook } from '../../services/comic/comicBookshelf';
+import { buildDefaultComicBookSpec, createComicBook, type ComicBook } from '../../services/comic/comicBookshelf';
 import { createGuidePanelsFromTemplate, createInitialComicDraft, rectToPolygon } from '../../services/comic/comicGeometry';
 import {
   loadComicTemplateLibraryPrefs,
@@ -38,7 +38,12 @@ import {
 import { saveComicDraft } from '../../services/comic/comicStorage';
 import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
 import type { PromptChain } from '../../types';
-import type { ComicAnchor, ComicPageDraft } from '../../services/comic/comicTypes';
+import type {
+  ComicAgentGeneratePageResult,
+  ComicAnchor,
+  ComicBookCastMember,
+  ComicPageDraft,
+} from '../../services/comic/comicTypes';
 
 const mockChains: PromptChain[] = [
   {
@@ -74,6 +79,11 @@ const mockChains: PromptChain[] = [
 describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
   beforeEach(() => {
     localStorage.clear();
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
     HTMLCanvasElement.prototype.getContext = vi.fn(() => ({
       clearRect: vi.fn(),
       save: vi.fn(),
@@ -1184,10 +1194,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       expect(expandRow(2, '女主乙').getAttribute('aria-expanded')).toBe('true');
     });
 
-    // AI 整页相关命令已下线
+    // 废弃的旧 AI 整页命令不再挂载；统一画布编排命令由 apply_comic_storyboard 承接
     const removedCommands = getAgentCommands().map(cmd => cmd.name);
     expect(removedCommands).not.toContain('plan_comic_storyboard');
-    expect(removedCommands).not.toContain('apply_comic_storyboard');
     expect(removedCommands).not.toContain('generate_and_letter_comic');
   });
 
@@ -1231,7 +1240,20 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(byName.get('get_comic_studio_state')?.readOnly).toBe(true);
     expect(byName.get('list_comic_templates')?.readOnly).toBe(true);
     expect(byName.get('apply_comic_template')?.readOnly).toBe(false);
-    expect(byName.has('apply_comic_storyboard')).toBe(false);
+    expect(byName.get('apply_comic_storyboard')?.readOnly).toBe(false);
+    expect(byName.get('generate_comic_page')?.readOnly).toBe(false);
+    for (const commandName of [
+      'list_comic_cast',
+      'update_comic_cast',
+      'apply_comic_cast_references',
+      'add_comic_page',
+      'duplicate_comic_page',
+      'reorder_comic_pages',
+      'delete_comic_page',
+    ]) {
+      expect(byName.has(commandName)).toBe(true);
+    }
+    expect(byName.get('list_comic_cast')?.readOnly).toBe(true);
 
     // 1. 读取漫画工坊状态摘要
     const initialState = await executeAgentCommand('get_comic_studio_state', {}, true) as {
@@ -3267,5 +3289,523 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     unsubscribe();
     cleanup();
     expect(getComicAgentSnapshot()).toBeNull();
+  });
+
+  it('handles page management and cast commands end to end without inheriting paid references', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({
+      ok: true,
+      book: { ...book, revision: 1 },
+      syncedToServer: true,
+    }));
+    renderStudio();
+
+    const readPage = () => executeAgentCommand('read_comic_page', {}, true) as Promise<{
+      bookId: string;
+      pageId: string;
+      pageNumber: number;
+      pageCount: number;
+      panels: Array<{ id: string }>;
+    }>;
+    const initialPage = await readPage();
+
+    const initialCast = await executeAgentCommand('list_comic_cast', {}, true) as {
+      bookId: string;
+      castMembers: ComicBookCastMember[];
+      activeReferenceAssetIds: string[];
+      referencesEnabled: boolean;
+    };
+    expect(initialCast.bookId).toBe(initialPage.bookId);
+    expect(initialCast.castMembers).toEqual([]);
+    expect(initialCast.referencesEnabled).toBe(false);
+
+    const updated = await executeAgentCommand('update_comic_cast', {
+      mode: 'replace',
+      members: [
+        {
+          id: 'c1',
+          label: '女主',
+          prompt: '1girl, silver hair',
+          negativePrompt: 'bad hands',
+          characterChainId: 'chain-1',
+          reference: { assetId: 'asset-1', type: 'character_style', strength: 1, fidelity: 1 },
+        },
+        {
+          id: 'c2',
+          label: '男主',
+          prompt: '1boy, dark hair',
+          reference: { assetId: 'asset-2', type: 'character_style', strength: 1, fidelity: 1 },
+        },
+        { id: 'c3', label: '配角', prompt: '1other' },
+      ],
+    }, false) as { ok: boolean; bookId: string; castCount: number; castMembers: ComicBookCastMember[] };
+    expect(updated).toMatchObject({ ok: true, bookId: initialPage.bookId, castCount: 3 });
+    expect(updated.castMembers.map(member => member.id)).toEqual(['c1', 'c2', 'c3']);
+
+    const upserted = await executeAgentCommand('update_comic_cast', {
+      mode: 'upsert',
+      members: [{ id: 'c1', prompt: '1girl, silver hair, red scarf' }],
+    }, false) as { castMembers: ComicBookCastMember[] };
+    expect(upserted.castMembers.find(member => member.id === 'c1')).toMatchObject({
+      label: '女主',
+      prompt: '1girl, silver hair, red scarf',
+      negativePrompt: 'bad hands',
+      characterChainId: 'chain-1',
+      reference: { assetId: 'asset-1' },
+    });
+
+    const logged = await executeAgentCommand('list_comic_cast', {}, true) as {
+      castMembers: ComicBookCastMember[];
+      activeReferenceAssetIds: string[];
+      referencesEnabled: boolean;
+    };
+    expect(logged.castMembers).toHaveLength(3);
+    expect(logged.referencesEnabled).toBe(false);
+
+    // 精准参考：单角色替换 -> 合并 -> 清空 -> 省略 castIds 取全表有参考成员
+    const replaceRefs = await executeAgentCommand('apply_comic_cast_references', { castIds: ['c1'], mode: 'replace' }, false) as {
+      ok: boolean; pageId: string; enabled: boolean; slotCount: number; assetIds: string[];
+    };
+    expect(replaceRefs).toEqual({
+      ok: true,
+      pageId: initialPage.pageId,
+      enabled: true,
+      slotCount: 1,
+      assetIds: ['asset-1'],
+    });
+    const mergeRefs = await executeAgentCommand('apply_comic_cast_references', { castIds: ['c2'], mode: 'merge' }, false) as {
+      enabled: boolean; slotCount: number; assetIds: string[];
+    };
+    expect(mergeRefs).toMatchObject({ enabled: true, slotCount: 2, assetIds: ['asset-1', 'asset-2'] });
+    const listedActive = await executeAgentCommand('list_comic_cast', {}, true) as {
+      activeReferenceAssetIds: string[]; referencesEnabled: boolean;
+    };
+    expect(listedActive.referencesEnabled).toBe(true);
+    expect(listedActive.activeReferenceAssetIds).toEqual(['asset-1', 'asset-2']);
+    const cleared = await executeAgentCommand('apply_comic_cast_references', { mode: 'clear' }, false) as {
+      enabled: boolean; slotCount: number; assetIds: string[];
+    };
+    expect(cleared).toMatchObject({ enabled: false, slotCount: 0, assetIds: [] });
+    const allRefs = await executeAgentCommand('apply_comic_cast_references', {}, false) as {
+      enabled: boolean; slotCount: number; assetIds: string[];
+    };
+    expect(allRefs).toMatchObject({ enabled: true, slotCount: 2, assetIds: ['asset-1', 'asset-2'] });
+
+    // add_comic_anchor 带 castId 自动带入角色词，sourceCharacterId 使用角色链 id
+    const anchorRes = await executeAgentCommand('add_comic_anchor', { castId: 'c1', x: 0.5, y: 0.5 }, false) as {
+      anchor: ComicAnchor;
+    };
+    expect(anchorRes.anchor).toMatchObject({
+      kind: 'character',
+      label: '女主',
+      prompt: '1girl, silver hair, red scarf',
+      negativePrompt: 'bad hands',
+      sourceCharacterId: 'chain-1',
+    });
+    const overrideRes = await executeAgentCommand('add_comic_anchor', {
+      castId: 'c1',
+      label: '雨中女主',
+      prompt: 'custom prompt',
+      sourceCharacterId: 'explicit-chain',
+      x: 0.4,
+      y: 0.4,
+    }, false) as { anchor: ComicAnchor };
+    expect(overrideRes.anchor).toMatchObject({
+      label: '雨中女主',
+      prompt: 'custom prompt',
+      negativePrompt: 'bad hands',
+      sourceCharacterId: 'explicit-chain',
+    });
+
+    // 新增页：返回页摘要，且不继承当前页已装配的收费精准参考
+    const added = await executeAgentCommand('add_comic_page', { title: '第二页', layout: 'single-frame' }, false) as {
+      ok: boolean; bookId: string; pageId: string; pageNumber: number; pageCount: number; title: string;
+    };
+    expect(added).toMatchObject({
+      ok: true,
+      bookId: initialPage.bookId,
+      pageNumber: 2,
+      pageCount: 2,
+      title: '第二页',
+    });
+    expect(added.pageId).not.toBe(initialPage.pageId);
+    const afterAddPage = await readPage();
+    expect(afterAddPage).toMatchObject({
+      pageId: added.pageId,
+      pageNumber: 2,
+      pageCount: 2,
+    });
+    const stateAfterAdd = await executeAgentCommand('get_comic_studio_state', {}, true) as {
+      page: { id: string; title: string };
+    };
+    expect(stateAfterAdd.page).toMatchObject({ id: added.pageId, title: '第二页' });
+    const castAfterAdd = await executeAgentCommand('list_comic_cast', {}, true) as {
+      activeReferenceAssetIds: string[]; referencesEnabled: boolean;
+    };
+    expect(castAfterAdd.referencesEnabled).toBe(false);
+    expect(castAfterAdd.activeReferenceAssetIds).toEqual([]);
+    expect(afterAddPage.panels).toHaveLength(1);
+
+    // 第二页写提示词并复制第三页
+    await executeAgentCommand('edit_comic_panel', {
+      pageId: added.pageId,
+      panelId: afterAddPage.panels[0].id,
+      prompt: '第二页画面',
+    }, false);
+    const duplicated = await executeAgentCommand('duplicate_comic_page', { pageId: added.pageId }, false) as {
+      ok: boolean; bookId: string; pageId: string; pageNumber: number; pageCount: number; title: string;
+    };
+    expect(duplicated).toMatchObject({
+      ok: true,
+      bookId: initialPage.bookId,
+      pageNumber: 3,
+      pageCount: 3,
+      title: '第二页 副本',
+    });
+    expect(duplicated.pageId).not.toBe(added.pageId);
+    const afterDuplicate = await readPage();
+    expect(afterDuplicate).toMatchObject({ pageId: duplicated.pageId, pageNumber: 3, pageCount: 3 });
+
+    // 页序：完整 pageIds 排列 + 1 起始 fromIndex/toIndex
+    const reorderedByIds = await executeAgentCommand('reorder_comic_pages', {
+      pageIds: [duplicated.pageId, initialPage.pageId, added.pageId],
+    }, false) as { ok: boolean; bookId: string; pageCount: number; pageIds: string[]; activePageId: string };
+    expect(reorderedByIds).toEqual({
+      ok: true,
+      bookId: initialPage.bookId,
+      pageCount: 3,
+      pageIds: [duplicated.pageId, initialPage.pageId, added.pageId],
+      activePageId: duplicated.pageId,
+    });
+    const reorderedByIndex = await executeAgentCommand('reorder_comic_pages', { fromIndex: 1, toIndex: 3 }, false) as {
+      pageIds: string[];
+    };
+    expect(reorderedByIndex.pageIds).toEqual([initialPage.pageId, added.pageId, duplicated.pageId]);
+    await expect(
+      executeAgentCommand('reorder_comic_pages', { fromIndex: 1, toIndex: 9 }, false),
+    ).rejects.toThrow(/页码超出/);
+
+    // 删除：standard 走确认弹窗，取消返回 cancelled；full 直接删除
+    const pendingDelete = executeAgentCommand('delete_comic_page', {
+      pageId: duplicated.pageId,
+      agentPermissionMode: 'standard',
+    }, false);
+    const deleteDialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: '取消' }));
+    await expect(pendingDelete).resolves.toEqual({ ok: false, cancelled: true, pageId: duplicated.pageId });
+
+    const deleted = await executeAgentCommand('delete_comic_page', {
+      pageId: duplicated.pageId,
+      agentPermissionMode: 'full',
+    }, false) as { ok: boolean; bookId: string; deletedPageId: string; activePageId: string; pageCount: number };
+    expect(deleted).toEqual({
+      ok: true,
+      bookId: initialPage.bookId,
+      deletedPageId: duplicated.pageId,
+      activePageId: initialPage.pageId,
+      pageCount: 2,
+    });
+    const deletedSecond = await executeAgentCommand('delete_comic_page', {
+      pageId: added.pageId,
+      agentPermissionMode: 'full',
+    }, false) as { pageCount: number; activePageId: string };
+    expect(deletedSecond).toMatchObject({ pageCount: 1, activePageId: initialPage.pageId });
+    await expect(
+      executeAgentCommand('delete_comic_page', { pageId: initialPage.pageId, agentPermissionMode: 'full' }, false),
+    ).rejects.toThrow(/最后一页/);
+  });
+
+  it('wires inspector cast chips to toggle, apply-all and clear page precise references', async () => {
+    const page = createInitialComicDraft();
+    const spec = buildDefaultComicBookSpec('manga-portrait');
+    spec.castMembers = [
+      {
+        id: 'c1',
+        label: '女主',
+        prompt: '1girl',
+        reference: { assetId: 'asset-1', type: 'character_style', strength: 1, fidelity: 1 },
+      },
+      {
+        id: 'c2',
+        label: '男主',
+        prompt: '1boy',
+        reference: { assetId: 'asset-2', type: 'character_style', strength: 1, fidelity: 1 },
+      },
+    ];
+    const book = createComicBook('本话角色测试', [page], { id: 'book-cast-ui', spec });
+    book.revision = 1;
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [book], syncedToServer: false });
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async bookArg => ({
+      ok: true,
+      book: bookArg,
+      syncedToServer: true,
+    }));
+    renderStudio();
+    await waitFor(async () => {
+      const info = await executeAgentCommand('read_comic_page', {}, true) as { pageId: string; bookTitle: string };
+      expect(info.pageId).toBe(page.id);
+      expect(info.bookTitle).toBe('本话角色测试');
+    });
+
+    const readRefs = async () => await executeAgentCommand('list_comic_cast', {}, true) as {
+      activeReferenceAssetIds: string[];
+      referencesEnabled: boolean;
+    };
+
+    fireEvent.click(await screen.findByRole('button', { name: '女主' }));
+    expect(await readRefs()).toMatchObject({ referencesEnabled: true, activeReferenceAssetIds: ['asset-1'] });
+    fireEvent.click(screen.getByRole('button', { name: '女主' }));
+    expect(await readRefs()).toMatchObject({ referencesEnabled: false, activeReferenceAssetIds: [] });
+
+    fireEvent.click(screen.getByRole('button', { name: '全选参考' }));
+    expect(await readRefs()).toMatchObject({
+      referencesEnabled: true,
+      activeReferenceAssetIds: ['asset-1', 'asset-2'],
+    });
+    fireEvent.click(screen.getByRole('button', { name: '清空' }));
+    expect(await readRefs()).toMatchObject({ referencesEnabled: false, activeReferenceAssetIds: [] });
+  });
+
+  it('applies a storyboard plan atomically to the current page and undoes in one step', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({
+      ok: true,
+      book: { ...book, revision: 1 },
+      syncedToServer: true,
+    }));
+    renderStudio();
+    const before = await executeAgentCommand('read_comic_page', {}, true) as { pageId: string; panels: unknown[] };
+    const pageId = before.pageId;
+    const storyboard = {
+      pageId,
+      title: '暴雨车站',
+      layoutLockMode: 'txt2img' as const,
+      dialogueMode: 'ai-bubble' as const,
+      guidePanels: [
+        { label: '上格', summary: '站台', visualNote: 'wide shot, rainy station', x: 0.04, y: 0.04, width: 0.92, height: 0.44 },
+        { label: '下格', summary: '特写', visualNote: 'close-up, eyes', x: 0.04, y: 0.52, width: 0.92, height: 0.44 },
+      ],
+      anchors: [
+        { kind: 'character', label: '女主', prompt: '1girl, silver hair', x: 0.5, y: 0.26 },
+        { kind: 'bubble', label: '台词', bubbleText: '快走', bubbleShape: 'oval', x: 0.5, y: 0.74 },
+      ],
+    };
+
+    await expect(
+      executeAgentCommand('apply_comic_storyboard', { ...storyboard, pageId: 'other-page' }, false),
+    ).rejects.toThrow(/当前页与目标页不同/);
+
+    const applied = await executeAgentCommand('apply_comic_storyboard', storyboard, false) as {
+      ok: boolean;
+      pageId: string;
+      panelCount: number;
+      panelIds: string[];
+      anchorCount: number;
+      layoutLockMode: string;
+      dialogueMode: string;
+    };
+    expect(applied).toMatchObject({
+      ok: true,
+      pageId,
+      panelCount: 2,
+      anchorCount: 2,
+      layoutLockMode: 'txt2img',
+      dialogueMode: 'ai-bubble',
+    });
+    expect(applied.panelIds).toHaveLength(2);
+
+    const pageAfter = await executeAgentCommand('read_comic_page', {}, true) as {
+      dialogueMode: string;
+      panels: Array<{ id: string }>;
+    };
+    const stateAfter = await executeAgentCommand('get_comic_studio_state', {}, true) as {
+      page: { title: string };
+    };
+    expect(stateAfter.page.title).toBe('暴雨车站');
+    expect(pageAfter.dialogueMode).toBe('ai-bubble');
+    expect(pageAfter.panels.map(panel => panel.id)).toEqual(applied.panelIds);
+
+    const readDetail = await executeAgentCommand('read_comic_page', { panelId: applied.panelIds[0] }, true) as {
+      panels: Array<{ id: string; prompt?: string }>;
+    };
+    expect(readDetail.panels[0].prompt).toBe('wide shot, rainy station, 站台');
+
+    const listedAnchors = await executeAgentCommand('list_comic_anchors', { panelId: applied.panelIds[0] }, true) as {
+      anchors: Array<{ kind: string; label: string; x: number; y: number }>;
+    };
+    expect(listedAnchors.anchors).toHaveLength(1);
+    expect(listedAnchors.anchors[0]).toMatchObject({ kind: 'character', label: '女主' });
+    expect(listedAnchors.anchors[0].x).toBeCloseTo(0.5, 2);
+    expect(listedAnchors.anchors[0].y).toBeCloseTo(0.5, 2);
+
+    fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+    const afterUndo = await executeAgentCommand('read_comic_page', {}, true) as {
+      dialogueMode: string;
+      panels: unknown[];
+    };
+    expect(afterUndo.panels).toHaveLength(before.panels.length);
+    expect(afterUndo.dialogueMode).toBe('clean-vector');
+  });
+
+  it('guards generate_comic_page by permission mode and caches completed requestId results', async () => {
+    localStorage.setItem('nai_api_key', 'test-key');
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({
+      ok: true,
+      book: { ...book, revision: 1 },
+      syncedToServer: true,
+    }));
+    vi.spyOn(naiRuntime, 'getNaiRuntimeConfig').mockResolvedValue(null as never);
+    vi.spyOn(naiKeyPool, 'prepareGenerationWithPool').mockResolvedValue({ pooled: false } as never);
+    vi.spyOn(anlasBudget, 'usageForCostEstimate').mockResolvedValue(false);
+    const costSpy = vi.spyOn(anlasBudget, 'estimateV45GenerationCost').mockReturnValue(5);
+    vi.spyOn(anlasBudget, 'estimateImageEditCost').mockReturnValue(0);
+    vi.spyOn(naiChannel, 'getNaiChannelMode').mockReturnValue('subscription' as never);
+    vi.spyOn(comicPageEngine, 'planComicPageZones').mockReturnValue({
+      zones: [{
+        zoneIndex: 0,
+        label: '整页',
+        rect: { x: 0, y: 0, width: 1, height: 1 },
+        resolution: { width: 832, height: 1216 },
+        panelIds: [],
+        guidePanels: [],
+        zoneAnchors: [],
+        activeSlotCount: 0,
+        mergedGhostBgCount: 0,
+        guardLevel: 'ok',
+      }],
+      overallLevel: 'ok',
+      effectiveSplit: 'single',
+      autoSplitTriggered: false,
+      splitRatio: 0.5,
+    } as never);
+    vi.spyOn(comicPageEngine, 'resolveComicPageOperation').mockReturnValue({
+      operation: 'text-to-image',
+      lockConfig: { strength: 0.65, noise: 0 } as never,
+      usedImg2ImgRefFallback: false,
+      img2ImgStrength: 0.85,
+      img2ImgNoise: 0.05,
+    });
+    vi.spyOn(comicPageEngine, 'buildComicPageZoneRequest').mockReturnValue({
+      operation: 'text-to-image',
+      params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 20 },
+      prompt: '1girl',
+      negative: '',
+      warnings: [],
+    } as never);
+    vi.spyOn(naiService, 'buildGenerationJobDescriptor').mockResolvedValue({
+      history: { params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, steps: 20 } },
+    } as never);
+    vi.spyOn(generationSeries, 'subscribeGenerationSeries').mockReturnValue(() => {});
+    const beginSpy = vi.spyOn(generationSeries, 'beginGenerationSeries').mockImplementation((() => {
+      const session = {
+        state: 'preparing',
+        stopped: false,
+        awaiting: undefined,
+        lastSavedItem: undefined as unknown,
+        progress: { current: 0, total: 1, stopping: false },
+      };
+      const settle = Promise.resolve().then(() => {
+        session.state = 'done';
+        session.lastSavedItem = {
+          id: 'hist-agent-1',
+          imageUrl: 'https://example.test/agent-page.png',
+          prompt: '1girl',
+          negativePrompt: '',
+          params: { width: 832, height: 1216 },
+          createdAt: 1,
+        };
+        return { success: true };
+      });
+      return { session, settle };
+    }) as never);
+
+    renderStudio();
+    const pageId = (await executeAgentCommand('read_comic_page', {}, true) as { pageId: string }).pageId;
+    await executeAgentCommand('edit_comic_panel', { pageId, prompt: '1girl, rainy station' }, false);
+
+    const blocked = await executeAgentCommand('generate_comic_page', {
+      pageId,
+      agentPermissionMode: 'read_only',
+      requestId: 'req-blocked',
+    }, false) as ComicAgentGeneratePageResult;
+    expect(blocked).toEqual({
+      ok: false,
+      outcome: 'blocked',
+      requestId: 'req-blocked',
+      pageId,
+      error: '当前为只读权限，不能生成漫画图片',
+    });
+    expect(beginSpy).not.toHaveBeenCalled();
+
+    const pendingStandard = executeAgentCommand('generate_comic_page', {
+      pageId,
+      agentPermissionMode: 'standard',
+      requestId: 'req-cancel',
+    }, false);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(/本次生成分为 1 区/)).toBeTruthy();
+    expect(within(dialog).getByText(/5 Anlas/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await expect(pendingStandard).resolves.toEqual({
+      ok: false,
+      outcome: 'cancelled',
+      requestId: 'req-cancel',
+      pageId,
+      zoneCount: 1,
+      estimatedCost: 5,
+    });
+    expect(beginSpy).not.toHaveBeenCalled();
+
+    costSpy.mockReturnValue(5);
+    const completed = await executeAgentCommand('generate_comic_page', {
+      pageId,
+      agentPermissionMode: 'full',
+      requestId: 'req-full',
+      layoutLockMode: 'txt2img',
+    }, false) as ComicAgentGeneratePageResult;
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(beginSpy).toHaveBeenCalledTimes(1);
+    expect(completed).toMatchObject({
+      ok: true,
+      outcome: 'completed',
+      requestId: 'req-full',
+      pageId,
+      layoutLockMode: 'txt2img',
+      operation: 'text-to-image',
+      zoneCount: 1,
+      estimatedCost: 5,
+      historyId: 'hist-agent-1',
+      historyIds: ['hist-agent-1'],
+      finalImage: { url: 'https://example.test/agent-page.png', width: 832, height: 1216 },
+    });
+    expect(typeof completed.bookId).toBe('string');
+    expect(completed.pageNumber).toBe(1);
+
+    const replay = await executeAgentCommand('generate_comic_page', {
+      pageId,
+      agentPermissionMode: 'full',
+      requestId: 'req-full',
+    }, false) as ComicAgentGeneratePageResult;
+    expect(replay).toEqual(completed);
+    expect(beginSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => { await Promise.resolve(); });
+    costSpy.mockReturnValue(0);
+    const freeSingle = await executeAgentCommand('generate_comic_page', {
+      pageId,
+      agentPermissionMode: 'standard',
+      requestId: 'req-free',
+    }, false) as ComicAgentGeneratePageResult;
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(freeSingle).toMatchObject({
+      ok: true,
+      outcome: 'completed',
+      requestId: 'req-free',
+      pageId,
+      zoneCount: 1,
+      estimatedCost: 0,
+    });
+    expect(beginSpy).toHaveBeenCalledTimes(2);
   });
 });

@@ -1,4 +1,4 @@
-import type { NAIParams } from '../../types';
+import type { CharacterReferenceSelection, NAIParams } from '../../types';
 import type { NaiNoiseSchedule } from '../naiNoiseSchedule';
 
 export type ComicV5ModelId =
@@ -23,6 +23,21 @@ export type ComicExportFormat = 'png' | 'webp';
 
 export type ComicNewPageLayout = 'single-frame' | 'classic-4-121' | 'blank';
 
+/** 本话出场角色（作品级共享角色表）。 */
+export interface ComicBookCastMember {
+  id: string;
+  /** 来源角色库条目 ID（可选） */
+  characterChainId?: string;
+  /** 角色显示名 */
+  label: string;
+  /** 角色外貌/人设正向词 */
+  prompt: string;
+  /** 角色专属负面词（可选） */
+  negativePrompt?: string;
+  /** 可选精准参考资产快照（显式装配到页面时才启用，新建页永不静默继承） */
+  reference?: CharacterReferenceSelection;
+}
+
 /** 单部漫画作品的原稿规格（新建作品时确定，后续可在作品规格中调整并沿用到新建页）。 */
 export interface ComicBookSpec {
   paperPresetId: string;
@@ -46,6 +61,8 @@ export interface ComicBookSpec {
   styleChainId?: string;
   globalBasePrompt?: string;
   globalNegativePrompt?: string;
+  /** 本话出场角色表（旧作品缺省）。 */
+  castMembers?: ComicBookCastMember[];
 }
 
 /** 快捷新建单页时的可选覆盖项。 */
@@ -547,3 +564,21 @@ export type ComicSelection =
   | { kind: 'drawing'; id: string }
   | { kind: 'group'; id: string }
   | null;
+
+/** 受控整页生图回执（前后端共用的 Agent 漫画单页生成结果协议）。 */
+export interface ComicAgentGeneratePageResult {
+  ok: boolean;
+  outcome?: 'completed' | 'cancelled' | 'blocked' | 'failed';
+  requestId?: string;
+  pageId: string;
+  bookId?: string;
+  pageNumber?: number;
+  layoutLockMode?: ComicAiLayoutLockMode;
+  operation?: 'inpaint' | 'image-to-image' | 'text-to-image';
+  zoneCount?: number;
+  estimatedCost?: number;
+  historyId?: string;
+  historyIds?: string[];
+  finalImage?: { url: string; width: number; height: number };
+  error?: string;
+}

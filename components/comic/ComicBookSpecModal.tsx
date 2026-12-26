@@ -1,10 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDownUp, BookOpen, Link2, SlidersHorizontal, Unlink2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowDownUp, BookOpen, ImageOff, ImagePlus, Link2, Plus, Search, SlidersHorizontal, Trash2, Unlink2, X } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
-import type { PromptChain } from '../../types';
+import { createUuid } from '../../services/id';
+import { readActiveNaiKey } from '../../services/naiKeyStorage';
+import type { CharacterReferenceSelection, NAIParams, PromptChain } from '../../types';
 import { getPaperPresetLayoutDefaults } from '../../services/comic/comicBookshelf';
 import { COMIC_PAPER_PRESETS } from '../../services/comic/comicGeometry';
 import type {
+  ComicBookCastMember,
   ComicBookSpec,
   ComicPaperPreset,
   ComicDialogueMode,
@@ -12,9 +16,15 @@ import type {
 } from '../../services/comic/comicTypes';
 import { CloseButton, SegmentedControl, ToolbarButton } from '../DesignSystem';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
+import { ReferenceWorkspace } from '../reference/ReferenceWorkspace';
 import { SETTINGS_INPUT_CLASS, SettingsDisclosure } from '../SettingsUI';
 import { isTopmostModal, useModalA11y } from '../useModalA11y';
-import { COMIC_FIELD_LABEL_CLASS, COMIC_SWATCH_SURFACE_CLASS } from './ComicInspectorShared';
+import {
+  COMIC_CONTROL_PROPS,
+  COMIC_FIELD_LABEL_CLASS,
+  COMIC_SWATCH_SURFACE_CLASS,
+  ComicMiniIconButton,
+} from './ComicInspectorShared';
 
 const COMIC_SLIM_RANGE_CLASS = 'w-full min-w-0 cursor-pointer accent-indigo-600 [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-gray-200 dark:[&::-webkit-slider-runnable-track]:bg-gray-700 [&::-webkit-slider-thumb]:mt-[-4px] [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-indigo-600 [&::-webkit-slider-thumb]:shadow-sm';
 
@@ -24,12 +34,47 @@ const COMIC_LINK_BUTTON_CLASS = (linked: boolean) => `inline-flex h-5 w-5 flex-n
     : 'border-gray-200 bg-white text-gray-400 hover:border-gray-300 hover:bg-gray-50 hover:text-gray-600 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-gray-600 dark:hover:text-gray-200'
 }`;
 
+const CAST_MEMBER_LIMIT = 24;
+const CAST_MEMBER_INPUT_CLASS = 'mobile-touch h-9 min-w-0 w-full rounded-lg border border-gray-200 bg-white px-2 text-xs text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[var(--nai-accent)] focus:ring-1 focus:ring-[color-mix(in_srgb,var(--nai-accent)_35%,transparent)] dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100';
+const CAST_HEADER_BUTTON_CLASS = 'inline-flex h-7 items-center gap-1 rounded-lg border border-gray-200/80 bg-white px-2 text-micro font-semibold text-gray-600 transition-colors hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:bg-gray-800';
+
+const buildCastReferenceParams = (
+  spec: ComicBookSpec,
+  reference?: CharacterReferenceSelection,
+): NAIParams => ({
+  model: 'nai-diffusion-5-full',
+  width: Math.max(64, Math.round(spec.width) || 1024),
+  height: Math.max(64, Math.round(spec.height) || 1024),
+  steps: 23,
+  scale: 5,
+  sampler: 'k_euler_ancestral',
+  ...(reference ? { characterReferences: { enabled: true, slots: [{ ...reference }] } } : {}),
+});
+
+const CastReferenceThumb: React.FC<{ assetId: string }> = ({ assetId }) => {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => { setFailed(false); }, [assetId]);
+  if (failed) return <ImageOff className="h-4 w-4 text-gray-400" aria-hidden="true" />;
+  return (
+    <img
+      src={`/api/character-references/${encodeURIComponent(assetId)}/thumbnail`}
+      alt=""
+      className="h-full w-full object-cover"
+      onError={() => setFailed(true)}
+    />
+  );
+};
+
+const noopCastReferenceMarkChange = () => {};
+const noopCastReferenceNotify = () => {};
+
 export interface ComicBookSpecModalProps {
   open: boolean;
   mode: 'create' | 'edit';
   initialTitle: string;
   initialSpec: ComicBookSpec;
   chains?: PromptChain[];
+  characterChains?: PromptChain[];
   onClose: () => void;
   onConfirm: (payload: {
     title: string;
@@ -43,6 +88,8 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
   mode,
   initialTitle,
   initialSpec,
+  chains,
+  characterChains,
   onClose,
   onConfirm,
 }) => {
@@ -54,6 +101,10 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
   const [spec, setSpec] = useState<ComicBookSpec>(initialSpec);
   const [detailsOpen, setDetailsOpen] = useState(mode === 'edit');
   const [reorderNow, setReorderNow] = useState(false);
+  const [characterPickerOpen, setCharacterPickerOpen] = useState(false);
+  const [characterQuery, setCharacterQuery] = useState('');
+  const [referencePickerMemberId, setReferencePickerMemberId] = useState<string | null>(null);
+  const [referencePickerParams, setReferencePickerParams] = useState<NAIParams | null>(null);
   const prevOpenRef = useRef(false);
 
   // 每次由关到开时同步外部传入的标题与规格，并重置手动标记
@@ -65,6 +116,10 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
     setSpec({ ...initialSpec });
     setDetailsOpen(mode === 'edit');
     setReorderNow(false);
+    setCharacterPickerOpen(false);
+    setCharacterQuery('');
+    setReferencePickerMemberId(null);
+    setReferencePickerParams(null);
   }, [open, initialTitle, initialSpec, mode]);
 
   // Esc 关闭（嵌套画风弹窗打开时由其自身处理）
@@ -72,18 +127,116 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (referencePickerMemberId) {
+        event.preventDefault();
+        setReferencePickerMemberId(null);
+        setReferencePickerParams(null);
+        return;
+      }
       if (!isTopmostModal(dialogRef.current)) return;
       event.preventDefault();
       onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, dialogRef, onClose]);
+  }, [open, dialogRef, onClose, referencePickerMemberId]);
+
+  const availableCharacterChains = useMemo(
+    () => (characterChains ?? (chains ?? []).filter(chain => {
+      const raw = chain as PromptChain & { category?: unknown; kind?: unknown };
+      return chain.type === 'character' || raw.category === 'character' || raw.kind === 'character';
+    })),
+    [characterChains, chains],
+  );
+
+  const filteredCharacterChains = useMemo(() => {
+    const q = characterQuery.trim().toLowerCase();
+    if (!q) return availableCharacterChains.slice(0, 60);
+    return availableCharacterChains.filter(chain => (
+      chain.name.toLowerCase().includes(q)
+      || chain.basePrompt?.toLowerCase().includes(q)
+      || chain.description?.toLowerCase().includes(q)
+      || chain.variableValues?.subject?.toLowerCase().includes(q)
+      || chain.tags?.some(tag => tag.toLowerCase().includes(q))
+    )).slice(0, 60);
+  }, [availableCharacterChains, characterQuery]);
 
   if (!open || typeof document === 'undefined') return null;
 
-  const updateSpec = (patch: Partial<ComicBookSpec>) => {
-    setSpec(cur => ({ ...cur, ...patch }));
+  const updateSpec = (patch: Partial<ComicBookSpec> | ((prev: ComicBookSpec) => ComicBookSpec)) => {
+    setSpec(cur => (typeof patch === 'function' ? patch(cur) : { ...cur, ...patch }));
+  };
+
+  const castMembers = spec.castMembers ?? [];
+  const reachedCastLimit = castMembers.length >= CAST_MEMBER_LIMIT;
+
+  const updateCastMembers = (updater: (members: ComicBookCastMember[]) => ComicBookCastMember[]) => {
+    updateSpec(prev => ({ ...prev, castMembers: updater(prev.castMembers ?? []) }));
+  };
+
+  const addBlankCastMember = () => {
+    if (reachedCastLimit) return;
+    updateCastMembers(prev => [...prev, { id: createUuid(), label: '', prompt: '' }]);
+  };
+
+  const addCastMemberFromChain = (chain: PromptChain) => {
+    if (reachedCastLimit) return;
+    const reference = chain.params?.characterReferences?.slots?.[0];
+    updateCastMembers(prev => [
+      ...prev,
+      {
+        id: createUuid(),
+        characterChainId: chain.id,
+        label: chain.name,
+        prompt: [chain.basePrompt, chain.variableValues?.subject].filter(Boolean).join(', '),
+        negativePrompt: chain.negativePrompt || '',
+        ...(reference ? { reference: { ...reference } } : {}),
+      },
+    ]);
+    setCharacterPickerOpen(false);
+    setCharacterQuery('');
+  };
+
+  const updateCastMember = (memberId: string, patch: Partial<ComicBookCastMember>) => {
+    updateCastMembers(prev => prev.map(member => (member.id === memberId ? { ...member, ...patch } : member)));
+  };
+
+  const applyCastMemberReference = (memberId: string, reference?: CharacterReferenceSelection) => {
+    updateCastMembers(prev => prev.map(member => {
+      if (member.id !== memberId) return member;
+      return {
+        id: member.id,
+        label: member.label,
+        prompt: member.prompt,
+        ...(member.characterChainId ? { characterChainId: member.characterChainId } : {}),
+        ...(member.negativePrompt ? { negativePrompt: member.negativePrompt } : {}),
+        ...(reference ? { reference: { ...reference } } : {}),
+      };
+    }));
+  };
+
+  const removeCastMember = (memberId: string) => {
+    updateCastMembers(prev => prev.filter(member => member.id !== memberId));
+    if (referencePickerMemberId === memberId) {
+      setReferencePickerMemberId(null);
+      setReferencePickerParams(null);
+    }
+  };
+
+  const openCastReferencePicker = (member: ComicBookCastMember) => {
+    setReferencePickerMemberId(member.id);
+    setReferencePickerParams(buildCastReferenceParams(spec, member.reference));
+  };
+
+  const closeCastReferencePicker = () => {
+    setReferencePickerMemberId(null);
+    setReferencePickerParams(null);
+  };
+
+  const handleCastReferenceParams = (next: NAIParams) => {
+    setReferencePickerParams(next);
+    if (!referencePickerMemberId) return;
+    applyCastMemberReference(referencePickerMemberId, next.characterReferences?.slots?.[0]);
   };
 
   const submit = () => {
@@ -286,6 +439,153 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
                 { value: 'ai-bubble', label: t('AI 出气泡') },
               ]}
             />
+          </div>
+
+          <div className="space-y-1.5" data-comic-cast-members>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('出场角色')}</span>
+              <div className="ml-auto flex flex-none items-center gap-1">
+                {availableCharacterChains.length > 0 && (
+                  <button
+                    type="button"
+                    {...COMIC_CONTROL_PROPS}
+                    data-control-size="compact"
+                    aria-expanded={characterPickerOpen}
+                    disabled={reachedCastLimit}
+                    title={reachedCastLimit ? t('最多 24 位出场角色') : undefined}
+                    onClick={() => setCharacterPickerOpen(open => !open)}
+                    className={CAST_HEADER_BUTTON_CLASS}
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    <span>{t('角色库')}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  {...COMIC_CONTROL_PROPS}
+                  data-control-size="compact"
+                  disabled={reachedCastLimit}
+                  title={reachedCastLimit ? t('最多 24 位出场角色') : undefined}
+                  onClick={addBlankCastMember}
+                  className={CAST_HEADER_BUTTON_CLASS}
+                >
+                  <Plus className="h-3 w-3" aria-hidden="true" />
+                  <span>{t('添加')}</span>
+                </button>
+              </div>
+            </div>
+
+            {characterPickerOpen && availableCharacterChains.length > 0 && (
+              <div className="appearance-group space-y-1 rounded-xl border border-gray-200/80 bg-white p-1.5 dark:border-gray-700/80 dark:bg-gray-900/80">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-gray-400" aria-hidden="true" />
+                  <input
+                    type="text"
+                    {...COMIC_CONTROL_PROPS}
+                    data-control-size="compact"
+                    aria-label={t('搜索角色库')}
+                    value={characterQuery}
+                    onChange={e => setCharacterQuery(e.target.value)}
+                    placeholder={t('搜索角色库…')}
+                    className="mobile-touch h-8 w-full min-w-0 rounded-lg border border-gray-200 bg-gray-50 py-1 pl-6 pr-2 text-xs text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[var(--nai-accent)] focus:bg-white dark:border-gray-700 dark:bg-gray-900/90 dark:text-gray-100"
+                  />
+                </div>
+                <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                  {filteredCharacterChains.length > 0 ? filteredCharacterChains.map(chain => (
+                    <button
+                      key={chain.id}
+                      type="button"
+                      {...COMIC_CONTROL_PROPS}
+                      data-control-size="compact"
+                      aria-label={t('添加角色：{0}', [chain.name])}
+                      onClick={() => addCastMemberFromChain(chain)}
+                      className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]"
+                    >
+                      <span className="min-w-0 flex-1 truncate font-medium text-gray-800 dark:text-gray-100">{chain.name}</span>
+                      {chain.basePrompt.trim() && (
+                        <span className="hidden min-w-0 max-w-[45%] truncate text-micro text-gray-400 sm:block">{chain.basePrompt}</span>
+                      )}
+                      <span className="flex-none text-micro font-semibold text-[var(--nai-accent)]">+ {t('添加')}</span>
+                    </button>
+                  )) : (
+                    <div className="px-1.5 py-1 text-micro text-gray-400">{t('无匹配角色')}</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {castMembers.length > 0 && (
+              <div className="space-y-1.5">
+                {castMembers.map((member, index) => {
+                  const memberDisplayName = member.label.trim() || t('角色 {0}', [index + 1]);
+                  return (
+                    <div key={member.id} className="flex min-w-0 items-center gap-1.5">
+                      <div className="relative h-9 w-9 flex-none">
+                        <button
+                          type="button"
+                          {...COMIC_CONTROL_PROPS}
+                          data-control-size="compact"
+                          aria-label={t('选择角色参考图：{0}', [memberDisplayName])}
+                          title={member.reference ? t('更换角色参考图') : t('绑定角色参考图')}
+                          onClick={() => openCastReferencePicker(member)}
+                          className={`flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg transition-colors ${
+                            member.reference
+                              ? 'border border-gray-200 bg-gray-100 hover:border-[var(--nai-accent)] dark:border-gray-700 dark:bg-gray-900'
+                              : 'border border-dashed border-gray-300 text-gray-400 hover:border-[var(--nai-accent)] hover:text-[var(--nai-accent)] dark:border-gray-600'
+                          }`}
+                        >
+                          {member.reference ? (
+                            <CastReferenceThumb assetId={member.reference.assetId} />
+                          ) : (
+                            <ImagePlus className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                        {member.reference && (
+                          <button
+                            type="button"
+                            aria-label={t('清除参考图：{0}', [memberDisplayName])}
+                            title={t('清除参考图')}
+                            onClick={() => applyCastMemberReference(member.id)}
+                            className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm transition-colors hover:border-red-300 hover:text-red-600 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300"
+                          >
+                            <X className="h-2.5 w-2.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid min-w-0 flex-1 grid-cols-2 gap-1">
+                        <input
+                          type="text"
+                          {...COMIC_CONTROL_PROPS}
+                          data-control-size="compact"
+                          aria-label={t('角色名')}
+                          placeholder={t('角色名')}
+                          value={member.label}
+                          onChange={e => updateCastMember(member.id, { label: e.target.value })}
+                          className={CAST_MEMBER_INPUT_CLASS}
+                        />
+                        <input
+                          type="text"
+                          {...COMIC_CONTROL_PROPS}
+                          data-control-size="compact"
+                          aria-label={t('外貌/服装英文词')}
+                          placeholder={t('外貌/服装英文词')}
+                          value={member.prompt}
+                          onChange={e => updateCastMember(member.id, { prompt: e.target.value })}
+                          className={CAST_MEMBER_INPUT_CLASS}
+                        />
+                      </div>
+                      <ComicMiniIconButton
+                        label={t('删除出场角色：{0}', [memberDisplayName])}
+                        danger
+                        onClick={() => removeCastMember(member.id)}
+                      >
+                        <Trash2 />
+                      </ComicMiniIconButton>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {mode === 'edit' && (
@@ -524,6 +824,36 @@ export const ComicBookSpecModal: React.FC<ComicBookSpecModalProps> = ({
         </div>
       </div>
     </div>
+    {referencePickerMemberId && referencePickerParams && createPortal(
+      <div
+        className="ui-backdrop-enter fixed inset-0 z-[2500] flex items-center justify-center bg-black/55 p-2 backdrop-blur-sm sm:p-4"
+        onMouseDown={event => { if (event.target === event.currentTarget) closeCastReferencePicker(); }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('参考选择')}
+          className="appearance-panel flex max-h-[88dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900"
+        >
+          <div className="flex flex-none items-center justify-between gap-3 border-b border-gray-200/80 px-4 py-2.5 dark:border-gray-800">
+            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">{t('参考选择')}</span>
+            <CloseButton size="sm" label="关闭" onClick={closeCastReferencePicker} />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+            <ReferenceWorkspace
+              params={referencePickerParams}
+              setParams={handleCastReferenceParams}
+              markChange={noopCastReferenceMarkChange}
+              apiKey={readActiveNaiKey()}
+              notify={noopCastReferenceNotify}
+              visible
+              initialTab="precise"
+            />
+          </div>
+        </div>
+      </div>,
+      document.body,
+    )}
     </ImagePreviewPortal>
   );
 };

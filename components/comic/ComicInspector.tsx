@@ -5,6 +5,7 @@ import { t, useLanguage } from '../../services/i18n';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type { ComicInpaintModelStatus } from '../../services/comicInpaintService';
 import type {
+  ComicBookCastMember,
   ComicBubbleItem,
   ComicDialogueMode,
   ComicPageDraft,
@@ -49,6 +50,10 @@ interface ComicInspectorProps {
   forceEmptySeed?: boolean;
   onForceEmptySeedChange?: (enabled: boolean) => void;
   notify?: (message: string, type?: 'success' | 'error') => void;
+  bookCastMembers?: ComicBookCastMember[];
+  onToggleCastReference?: (member: ComicBookCastMember) => void;
+  onApplyAllCastReferences?: (members: ComicBookCastMember[]) => void;
+  onOpenBookSpec?: () => void;
   onSelectTab: (tab: ComicInspectorTab) => void;
   onSelect: (selection: ComicSelection) => void;
   onQuickAddPanel: () => void;
@@ -115,6 +120,10 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   forceEmptySeed = false,
   onForceEmptySeedChange,
   notify,
+  bookCastMembers,
+  onToggleCastReference,
+  onApplyAllCastReferences,
+  onOpenBookSpec,
   onSelectTab,
   onSelect,
   onQuickAddPanel,
@@ -313,6 +322,10 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onNegativeOpenChange={setStyleNegativeOpen}
             advancedOpen={styleAdvancedOpen}
             onAdvancedOpenChange={setStyleAdvancedOpen}
+            bookCastMembers={bookCastMembers}
+            onToggleCastReference={onToggleCastReference}
+            onApplyAllCastReferences={onApplyAllCastReferences}
+            onOpenBookSpec={onOpenBookSpec}
           />
         )}
 
@@ -322,6 +335,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             activePanel={activePanel}
             selection={selection}
             allCharacterChains={allCharacterChains}
+            bookCastMembers={bookCastMembers}
             promptTidyOption={promptTidyOption}
             copyPrompt={copyPrompt}
             hasPageImage={hasPageImage}

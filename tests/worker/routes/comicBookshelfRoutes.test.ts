@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createComicBook } from '../../../services/comic/comicBookshelf';
+import { createComicBook, extractComicBookSpec, normalizeComicBookCastMembers, type ComicBook } from '../../../services/comic/comicBookshelf';
 import {
   clearComicBookshelfSnapshots,
   comicBookshelfService,
@@ -144,6 +144,98 @@ describe('comicBookshelfRoutes D1 persistence & recycle-bin reference protection
     expect(delRes.status).toBe(200);
     const afterDel = (await (await f.invoke('/api/comic-books', 'GET')).json() as { books: unknown[] }).books;
     expect(afterDel).toHaveLength(0);
+  });
+
+  it('POST /api/comic-books creates a book with defaults and rejects duplicate ids or missing pages', async () => {
+    const f = createFixture();
+    const page = createInitialComicDraft('classic-4-121');
+    page.title = '第 1 页';
+
+    expect((await f.invoke('/api/comic-books', 'POST', { title: '访客书', pages: [page] }, 'guest')).status).toBe(403);
+
+    const createdRes = await f.invoke('/api/comic-books', 'POST', { title: '  新书  ', pages: [page] });
+    expect(createdRes.status).toBe(201);
+    const created = (await createdRes.json() as {
+      book: { id: string; title: string; revision: number; createdAt: number; updatedAt: number; pages: unknown[] };
+    }).book;
+    expect(created.id).toMatch(/^book_\d+_[a-z0-9]+$/);
+    expect(created.title).toBe('新书');
+    expect(created.revision).toBe(1);
+    expect(created.pages).toHaveLength(1);
+    expect(created.createdAt).toBeGreaterThan(0);
+    expect(created.updatedAt).toBeGreaterThan(0);
+
+    const duplicateId = 'post-dup-book';
+    expect((await f.invoke('/api/comic-books', 'POST', { id: duplicateId, title: '原始标题', pages: [page] })).status).toBe(201);
+    const duplicateRes = await f.invoke('/api/comic-books', 'POST', { book: { id: duplicateId, title: '覆盖标题', pages: [page] } });
+    expect(duplicateRes.status).toBe(409);
+    expect(await duplicateRes.json()).toEqual({ error: 'Comic book already exists', code: 'book_already_exists' });
+    const storedRes = await f.invoke(`/api/comic-books/${duplicateId}`, 'GET');
+    expect((await storedRes.json() as { book: { title: string } }).book.title).toBe('原始标题');
+
+    expect((await f.invoke('/api/comic-books', 'POST', { title: '空页书' })).status).toBe(400);
+    expect((await f.invoke('/api/comic-books', 'POST', { title: '空页书', pages: [] })).status).toBe(400);
+  });
+
+  it('round-trips spec.castMembers through POST/GET and normalizes cast members in extractComicBookSpec', async () => {
+    const f = createFixture();
+    const page = createInitialComicDraft('classic-4-121');
+    const rawCastMembers = [
+      {
+        id: 'hero',
+        characterChainId: 'chain-hero',
+        label: ' 主角 ',
+        prompt: ' short hair, red scarf ',
+        negativePrompt: ' bad hands ',
+        reference: {
+          assetId: 'ref-1',
+          assetName: '主角参考',
+          type: 'character',
+          preferSameOutfit: true,
+          strength: 1.25,
+          fidelity: 0.8,
+          informationExtracted: 0.9,
+          extra: 'drop',
+        },
+      },
+      { id: 'hero', label: '重复ID', prompt: 'should drop' },
+      { label: ' 配角 ', prompt: ' glasses ' },
+      { id: 'no-label', label: '   ', prompt: 'should drop' },
+      null,
+    ];
+    const book = {
+      ...createComicBook('角色表测试', [page], { id: 'cast-book' }),
+      spec: { ...extractComicBookSpec(undefined, page), castMembers: rawCastMembers },
+    };
+
+    const postRes = await f.invoke('/api/comic-books', 'POST', { book });
+    expect(postRes.status).toBe(201);
+    const getRes = await f.invoke('/api/comic-books/cast-book', 'GET');
+    expect(getRes.status).toBe(200);
+    const storedBook = (await getRes.json() as { book: ComicBook }).book;
+    expect(storedBook.spec?.castMembers).toHaveLength(5);
+
+    const normalized = normalizeComicBookCastMembers(storedBook.spec?.castMembers);
+    expect(normalized).toEqual([
+      {
+        id: 'hero',
+        label: '主角',
+        prompt: 'short hair, red scarf',
+        negativePrompt: 'bad hands',
+        characterChainId: 'chain-hero',
+        reference: {
+          assetId: 'ref-1',
+          type: 'character',
+          strength: 1.25,
+          fidelity: 0.8,
+          assetName: '主角参考',
+          preferSameOutfit: true,
+          informationExtracted: 0.9,
+        },
+      },
+      { id: 'cast_3', label: '配角', prompt: 'glasses' },
+    ]);
+    expect(extractComicBookSpec(storedBook).castMembers).toEqual(normalized);
   });
 
   it('persists legacy ai-page / old dialogue mode pages verbatim and deletes books without R2 asset sweep', async () => {
