@@ -1,10 +1,13 @@
 import React from 'react';
+import { panelFramePath } from '../../services/comic/comicBleed.mjs';
+import { getPanelBoundingBox } from '../../services/comic/comicGeometry';
 import type { ComicLayoutTemplate } from '../../services/comic/comicLayoutTemplates';
-import type { ComicPanel, ComicPoint } from '../../services/comic/comicTypes';
+import type { ComicPoint } from '../../services/comic/comicTypes';
 
 export interface ComicTemplatePreviewPanel {
   points: ComicPoint[];
   borderWidth: number;
+  rotation?: number;
   inset?: boolean;
   bleed?: boolean;
   borderless?: boolean;
@@ -23,6 +26,7 @@ export const getBuiltinTemplatePreviewPanels = (
   const panels = template.buildPanels(gx, gy).map(panel => ({
     points: panel.points,
     borderWidth: panel.borderWidth,
+    rotation: panel.rotation,
     ...(panel.inset ? { inset: true } : {}),
     ...(panel.bleed ? { bleed: true } : {}),
     ...(panel.borderWidth === 0 ? { borderless: true } : {}),
@@ -65,42 +69,34 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
         strokeWidth={1.1}
       />
       {ordered.map((panel, idx) => {
-        if (!panel.points.length) return null;
+        if (panel.points.length < 3) return null;
         const ptsAttr = panel.points
           .map(pt => `${(pt.x * VIEW_W).toFixed(1)},${(pt.y * VIEW_H).toFixed(1)}`)
           .join(' ');
         const isBorderless = panel.borderWidth === 0 || Boolean(panel.borderless);
-        if (panel.inset) {
-          return (
-            <polygon
-              key={idx}
-              points={ptsAttr}
-              className="fill-white stroke-gray-900 dark:fill-gray-800 dark:stroke-white"
-              strokeWidth={1.9}
-              strokeLinejoin="miter"
-            />
-          );
-        }
-        if (isBorderless) {
-          return (
-            <polygon
-              key={idx}
-              points={ptsAttr}
-              className="fill-gray-100/85 stroke-gray-400 dark:fill-gray-700/60 dark:stroke-gray-400"
-              strokeWidth={1.1}
-              strokeDasharray="3 2"
-              strokeLinejoin="miter"
-            />
-          );
-        }
+        const outline = panelFramePath(panel.points, VIEW_W, VIEW_H, panel.rotation);
+        const bounds = panel.rotation ? getPanelBoundingBox(panel.points, VIEW_W, VIEW_H) : undefined;
         return (
-          <polygon
-            key={idx}
-            points={ptsAttr}
-            className="fill-gray-100 stroke-gray-800 dark:fill-gray-700/80 dark:stroke-gray-200"
-            strokeWidth={1.55}
-            strokeLinejoin="miter"
-          />
+          <g key={idx} transform={bounds ? `rotate(${panel.rotation} ${bounds.cx} ${bounds.cy})` : undefined}>
+            <polygon
+              points={ptsAttr}
+              className={panel.inset
+                ? 'fill-white dark:fill-gray-800'
+                : isBorderless ? 'fill-gray-100/85 dark:fill-gray-700/60' : 'fill-gray-100 dark:fill-gray-700/80'}
+            />
+            {outline && (
+              <path
+                d={outline}
+                fill="none"
+                className={isBorderless
+                  ? 'stroke-gray-400'
+                  : panel.inset ? 'stroke-gray-900 dark:stroke-white' : 'stroke-gray-800 dark:stroke-gray-200'}
+                strokeWidth={isBorderless ? 1.1 : panel.inset ? 1.9 : 1.55}
+                strokeDasharray={isBorderless ? '3 2' : undefined}
+                strokeLinejoin="miter"
+              />
+            )}
+          </g>
         );
       })}
     </svg>
@@ -108,11 +104,12 @@ export const ComicTemplatePreview: React.FC<ComicTemplatePreviewProps> = ({
 };
 
 export const toPreviewPanelsFromCustom = (
-  panels: Array<Pick<ComicPanel, 'points' | 'borderWidth' | 'inset' | 'bleed'> & { borderless?: boolean }>,
+  panels: Array<ComicTemplatePreviewPanel>,
 ): ComicTemplatePreviewPanel[] =>
   panels.map(panel => ({
     points: panel.points,
     borderWidth: panel.borderWidth,
+    rotation: panel.rotation,
     ...(panel.inset ? { inset: true } : {}),
     ...(panel.bleed ? { bleed: true } : {}),
     ...(panel.borderless || panel.borderWidth === 0 ? { borderless: true } : {}),

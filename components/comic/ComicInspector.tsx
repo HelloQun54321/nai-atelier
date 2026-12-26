@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { WandSparkles } from 'lucide-react';
+import { RefreshCw, WandSparkles } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
@@ -30,12 +30,15 @@ import {
   type ComicInspectorTab,
 } from './ComicInspectorShared';
 import { ComicInspectorStyleTab } from './ComicInspectorStyleTab';
+import type { ComicBreakoutActions } from './ComicBreakoutControls';
+import type { ComicPanelActionsProps } from './ComicPanelActions';
 import { ComicInspectorManualPanelTab } from './ComicInspectorManualPanelTab';
 import { ComicInspectorLayersTab } from './ComicInspectorLayersTab';
 
 export type { ComicInspectorTab } from './ComicInspectorShared';
 
-interface ComicInspectorProps {
+interface ComicInspectorProps extends ComicPanelActionsProps {
+  breakoutActions?: ComicBreakoutActions;
   draft: ComicPageDraft;
   activeTab: ComicInspectorTab;
   selection: ComicSelection;
@@ -43,10 +46,11 @@ interface ComicInspectorProps {
   activeTool: ComicTool;
   brushColor: string;
   brushSize: number;
-  generatingMode: 'page' | 'panel' | null;
+  generatingMode: 'page' | 'panel' | 'breakout' | null;
   generatingPanelId: string | null;
   generationStageText: string;
   estimatedCost: number;
+  breakoutCost?: number;
   forceEmptySeed?: boolean;
   onForceEmptySeedChange?: (enabled: boolean) => void;
   notify?: (message: string, type?: 'success' | 'error') => void;
@@ -114,6 +118,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   generatingPanelId,
   generationStageText,
   estimatedCost,
+  breakoutCost = 0,
   forceEmptySeed = false,
   onForceEmptySeedChange,
   notify,
@@ -124,6 +129,9 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   onUpdateDraft,
   onDialogueModeChange,
   onApplyStyleChain,
+  onSetPanelBleed,
+  onAddBreakout,
+  breakoutActions,
   onUpdatePanel,
   onDeletePanel,
   onBringPanelOrder,
@@ -231,11 +239,14 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   );
 
   // 当前选中分镜格或格内锚点优先；画布清空选择时回退到本页上一选中格，再回退到首格（仅 0 格时为空）。
+  const selectedBreakout = selection?.kind === 'breakout'
+    ? draft.aiPage.breakoutLayers?.find(layer => layer.id === selection.id)
+    : undefined;
   const selectedPanel = selection?.kind === 'panel'
     ? draft.panels.find(item => item.id === selection.id)
     : selection?.kind === 'panel-anchor'
       ? draft.panels.find(item => item.id === selection.panelId)
-      : undefined;
+      : selectedBreakout && draft.panels.find(item => item.id === selectedBreakout.homePanelId);
   const selectedPanelId = selectedPanel?.id;
   const [lastSelectedPanel, setLastSelectedPanel] = useState<{ pageId: string; panelId: string } | null>(null);
   useEffect(() => {
@@ -272,8 +283,13 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   const pageZoneHardExceeded = pagePlan.overallLevel === 'hard-exceeded';
   const generating = Boolean(generatingMode);
   const missingFrames = draft.aiPage.layoutLockMode !== 'txt2img' && pagePlan.totalPanels === 0;
-  const generateDisabled = generating || !canGenerate || pageZoneHardExceeded || missingFrames;
-  const primaryLabel = hasPageImage ? t('重新生成整页') : t('生成整页');
+  const regenerateBreakout = selectedBreakout && selectedPanel && breakoutActions
+    ? () => breakoutActions.onRegenerateBreakout(selectedBreakout)
+    : undefined;
+  const generateDisabled = generating || (!regenerateBreakout && (!canGenerate || pageZoneHardExceeded || missingFrames));
+  const primaryLabel = regenerateBreakout ? t('重新生成破格前景') : hasPageImage ? t('重新生成整页') : t('生成整页');
+  const PrimaryIcon = regenerateBreakout ? RefreshCw : WandSparkles;
+  const primaryCost = regenerateBreakout ? breakoutCost : estimatedCost;
   const generateProgressText = generationStageText || t('生成中…');
   const generateDisabledReason = missingFrames
     ? t('当前页面还没有分镜格')
@@ -337,6 +353,9 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             generatingPanelId={generatingPanelId}
             onSelect={onSelect}
             onQuickAddPanel={onQuickAddPanel}
+            onSetPanelBleed={onSetPanelBleed}
+            onAddBreakout={onAddBreakout}
+            breakoutActions={breakoutActions}
             onUpdatePanel={onUpdatePanel}
             onDeletePanel={onDeletePanel}
             onBringPanelOrder={onBringPanelOrder}
@@ -396,16 +415,16 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
 
       <ComicGenerateBar
         primaryLabel={primaryLabel}
-        primaryIcon={<WandSparkles className="h-4 w-4 flex-none" aria-hidden="true" />}
-        cost={estimatedCost}
-        costLabel={estimatedCost > 0 ? formatGenerationCostLabel(estimatedCost, draft.v5Model) : undefined}
+        primaryIcon={<PrimaryIcon className="h-4 w-4 flex-none" aria-hidden="true" />}
+        cost={primaryCost}
+        costLabel={primaryCost > 0 ? formatGenerationCostLabel(primaryCost, draft.v5Model) : undefined}
         generating={generating}
         progressText={generateProgressText}
         disabled={generateDisabled}
-        onPrimary={onGeneratePage}
+        onPrimary={regenerateBreakout ?? onGeneratePage}
         onStop={onCancelGeneration}
-        warningText={generateDisabledReason}
-        showWarningText={pageZoneHardExceeded}
+        warningText={regenerateBreakout ? undefined : generateDisabledReason}
+        showWarningText={!regenerateBreakout && pageZoneHardExceeded}
       />
 
       <HistoryImagePicker

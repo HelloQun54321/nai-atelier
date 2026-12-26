@@ -5,6 +5,7 @@ import {
   drawHardLockedBubbleOnCanvas,
 } from '../../services/comic/comicLayoutTemplateRenderer';
 import { createInitialComicDraft } from '../../services/comic/comicGeometry';
+import { rectToPolygon } from '../../services/comic/comicLayoutTemplates';
 import type { ComicBubbleShape, ComicStickerItem } from '../../services/comic/comicTypes';
 
 vi.mock('../../services/comic/comicFonts', async () => {
@@ -32,6 +33,10 @@ const createMockContext = (initialAlpha = 1) => {
   let alpha = initialAlpha;
   let op = 'source-over';
   const records: DrawRecord[] = [];
+  const paintOrder: string[] = [];
+  const strokes: Array<{ color: string | CanvasGradient | CanvasPattern; width: number; points: number[][] }> = [];
+  let points: number[][] = [];
+  const pixelWrites: ImageData[] = [];
   const alphasAtFill: number[] = [];
   const alphasAtStroke: number[] = [];
   const opsAtDrawImage: string[] = [];
@@ -77,10 +82,10 @@ const createMockContext = (initialAlpha = 1) => {
     translate(x: number, y: number) { tx += x; ty += y; },
     rotate(rad: number) { rot += rad; },
     scale(sx: number, sy: number) { scaleX *= sx; scaleY *= sy; },
-    beginPath() {},
-    closePath() {},
-    moveTo() {},
-    lineTo() {},
+    beginPath() { points = []; },
+    closePath() { if (points.length) points.push(points[0]); },
+    moveTo(x: number, y: number) { points.push([x, y]); },
+    lineTo(x: number, y: number) { points.push([x, y]); },
     quadraticCurveTo() {},
     bezierCurveTo() {},
     arc() {},
@@ -89,8 +94,16 @@ const createMockContext = (initialAlpha = 1) => {
     clearRect() { clearRectCalls += 1; },
     fillRect() { alphasAtFill.push(alpha); },
     fill() { alphasAtFill.push(alpha); },
-    stroke() { alphasAtStroke.push(alpha); },
+    stroke() {
+      strokes.push({ color: ctx.strokeStyle, width: ctx.lineWidth, points });
+      alphasAtStroke.push(alpha);
+    },
+    getImageData(_x: number, _y: number, width: number, height: number) {
+      return { width, height, data: new Uint8ClampedArray(width * height * 4).fill(255) };
+    },
+    putImageData(pixels: ImageData) { pixelWrites.push(pixels); },
     drawImage(img: unknown, x: number, y: number, w = 0, h = 0) {
+      paintOrder.push((img as { src?: string }).src || 'canvas');
       opsAtDrawImage.push(op);
       drawImageCalls.push({ img, x, y, w, h, scaleX, scaleY });
     },
@@ -102,6 +115,7 @@ const createMockContext = (initialAlpha = 1) => {
       };
     },
     fillText(text: string, x: number, y: number) {
+      paintOrder.push(text);
       alphasAtFill.push(alpha);
       records.push({ text, x: tx + x, y: ty + y, rotated: rot, baseline });
     },
@@ -113,6 +127,9 @@ const createMockContext = (initialAlpha = 1) => {
 
   return {
     ctx,
+    strokes,
+    paintOrder,
+    pixelWrites,
     records,
     alphasAtFill,
     alphasAtStroke,
@@ -192,6 +209,8 @@ describe('comicExporter 贴纸不透明度、离屏画布池化与自定义素�
     }
     if (originalImage) {
       globalThis.Image = originalImage;
+    } else {
+      Reflect.deleteProperty(globalThis, 'Image');
     }
   });
 
@@ -241,6 +260,78 @@ describe('comicExporter 贴纸不透明度、离屏画布池化与自定义素�
     }
     expect(ctx.globalAlpha).toBeCloseTo(0.5, 5);
     expect(getStackDepth()).toBe(0);
+  });
+
+  it('出血格导出只描内侧框，回忆模式默认白线，用户指定的叠框色与框宽保留', async () => {
+    const created = installCanvasMock();
+    const page = createInitialComicDraft();
+    page.width = 400;
+    page.height = 600;
+    page.aiPage.gutterStyle = 'black-flashback';
+    const panel = page.panels[0];
+    page.panels = [
+      { ...panel, id: 'top', points: rectToPolygon(0, 0, 1, 0.5), borderColor: '#111827', borderWidth: 2 },
+      { ...panel, id: 'full', points: rectToPolygon(0, 0, 1, 1), borderWidth: 4 },
+      { ...panel, id: 'open', points: rectToPolygon(0.1, 0.1, 0.8, 0.8), borderWidth: 0 },
+      { ...panel, id: 'inset', points: rectToPolygon(0.5, 0.25, 0.5, 0.5), inset: true, borderColor: '#aa5533', borderWidth: 3 },
+    ];
+    await renderComicPageToBlob(page);
+    expect(created[0].mock.strokes).toEqual([
+      { color: '#ffffff', width: 2, points: [[400, 300], [0, 300]] },
+      { color: '#aa5533', width: 3, points: [[400, 450], [200, 450], [200, 150], [400, 150]] },
+    ]);
+    page.aiPage.layoutLockMode = 'txt2img';
+    await renderComicPageToBlob(page);
+    expect(created[1].mock.strokes).toEqual([]);
+  });
+
+  it('双倍导出复用前景图解码，按成图、透明前景、文字顺序合成，失效或隐藏的关联不加载', async () => {
+    const created = installCanvasMock();
+    const requests: string[] = [];
+    class LayerImage {
+      naturalWidth = 100;
+      naturalHeight = 100;
+      onload?: () => void;
+      onerror?: () => void;
+      url = '';
+      get src() { return this.url; }
+      set src(url: string) {
+        this.url = url;
+        requests.push(url);
+        queueMicrotask(() => url === 'broken' ? this.onerror?.() : this.onload?.());
+      }
+    }
+    globalThis.Image = LayerImage as unknown as typeof Image;
+    const page = createInitialComicDraft();
+    page.width = page.height = 100;
+    page.panels = [{ ...page.panels[0], id: 'host', points: rectToPolygon(0, 0, 1, 1) }];
+    page.aiPage.generatedPageImage = { url: 'base', width: 100, height: 100 };
+    const layer = {
+      id: 'hero', homePanelId: 'host', imageUrl: 'hero.png', prompt: 'hero',
+      x: 0.5, y: 0.5, scale: 1, rotation: 0, rimMode: 'none' as const, rimWidthPx: 2.5,
+    };
+    page.aiPage.breakoutLayers = [
+      layer,
+      { ...layer, id: 'hidden', visible: false, imageUrl: 'hidden.png' },
+      { ...layer, id: 'orphan', homePanelId: 'missing', imageUrl: 'orphan.png' },
+      { ...layer, id: 'copy' },
+    ];
+    page.texts = [{
+      id: 'caption', x: 0.5, y: 0.5, text: '字', writingMode: 'horizontal', fontSize: 16,
+      color: '#111827', strokeColor: '', rotation: 0, bold: false,
+    }];
+    await renderComicPageToBlob(page, { scale: 2 });
+    expect(requests).toEqual(['base', 'hero.png']);
+    expect(created[0].mock.paintOrder).toEqual(['base', 'canvas', 'canvas', '字']);
+    const writes = created.flatMap(item => item.mock.pixelWrites);
+    expect(writes).toHaveLength(2);
+    expect(writes[0].width).toBe(created[0].mock.drawImageCalls[1].w * 2);
+    expect(page.aiPage.breakoutLayers).toHaveLength(4);
+
+    page.aiPage.breakoutLayers = [{ ...layer, imageUrl: 'broken' }];
+    const index = created.length;
+    await expect(renderComicPageToBlob(page)).rejects.toThrow('破格前景加载失败，无法导出');
+    expect(created[index].width).toBe(0);
   });
 
   it('有整页成图时导出整页底图，不再逐格覆盖白色格底或重描框线', async () => {

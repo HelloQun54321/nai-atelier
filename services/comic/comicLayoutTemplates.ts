@@ -218,4 +218,62 @@ export const COMIC_LAYOUT_TEMPLATES: ComicLayoutTemplate[] = [
     buildPanels: (gx, gy) =>
       buildRowGridPanels([1, 1, 1], [[0.5, 0.5], [0.5, 0.5], [0.5, 0.5]], gx, gy),
   },
+  {
+    id: 'bleed-slanted-4',
+    label: '上下出血斜切四格',
+    description: '顶底满幅，中排斜切双格',
+    category: 'narrative',
+    panelCount: 4,
+    buildPanels: (gx, gy) => {
+      const top = 0.30;
+      const bottom = 0.65;
+      // 底格斜边外延至纸边，中排两格沿同一斜率让出格缝。
+      const slant = (x: number) => bottom + (x - 0.5) * 0.08;
+      const left = 0.44 - gx / 2;
+      const right = 0.44 + gx / 2;
+      return [
+        { ...makePanel('第 1 格', rectToPolygon(0, 0, 1, top), 1), bleed: true },
+        makePanel('第 2 格', [
+          { x: 0.56 + gx / 2, y: top + gy }, { x: 0.96, y: top + gy },
+          { x: 0.96, y: slant(0.96) - gy }, { x: right, y: slant(right) - gy },
+        ], 2),
+        makePanel('第 3 格', [
+          { x: 0.04, y: top + gy }, { x: 0.56 - gx / 2, y: top + gy },
+          { x: left, y: slant(left) - gy }, { x: 0.04, y: slant(0.04) - gy },
+        ], 3),
+        { ...makePanel('第 4 格', [
+          { x: 0, y: slant(0) }, { x: 1, y: slant(1) }, { x: 1, y: 1 }, { x: 0, y: 1 },
+        ], 4), bleed: true },
+      ];
+    },
+  },
+  {
+    id: 'bleed-inset',
+    label: '满页出血叠框',
+    description: '全页主镜头，右上叠框',
+    category: 'hero',
+    panelCount: 2,
+    buildPanels: () => [
+      { ...makePanel('第 1 格', rectToPolygon(0, 0, 1, 1), 1), bleed: true },
+      { ...makePanel('第 2 格', rectToPolygon(0.58, 0.06, 0.36, 0.26), 2), inset: true },
+    ],
+  },
+  {
+    id: 'bleed-open-4',
+    label: '单侧出血与无框格',
+    description: '右上出血，左下无框',
+    category: 'hero',
+    panelCount: 4,
+    buildPanels: (gx, gy) => {
+      const [topLeft, topRight, bottomLeft, bottomRight] =
+        buildRowGridPanels([0.55, 0.45], [[0.40, 0.60], [0.55, 0.45]], gx, gy);
+      const { x, y } = topRight.points[3];
+      return [
+        { ...topRight, name: '第 1 格', zIndex: 1, points: rectToPolygon(x, 0, 1 - x, y), bleed: true },
+        { ...topLeft, name: '第 2 格', zIndex: 2 },
+        { ...bottomLeft, borderWidth: 0 },
+        bottomRight,
+      ];
+    },
+  },
 ];

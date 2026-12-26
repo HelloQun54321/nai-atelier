@@ -1,7 +1,10 @@
 import { downloadFile } from '../fileDownload';
 import { formatLocalExportStamp } from '../exportOrganization';
+import { t } from '../i18n';
 import { localHistory } from '../localHistory';
 import { resolveBubbleTextBox } from './comicAssets';
+import { panelFrameSegments, resolveComicFrameColor } from './comicBleed.mjs';
+import { drawComicBreakout } from './comicBreakoutRenderer';
 import {
   buildComicBubbleRenderModel,
   computeAutoFitFontSize,
@@ -49,6 +52,27 @@ const tracePanelPath = (ctx: CanvasRenderingContext2D, panel: ComicPanel, pageW:
     else ctx.lineTo(px, py);
   });
   ctx.closePath();
+};
+
+/** 格底与图片仍按完整多边形裁剪，只有框线在出血处断开。 */
+const strokePanelFrame = (ctx: CanvasRenderingContext2D, panel: ComicPanel, page: ComicPageDraft) => {
+  if (panel.borderWidth <= 0 || page.aiPage?.layoutLockMode === 'txt2img') return;
+  const segments = panelFrameSegments(panel.points, page.width, page.height, panel.rotation);
+  if (!segments.length) return;
+  ctx.beginPath();
+  for (const segment of segments) {
+    const first = segment[0];
+    ctx.moveTo(first.x, first.y);
+    for (let i = 1; i < segment.length; i++) {
+      const point = segment[i];
+      if (point === first) ctx.closePath();
+      else ctx.lineTo(point.x, point.y);
+    }
+  }
+  ctx.strokeStyle = resolveComicFrameColor(panel.borderColor, page.aiPage?.gutterStyle === 'black-flashback');
+  ctx.lineWidth = panel.borderWidth;
+  ctx.lineJoin = 'miter';
+  ctx.stroke();
 };
 
 // 竖排下需顺时针旋转 90° 的字符（括号、破折号、省略号、连接号与拉丁字母数字）
@@ -486,15 +510,20 @@ export const renderComicPageToBlob = async (
               ctx.restore();
             }
 
-            if (panel.borderWidth > 0) {
-              tracePanelPath(ctx, panel, page.width, page.height);
-              ctx.strokeStyle = panel.borderColor || '#111827';
-              ctx.lineWidth = panel.borderWidth;
-              ctx.lineJoin = 'miter';
-              ctx.stroke();
-            }
+            strokePanelFrame(ctx, panel, page);
             ctx.restore();
           }
+        }
+        // 前景按数组顺序叠在底图与边框上，先于后期嵌字绘制。隐藏或已失去宿主的前景不请求图片。
+        for (const layer of page.aiPage?.breakoutLayers ?? []) {
+          if (layer.visible === false) continue;
+          const panel = page.panels.find(item => item.id === layer.homePanelId);
+          if (!panel) continue;
+          const image = layer.imageUrl ? await loadImageCached(layer.imageUrl).catch(() => null) : null;
+          if (!image || !image.naturalWidth || !image.naturalHeight) {
+            throw new Error(t('破格前景加载失败，无法导出'));
+          }
+          drawComicBreakout(ctx, image, layer, panel, page.width, page.height, scale);
         }
         ctx.restore();
         continue;

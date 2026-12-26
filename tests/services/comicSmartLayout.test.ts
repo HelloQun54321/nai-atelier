@@ -18,6 +18,7 @@ import {
   isAxisAlignedRectangle,
   moveNormalizedEdgeWithLinkedSiblings,
   resizeNormalizedRectangleCorner,
+  snapComicPanelDrag,
   snapSmartNewPanelPoint,
 } from '../../services/comic/comicSnapping';
 import type { ComicPanel } from '../../services/comic/comicTypes';
@@ -39,6 +40,42 @@ const makeRectPanel = (id: string, name: string, x: number, y: number, w: number
 });
 
 describe('comic smart layout & preferences', () => {
+  it.each(['move', 'vertex', 'edge'] as const)('拖动 %s 越过边距吸附纸边，退回安全区后恢复常规磁吸', kind => {
+    const options = {
+      kind, points: rectToPolygon(0.04, 0.2, 0.4, 0.5),
+      index: kind === 'edge' ? 3 : 0,
+      pageW: 1000, pageH: 1200, siblingPolygons: [],
+      marginGuides: resolveDraftMargins({ marginX: 0.04, marginY: 0.06 }).bounds,
+      constrainToMargins: true,
+    };
+    const snap = (x: number) => snapComicPanelDrag({ ...options, deltaNorm: { x, y: 0 } });
+    const hit = snap(-0.019);
+    expect(hit.delta.x).toBe(-0.04);
+    expect(hit.guides.some(g => g.bleed && g.a.x === 0 && g.b.x === 0)).toBe(true);
+    expect(snap(-0.017).delta.x).toBe(0);
+    expect(snap(0.025).guides.some(g => g.bleed)).toBe(false);
+    expect(snap(0.025).delta.x).toBeCloseTo(0.025);
+    const unlocked = snapComicPanelDrag({
+      ...options, enabled: false, deltaNorm: { x: -0.019, y: 0 },
+    });
+    expect(unlocked.delta.x).toBeCloseTo(-0.019);
+    expect(unlocked.guides).toHaveLength(0);
+  });
+
+  it('新建画格按横纵独立边距吸附到角点，未进入吸附范围则保留边距约束', () => {
+    const options = {
+      pageW: 1000, pageH: 1200, siblingPolygons: [], gutterX: 14, gutterY: 14,
+      marginGuides: resolveDraftMargins({ marginX: 0.04, marginY: 0.08 }).bounds,
+      constrainToMargins: true,
+    };
+    const corner = snapSmartNewPanelPoint({ ...options, point: { x: 0.979, y: 0.04 } });
+    expect(corner).toEqual({ point: { x: 1, y: 0 }, guideX: 1, guideY: 0 });
+    const margin = snapSmartNewPanelPoint({ ...options, point: { x: 0.977, y: 0.05 } });
+    expect(margin.point).toEqual({ x: 0.96, y: 0.08 });
+    const free = snapSmartNewPanelPoint({ ...options, snapEnabled: false, point: { x: 0.99, y: 0 } });
+    expect(free.point).toEqual({ x: 0.99, y: 0 });
+  });
+
   it('normalizes preferences with RTL default and linked/unlinked margins & gutters', () => {
     const def = normalizeComicPreferences(null);
     expect(def.readingDirection).toBe('rtl');

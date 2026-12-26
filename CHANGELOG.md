@@ -1,4 +1,6 @@
 ## 2026-12-26
+- v1.289.140 漫画画格可拖到纸边自动吸附，也可在分镜属性或右键菜单单独开关四边出血。新增上下斜切、满页叠框和单侧无框三套模板。
+  - 支持从本话角色生成 V5 透明破格前景，在画布直接拖动、缩放、旋转，按方向破出，默认只在格外加白边。选中前景时主按钮只重生成该前景。删格后可在「待分配」把前景放回其他画格，免去重新生成。
 - v1.289.139 漫画新画格默认 2px。按框线出图会逐格清理多余内框，保留斜切、无框和黑底回忆效果。单格重绘沿用原页清晰度，增加强度滑杆（默认 0.88），保护邻格与叠框。
   - 精准参考仅在 AI 自由排版中提供全局画风。本话角色仍可一键加入分镜，移除角色图绑定和助手装配入口。AI 气泡保留手动换行，去掉台词外层双引号。
 - v1.289.138 补齐漫画「出场角色表」与创作助手「漫画家」模式整本编排、落盘及受控整页生图闭环（`services/comic/comicTypes.ts`、`comicBookshelf.ts`、`comicStoryboardApply.ts`、`worker/routes/comicBookshelfRoutes.ts`、`scripts/agent-ui-bridge.mjs`、`scripts/prompt-agent.mjs`、`scripts/agent-tools-library.mjs`、`components/comic/ComicBookSpecModal.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicStudio.tsx`、`locales/messages.json`、`docs/PRODUCT_DECISIONS.md`）：

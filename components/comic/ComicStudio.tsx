@@ -42,7 +42,8 @@ import {
   isPointInTemplateScope,
   rectToPolygon,
   reflowPanelsToMargins,
-  remapNormalizedPointsToScope,
+  rescalePanelOnCanvasResize,
+  setPanelBleed,
   rotatePointAround,
   sortPanelsByReadingOrder,
   syncDefaultComicPageTitles,
@@ -105,6 +106,8 @@ import {
 } from '../../services/comic/comicLayers';
 import { convertBubblesToAnchors, resolveBubbleConvertedAnchor } from '../../services/comic/comicBubbleMode';
 import { COMIC_ANCHOR_HARD_LIMIT } from '../../services/comic/comicPromptBuilder';
+import type { ComicSide } from '../../services/comic/comicBleed.mjs';
+import { buildComicBreakoutParams, buildComicBreakoutRequest, createComicBreakoutLayer } from '../../services/comic/comicBreakout';
 import { filterComicStyleReferences } from '../../services/comic/comicReferences';
 import {
   buildComicPageZoneRequest,
@@ -176,9 +179,9 @@ import type {
   ComicAiGeneratedPageImage,
   ComicAiLayoutLockMode,
   ComicAnchor,
-  ComicAnchorKind,
   ComicBookCastMember,
   ComicBookSpec,
+  ComicBreakoutLayer,
   ComicBubbleItem,
   ComicBubbleShape,
   ComicDialogueMode,
@@ -188,7 +191,6 @@ import type {
   ComicPanel,
   ComicPoint,
   ComicSelection,
-  ComicStickerItem,
   ComicStroke,
   ComicStudioPreferences,
   ComicTextItem,
@@ -200,6 +202,7 @@ import { MobileBottomSheet } from '../MobileUI';
 import { ComicBookSpecModal } from './ComicBookSpecModal';
 import { ComicBookshelfModal } from './ComicBookshelfModal';
 import { ComicInsertPageModal, type ComicInsertedPageEntry } from './ComicInsertPageModal';
+import { ComicBreakoutModal } from './ComicBreakoutDialog';
 import { ComicCanvas } from './ComicCanvas';
 import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
 import { ComicConflictDialog } from './ComicConflictDialog';
@@ -706,20 +709,31 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useEffect(() => {
     // AI 出气泡模式下历史手工气泡整体忽略，清除其选中态避免残留编辑入口
     if (draft.dialogueMode === 'ai-bubble' && selection?.kind === 'bubble') setSelection(null);
-  }, [draft.dialogueMode, selection]);
+    // 撤销创建或分配后，画布上不可见的前景不能继续响应删除快捷键。
+    if (selection?.kind === 'breakout') {
+      const layer = draft.aiPage.breakoutLayers?.find(item => item.id === selection.id);
+      if (!layer || !draft.panels.some(panel => panel.id === layer.homePanelId)) setSelection(null);
+    }
+  }, [draft.dialogueMode, draft.aiPage.breakoutLayers, draft.panels, selection]);
 
   const handleSelectWithTab = useCallback((next: ComicSelection) => {
     setSelection(next);
     if (!next) return;
-    if (next.kind === 'panel' || next.kind === 'panel-anchor') {
+    if (next.kind === 'panel' || next.kind === 'panel-anchor' || next.kind === 'breakout') {
+      if (next.kind === 'breakout') setActiveTool('select');
       setInspectorTab('panel');
     } else if (next.kind === 'bubble' || next.kind === 'text') {
       setInspectorTab('layers');
     }
   }, []);
 
-  // 整页 / 单格生成状态
-  const [generatingMode, setGeneratingMode] = useState<'page' | 'panel' | null>(null);
+  // 整页、单格和透明前景共用同一个生成会话。
+  const [generatingMode, setGeneratingMode] = useState<'page' | 'panel' | 'breakout' | null>(null);
+  const [breakoutTarget, setBreakoutTarget] = useState<{
+    pageId: string;
+    panelId: string;
+    layer?: ComicBreakoutLayer;
+  } | null>(null);
   const [generatingPanelId, setGeneratingPanelId] = useState<string | null>(null);
   const [zoneProgressPrefix, setZoneProgressPrefix] = useState('');
   const [insertPageBookId, setInsertPageBookId] = useState<string | null>(null);
@@ -1242,10 +1256,53 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     });
   }, [applyDraftChange]);
 
+  const handleSetPanelBleed = useCallback((id: string, side: ComicSide, enabled: boolean) => {
+    const page = draftRef.current;
+    const panel = page.panels.find(item => item.id === id);
+    if (!panel || panel.locked || page.aiPage.layoutLockMode === 'txt2img') return;
+    const next = setPanelBleed(panel, side, enabled, page);
+    if (next === panel) {
+      notify(t('当前格形无法调整这条边'), 'error');
+      return;
+    }
+    applyDraftChange(cur => ({ ...cur, panels: cur.panels.map(item => item.id === id ? next : item) }));
+  }, [applyDraftChange, notify]);
+
+  const handleChangeBreakout = useCallback((next: ComicBreakoutLayer) => {
+    applyDraftChange(page => {
+      const layers = page.aiPage.breakoutLayers;
+      if (!layers?.some(item => item.id === next.id)) return page;
+      return { ...page, aiPage: { ...page.aiPage, breakoutLayers: layers.map(item => item.id === next.id ? next : item) } };
+    });
+  }, [applyDraftChange]);
+
+  const handleDeleteBreakout = useCallback((id: string) => {
+    const page = draftRef.current;
+    const layers = page.aiPage.breakoutLayers ?? [];
+    const removed = layers.find(item => item.id === id);
+    if (!removed) return;
+    applyDraftChange(cur => ({ ...cur, aiPage: { ...cur.aiPage, breakoutLayers: layers.filter(item => item.id !== id) } }));
+    setSelection(cur => cur?.kind === 'breakout' && cur.id === id
+      ? page.panels.some(panel => panel.id === removed.homePanelId)
+        ? { kind: 'panel', id: removed.homePanelId }
+        : defaultPanelSelection(page.panels)
+      : cur);
+  }, [applyDraftChange]);
+
+  const handleOpenBreakout = useCallback((panelId: string, layer?: ComicBreakoutLayer) => {
+    if (generationInFlightRef.current) {
+      notify(t('生成中…'));
+      return;
+    }
+    setBreakoutTarget({ pageId: draftRef.current.id, panelId, layer });
+  }, [notify]);
+
   const handleDeleteSelection = useCallback(() => {
     if (!selection) return;
     if (selection.kind === 'panel') {
       handleDeletePanel(selection.id);
+    } else if (selection.kind === 'breakout') {
+      handleDeleteBreakout(selection.id);
     } else if (selection.kind === 'panel-anchor') {
       applyDraftChange(cur => ({
         ...cur,
@@ -1263,7 +1320,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       applyDraftChange(cur => ({ ...cur, texts: cur.texts.filter(item => item.id !== selection.id) }), true);
       setSelection(null);
     }
-  }, [applyDraftChange, handleDeletePanel, selection]);
+  }, [applyDraftChange, handleDeleteBreakout, handleDeletePanel, selection]);
 
   const handleUpdatePanel = useCallback((panelId: string, updater: (panel: ComicPanel) => ComicPanel, commit = true) => {
     applyDraftChange(current => ({
@@ -1641,7 +1698,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       paperPresetId: presetId,
       width: nextW,
       height: nextH,
-      panels: current.panels.map(p => ({ ...p, points: scalePtList(p.points) })),
+      panels: current.panels.map(p => rescalePanelOnCanvasResize(p, oldW, oldH, nextW, nextH)),
       bubbles: current.bubbles.map(b => ({
         ...b,
         x: b.x * sx,
@@ -1692,13 +1749,18 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const gutterY = spec.gutterLinked ? spec.gutterX : spec.gutterY;
     const gutterPx = Math.round((gutterX + gutterY) / 2);
     let nextPanels = marginsChanged
-      ? reflowPanelsToMargins(resized.panels, prevMargins.marginX, prevMargins.marginY, spec.marginX, spec.marginY)
+      ? reflowPanelsToMargins(resized.panels, prevMargins.marginX, prevMargins.marginY, spec.marginX, spec.marginY, resized.width, resized.height)
       : resized.panels;
-    nextPanels = nextPanels.map(p => ({
-      ...p,
-      ...(!p.inset && !p.bleed && p.borderWidth > 0 ? { borderWidth: spec.borderWidth } : {}),
-      borderColor: spec.borderColor,
-    }));
+    // 只在修改作品框线时联动，调页边距、读序等操作保留各格单独设置的线宽与颜色。
+    const book = booksRef.current.find(item => item.id === activeBookIdRef.current);
+    const previous = book && extractComicBookSpec(book, current, comicPrefs);
+    if (spec.borderWidth !== previous?.borderWidth || spec.borderColor !== previous?.borderColor) {
+      nextPanels = nextPanels.map(p => ({
+        ...p,
+        ...(!p.inset && p.borderWidth > 0 && spec.borderWidth !== previous?.borderWidth ? { borderWidth: spec.borderWidth } : {}),
+        ...(spec.borderColor !== previous?.borderColor ? { borderColor: spec.borderColor } : {}),
+      }));
+    }
     if (options.reorderNow) {
       nextPanels = sortPanelsByReadingOrder(nextPanels, spec.readingDirection);
     }
@@ -1760,10 +1822,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const gy = current.gutterPx / Math.max(1, current.height);
     const isPrepend = scope === 'left' || scope === 'top';
     
-    const freshPanels = instantiateCustomTemplatePanels(template).map(p => ({
-      ...p,
-      points: remapNormalizedPointsToScope(p.points, scope, gx, gy),
-    }));
+    const freshPanels = instantiateCustomTemplatePanels(template, current.width, current.height, scope, gx, gy);
     const preserved = scope === 'full'
       ? []
       : current.panels.filter(p => {
@@ -1792,11 +1851,12 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     applyDraftChange(current => applyBuiltinTemplateToDraft(current, templateId, scope), true);
     setSelection(defaultPanelSelection(draftRef.current.panels));
-  }, [applyBuiltinTemplateToDraft, applyDraftChange, confirmAction, draft.panels, notify]);
+  }, [applyBuiltinTemplateToDraft, applyDraftChange, confirmAction, draft.panels]);
 
   const collectCurrentTemplatePanels = useCallback((current: ComicPageDraft): ComicTemplatePanelInput[] => {
     return current.panels.map((panel): ComicTemplatePanelInput => ({
       ...panel,
+      ...(panel.rotation ? { rotationAspect: current.width / current.height } : {}),
       ...(panel.borderWidth === 0 ? { borderless: true } : {}),
     }));
   }, []);
@@ -1842,7 +1902,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     applyDraftChange(current => applyCustomTemplateToDraft(current, template, scope), true);
     setSelection(defaultPanelSelection(draftRef.current.panels));
-  }, [applyCustomTemplateToDraft, applyDraftChange, confirmAction, customTemplates, draft.panels, notify]);
+  }, [applyCustomTemplateToDraft, applyDraftChange, confirmAction, customTemplates, draft.panels]);
 
   const handleRenameCustomTemplate = useCallback((templateId: string, label: string) => {
     const trimmed = label.trim();
@@ -2020,6 +2080,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
   }, [handleDuplicateBubble, handleDuplicatePanel, handleDuplicateText, selection]);
 
+  const breakoutDialogOpen = breakoutTarget?.pageId === draft.id;
   // 键盘快捷键：Ctrl+S 保存、Undo/Redo、Ctrl+J 复制、Ctrl+0 适应屏幕、Delete 删除、Esc 退出、Shift+R 叠框、核心工具单键快切
   useEffect(() => {
     const toolShortcutMap: Record<string, ComicTool> = {
@@ -2043,6 +2104,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         void handleSaveNow();
         return;
       }
+      // 前景弹窗内保留输入框原生撤销，禁止快捷键穿透到画布。
+      if (breakoutDialogOpen) return;
       const target = event.target as HTMLElement | null;
       const isEditingText = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable));
       if (isEditingText) return;
@@ -2107,7 +2170,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [draft.dialogueMode, fitCanvasToViewport, handleDeleteSelection, handleDuplicateSelection, handleRedo, handleSaveNow, handleUndo, selection]);
+  }, [breakoutDialogOpen, draft.dialogueMode, fitCanvasToViewport, handleDeleteSelection, handleDuplicateSelection, handleRedo, handleSaveNow, handleUndo, selection]);
 
   const preferredMangaFontId = useMemo(() => {
     if (defaultFontId) {
@@ -2352,6 +2415,115 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       activeSessionRef.current = null;
     }
   }, [confirmAction]);
+
+  const breakoutCost = useMemo(() => {
+    const panelId = breakoutTarget?.pageId === draft.id ? breakoutTarget.panelId
+      : selection?.kind === 'breakout' ? draft.aiPage.breakoutLayers?.find(layer => layer.id === selection.id)?.homePanelId
+        : undefined;
+    if (!panelId || getNaiChannelMode() === 'per-use') return 0;
+    const panel = draft.panels.find(item => item.id === panelId);
+    if (!panel) return 0;
+    const params = buildComicBreakoutParams(draft, panel);
+    const info = novelaiSubscription.info;
+    return estimateV45GenerationCost(params, (info?.tier ?? 3) >= 3, info?.usage?.isNegative === true);
+  }, [breakoutTarget, draft, selection, novelaiSubscription.info]);
+
+  const handleGenerateBreakout = useCallback(async (subject: Pick<ComicBreakoutLayer, 'prompt' | 'negativePrompt'>) => {
+    if (generationInFlightRef.current || !breakoutTarget) return;
+    const page = draftRef.current;
+    const { pageId, panelId, layer: previous } = breakoutTarget;
+    const panel = page.panels.find(item => item.id === panelId);
+    if (!panel || page.id !== pageId) {
+      setBreakoutTarget(null);
+      return;
+    }
+    generationInFlightRef.current = true;
+    cancelRequestedRef.current = false;
+    setGeneratingMode('breakout');
+    try {
+      const runtime = await getNaiRuntimeConfig().catch(() => null);
+      const { params, prompt, negative } = buildComicBreakoutRequest(page, panel, subject, { forceEmptySeed, runtime });
+      if (cancelRequestedRef.current) return;
+      const pool = await prepareGenerationWithPool({
+        model: params.model,
+        estimatedCostWithOpus: estimateV45GenerationCost(params, true, false),
+      });
+      if (pool.pooled && !pool.ok) {
+        notify(pool.message || t('Key 池当前无可用免费额度'), 'error');
+        return;
+      }
+      const key = pool.pooled ? pool.key : readActiveApiKey();
+      if (!key) {
+        notify(t('请先在全局设置中配置 NovelAI API Key'), 'error');
+        return;
+      }
+      const info = pool.pooled ? pool.info : novelaiSubscription.info;
+      const exhausted = pool.pooled
+        ? info?.usage?.isNegative === true
+        : await usageForCostEstimate(info?.usage, () => novelaiSubscription.refresh(), params.model);
+      const cost = getNaiChannelMode() === 'per-use' ? 0 : estimateV45GenerationCost(params, (info?.tier ?? 3) >= 3, exhausted);
+      if (cancelRequestedRef.current) return;
+      if (cost > 0 && !await confirmAction({
+        rememberKey: 'comic.generation-paid',
+        rememberScope: { cost, model: params.model },
+        title: t('确认消耗 Anlas 生成透明前景'),
+        message: t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(cost, params.model)]),
+        confirmLabel: t('消耗 {0} 点生成', [cost]),
+        tone: 'danger',
+      })) return;
+      if (cancelRequestedRef.current || draftRef.current.id !== pageId) return;
+      const descriptor = await buildGenerationJobDescriptor({
+        operation: 'text-to-image',
+        prompt, negative, params,
+        forceEmptySeed,
+        stream: generationStreamPreview,
+        apiKey: key,
+        approvedCost: cost,
+        estimatedCost: cost,
+        history: {
+          basePrompt: prompt,
+          subjectPrompt: subject.prompt,
+          sourceChainId: page.styleChainId || 'comic',
+          sourceChainName: `${t('破格前景')} · ${panel.name}`,
+          sourceChainType: 'comic',
+        },
+      });
+      const result = await runComicGenerationOnce(descriptor, key, t('破格前景'));
+      if (result.status === 'failed') {
+        notify(result.error || t('透明前景生成失败'), 'error');
+        return;
+      }
+      if (result.status !== 'saved' || cancelRequestedRef.current) return;
+      const { saved } = result;
+      const image = {
+        ...subject,
+        imageUrl: saved.imageUrl,
+        historyId: saved.id,
+        seed: saved.params?.seed,
+      };
+      const created = createComicBreakoutLayer(page, panel, image);
+      const targetId = previous?.id ?? created.id;
+      commitPageUpdate(pageId, current => {
+        const layers = current.aiPage.breakoutLayers ?? [];
+        // 重新生成只替换同一图层的素材；等待期间被主动删除的图层不再复活。
+        if (previous && !layers.some(item => item.id === previous.id)) return current;
+        const next = previous
+          ? layers.map(item => item.id === previous.id ? { ...item, ...image, imageUrl: created.imageUrl } : item)
+          : [...layers, created];
+        return { ...current, aiPage: { ...current.aiPage, breakoutLayers: next } };
+      });
+      setBreakoutTarget(null);
+      if (draftRef.current.id === pageId && draftRef.current.aiPage.breakoutLayers?.some(item => item.id === targetId)) {
+        handleSelectWithTab({ kind: 'breakout', id: targetId });
+        setMobileInspectorOpen(false);
+      }
+    } catch (error) {
+      if (!cancelRequestedRef.current) notify(error instanceof Error ? t(error.message) : t('透明前景生成失败'), 'error');
+    } finally {
+      generationInFlightRef.current = false;
+      setGeneratingMode(null);
+    }
+  }, [breakoutTarget, commitPageUpdate, confirmAction, forceEmptySeed, generationStreamPreview, handleSelectWithTab, notify, novelaiSubscription, runComicGenerationOnce]);
 
   // 估算当前整页（含自动拆分区）总费用，与右侧操作台生成条保持一致。
   const estimatedCost = useMemo(() => {
@@ -4121,7 +4293,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed;
   };
   const VALID_TEMPLATE_SCOPES = new Set<ComicTemplateScope>(['full', 'left', 'right', 'top', 'bottom']);
-  const VALID_ANCHOR_KINDS = new Set<ComicAnchorKind>(['character', 'scene', 'bubble', 'inset']);
   const VALID_BUBBLE_SHAPE_IDS = new Set<string>(COMIC_BUBBLE_SHAPES.map(item => item.id));
   const resolveTargetManualPanel = (currentDraft: ComicPageDraft, currentSelection: ComicSelection, panelId?: unknown) => {
     if (typeof panelId === 'string' && panelId.trim()) {
@@ -4129,6 +4300,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     if (currentSelection?.kind === 'panel') return currentDraft.panels.find(panel => panel.id === currentSelection.id) || currentDraft.panels[0] || null;
     if (currentSelection?.kind === 'panel-anchor') return currentDraft.panels.find(panel => panel.id === currentSelection.panelId) || currentDraft.panels[0] || null;
+    if (currentSelection?.kind === 'breakout') {
+      const layer = currentDraft.aiPage.breakoutLayers?.find(item => item.id === currentSelection.id);
+      return currentDraft.panels.find(panel => panel.id === layer?.homePanelId) || null;
+    }
     return currentDraft.panels[0] || null;
   };
   const getLatestActiveBook = () => (
@@ -5300,6 +5475,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onCommitPanelEdit={handleCommitPanelEdit}
             onTogglePanelOverlay={handleTogglePanelOverlay}
             onTogglePanelBorderless={handleTogglePanelBorderless}
+            onSetPanelBleed={handleSetPanelBleed}
+            onAddBreakout={handleOpenBreakout}
+            onChangeBreakout={handleChangeBreakout}
             onBringPanelOrder={handleBringPanelOrder}
             onDuplicatePanel={handleDuplicatePanel}
             onDeletePanel={handleDeletePanel}
@@ -5397,12 +5575,20 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   generatingPanelId={generatingPanelId}
                   generationStageText={zoneProgressPrefix ? `${zoneProgressPrefix}${describeStage(activeSession)}` : describeStage(activeSession)}
                   estimatedCost={estimatedCost}
+                  breakoutCost={breakoutCost}
                   forceEmptySeed={forceEmptySeed}
                   onForceEmptySeedChange={onForceEmptySeedChange}
                   notify={notify}
                   bookCastMembers={bookCastMembers}
                   onSelectTab={setInspectorTab}
                   onSelect={handleSelectWithTab}
+                  onSetPanelBleed={handleSetPanelBleed}
+                  onAddBreakout={handleOpenBreakout}
+                  breakoutActions={{
+                    onChangeBreakout: handleChangeBreakout,
+                    onDeleteBreakout: handleDeleteBreakout,
+                    onRegenerateBreakout: layer => handleOpenBreakout(layer.homePanelId, layer),
+                  }}
                   onQuickAddPanel={() => handleAddPanel(rectToPolygon(0.18, 0.22, 0.64, 0.32))}
                   onUpdateDraft={applyDraftChange}
                   onDialogueModeChange={handleDialogueModeChange}
@@ -5487,7 +5673,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   {inspectorNode}
                 </div>
               </MobileBottomSheet>,
-              document.body,
+              document.querySelector('.agent-stage') || document.body,
             );
           }
           return (
@@ -5518,6 +5704,19 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           );
         })()}
       </div>
+
+      {breakoutDialogOpen && (
+        <ComicBreakoutModal
+          initial={breakoutTarget.layer}
+          cast={bookCastMembers}
+          busy={generatingMode === 'breakout'}
+          progress={describeStage(activeSession)}
+          costLabel={breakoutCost > 0 ? formatGenerationCostLabel(breakoutCost, draft.v5Model) : undefined}
+          onSubmit={subject => void handleGenerateBreakout(subject)}
+          onStop={handleCancelGeneration}
+          onClose={() => setBreakoutTarget(null)}
+        />
+      )}
 
       <ComicInsertPageModal
         open={Boolean(insertPageBookId)}

@@ -29,3 +29,45 @@ export function resolveComicFrameColor(color, isFlashback) {
   if (value && value !== '#111827' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/.test(value)) return value;
   return isFlashback ? '#ffffff' : '#0a0a0a';
 }
+
+/** 以旋转后的纸面位置判断出血，返回未旋转的像素坐标，供已有绘图变换直接使用。 */
+export function panelFrameSegments(points, width, height, rotation = 0) {
+  if (points.length < 3) return [];
+  const px = points.map(({ x, y }) => ({ x: x * width, y: y * height }));
+  let paper = points;
+  if (rotation) {
+    const xs = px.map(p => p.x), ys = px.map(p => p.y);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+    const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const angle = rotation * Math.PI / 180, cos = Math.cos(angle), sin = Math.sin(angle);
+    paper = px.map(({ x, y }) => ({
+      x: (cx + (x - cx) * cos - (y - cy) * sin) / width,
+      y: (cy + (x - cx) * sin + (y - cy) * cos) / height,
+    }));
+  }
+  const bleed = paper.map((a, i) => isFullPageBleedEdge(a, paper[(i + 1) % paper.length]));
+  const start = bleed.indexOf(true);
+  if (start < 0) return [[...px, px[0]]];
+  const segments = [];
+  let path;
+  for (let i = 0; i < px.length; i++) {
+    const index = (start + i) % px.length;
+    if (bleed[index]) {
+      path = undefined;
+      continue;
+    }
+    if (!path) {
+      path = [px[index]];
+      segments.push(path);
+    }
+    path.push(px[(index + 1) % px.length]);
+  }
+  return segments;
+}
+
+export function panelFramePath(points, width, height, rotation) {
+  return panelFrameSegments(points, width, height, rotation).map(segment => {
+    const closed = segment[0] === segment[segment.length - 1];
+    return 'M' + (closed ? segment.slice(0, -1) : segment).map(p => p.x + ' ' + p.y).join('L') + (closed ? 'Z' : '');
+  }).join('');
+}

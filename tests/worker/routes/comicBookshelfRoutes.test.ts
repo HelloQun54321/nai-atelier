@@ -16,6 +16,7 @@ import {
   updateCustomComicTemplate,
 } from '../../../services/comic/comicCustomTemplates';
 import { createInitialComicDraft } from '../../../services/comic/comicGeometry';
+import { createComicBreakoutLayer } from '../../../services/comic/comicBreakout';
 import { handleComicBookshelfRoute } from '../../../worker/routes/comicBookshelfRoutes';
 import { handleHistoryRoute } from '../../../worker/routes/historyRoutes';
 import { INIT_SQL, type D1Database, type Env, type RouteContext } from '../../../worker/routes/types';
@@ -307,6 +308,41 @@ describe('comicBookshelfRoutes D1 persistence & recycle-bin reference protection
     })).json() as { movedCount: number; completedIds: string[] };
     expect(releaseMove.movedCount).toBe(2);
     expect(releaseMove.completedIds).toEqual(['h-panel', 'h-aipage']);
+  });
+
+  it('隐藏或待重新指派的前景按历史 ID 和图片地址分别保护，移除前景后释放引用', async () => {
+    const f = createFixture();
+    const ids = ['fg-by-id', 'fg-by-url'];
+    ids.forEach(f.addHistory);
+    const page = createInitialComicDraft();
+    const layer = createComicBreakoutLayer(page, page.panels[0], {
+      prompt: 'jumping', historyId: ids[0], imageUrl: '/api/assets/comic/flying.png',
+    });
+    page.aiPage.breakoutLayers = [
+      { ...layer, visible: false },
+      { ...layer, id: 'orphan', homePanelId: 'removed', imageUrl: '/api/local-history/fg-by-url/image', historyId: undefined },
+    ];
+    const book = createComicBook('前景引用', [page], { id: 'book-breakout' });
+    const path = '/api/comic-books/book-breakout';
+    const save = await f.invoke(path, 'PUT', book);
+    expect(save.status).toBe(200);
+    const { book: saved } = await save.json() as { book: ComicBook };
+    expect(saved.pages[0].aiPage.breakoutLayers).toEqual(page.aiPage.breakoutLayers);
+    const recycle = () => f.invoke('/api/local-history/recycle-bin/move', 'POST', { ids });
+    const blocked = await (await recycle()).json() as { movedCount: number; skipped: { id: string; reasons: string[] }[] };
+    expect(blocked.movedCount).toBe(0);
+    for (const id of ids) {
+      expect(blocked.skipped).toContainEqual({ id, reasons: expect.arrayContaining(['comic']) });
+    }
+    saved.pages[0].aiPage.breakoutLayers = [];
+    expect((await f.invoke(path, 'PUT', saved)).status).toBe(200);
+    expect(await (await recycle()).json()).toMatchObject({ movedCount: 2 });
+    // 已进入回收站的前景不能重新挂回作品。
+    const conflict = await f.invoke(path, 'PUT', book);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({ code: 'history_reference_target_recycled' });
+    page.aiPage.breakoutLayers = [{ ...layer, imageUrl: 'data:image/png;base64,AA==' }];
+    expect((await f.invoke(path, 'PUT', book)).status).toBe(400);
   });
 
   it('enforces optimistic revision locking, supports forceOverwrite, summary mode, and preserves extension fields', async () => {

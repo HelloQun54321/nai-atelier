@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
-import { cleanup, render } from '@testing-library/react';
+import sharp from 'sharp';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, waitFor } from '@testing-library/react';
 import { ComicPageThumbVisual } from '../../components/comic/ComicPageStrip';
+import { ComicTemplatePreview, getBuiltinTemplatePreviewPanels } from '../../components/comic/ComicTemplatePreview';
+import { COMIC_LAYOUT_TEMPLATES, rectToPolygon } from '../../services/comic/comicLayoutTemplates';
 import { createInitialComicDraft } from '../../services/comic/comicGeometry';
 import type {
   ComicBubbleItem,
@@ -66,6 +69,8 @@ const makeManualPage = (): ComicPageDraft => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('ComicPageThumbVisual 整页缩略图', () => {
@@ -114,84 +119,98 @@ describe('ComicPageThumbVisual 整页缩略图', () => {
     expect(vectorSvg!.textContent).toContain('独立文字');
   });
 
-  it('逐格页按 zIndex 绘制叠框并保留叠框描边', () => {
+  it('缩略图出血边不画线，内框按回忆模式换色，叠框按层级覆盖底格', async () => {
     const page = makeManualPage();
-    const base = page.panels[0];
+    page.width = page.height = 100;
+    page.colorMode = 'color';
+    page.aiPage.gutterStyle = 'black-flashback';
+    const base = { ...page.panels[0], borderWidth: 2, borderColor: '#111827', backgroundColor: '#303030' };
     page.panels = [
-      {
-        ...base,
-        id: 'panel-inset',
-        zIndex: 5,
-        inset: true,
-        borderWidth: 0,
-        points: [
-          { x: 0.45, y: 0.2 },
-          { x: 0.9, y: 0.2 },
-          { x: 0.9, y: 0.5 },
-          { x: 0.45, y: 0.5 },
-        ],
-      },
-      {
-        ...base,
-        id: 'panel-base',
-        zIndex: 1,
-        inset: false,
-        borderWidth: 3,
-        borderColor: '#111827',
-      },
+      { ...base, id: 'inset', inset: true, zIndex: 3, points: rectToPolygon(0.5, 0.25, 0.5, 0.5), borderColor: '#aa5533' },
+      { ...base, id: 'top', zIndex: 1, points: rectToPolygon(0, 0, 1, 0.5) },
+      { ...base, id: 'open', zIndex: 2, borderWidth: 0, points: rectToPolygon(0.1, 0.1, 0.3, 0.2) },
     ];
     const { container } = render(<ComicPageThumbVisual page={page} />);
     const svg = container.querySelector('svg')!;
-    const baseBorder = svg.querySelector('polygon[stroke="#111827"]');
-    const insetBorder = svg.querySelector('polygon[stroke="#d97706"]');
-    expect(baseBorder).toBeTruthy();
-    expect(insetBorder).toBeTruthy();
-    // 叠框 zIndex 更高，即使数组排在前也必须在底层分格之后绘制
-    expect(baseBorder!.compareDocumentPosition(insetBorder!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const { data, info } = await sharp(Buffer.from(svg.outerHTML)).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const pixel = (x: number, y: number) => {
+      const start = (y * info.width + x) * info.channels;
+      return data.subarray(start, start + 3).toString('hex');
+    };
+    expect(pixel(20, 0)).toBe('303030');
+    expect(pixel(0, 20)).toBe('303030');
+    expect(pixel(99, 35)).toBe('303030');
+    expect(pixel(10, 20)).toBe('303030');
+    expect(pixel(20, 49)).toBe('ffffff');
+    expect(pixel(75, 49)).toBe('303030');
+    expect(pixel(50, 35)).toBe('aa5533');
   });
 
-  it('AI 自由排版缩略图把所有分镜格画成参考虚线框，即使 borderWidth 为 0 并跳过黑白网点', () => {
+  it('自由排版缩略图使用分区虚线，出图后隐藏参考线', () => {
     const page = makeManualPage();
     page.colorMode = 'monochrome';
-    page.aiPage = { ...page.aiPage!, layoutLockMode: 'txt2img' };
-    page.panels = page.panels.map((panel, index) => ({
-      ...panel,
-      id: `panel-free-${index}`,
-      borderWidth: 0,
-      inset: index === 1,
-    }));
-    const { container } = render(<ComicPageThumbVisual page={page} />);
-    const svg = container.querySelector('svg')!;
-    expect(svg.getAttribute('data-layout-mode')).toBe('free');
-    // 自由排版下即使 borderWidth 为 0 也渲染参考虚线框：普通格用主题强调色、叠框格用琥珀色
-    const dashedPolygons = [...svg.querySelectorAll('polygon[stroke-dasharray]')];
-    expect(dashedPolygons).toHaveLength(2);
-    const accentOutline = dashedPolygons.find(p => p.getAttribute('stroke') === 'var(--nai-accent, var(--color-indigo-500, #6366f1))');
-    const insetOutline = dashedPolygons.find(p => p.getAttribute('stroke') === '#d97706');
-    expect(accentOutline).toBeTruthy();
-    expect(insetOutline).toBeTruthy();
-    expect(accentOutline!.getAttribute('stroke-opacity')).toBe('0.72');
-    expect(insetOutline!.getAttribute('stroke-opacity')).toBe('0.72');
-    expect(accentOutline!.getAttribute('stroke-dasharray')).toBe(`${Math.max(16, Math.round(page.width * 0.022))} ${Math.max(11, Math.round(page.width * 0.015))}`);
-    // 轻透参考填充
-    expect(svg.querySelector('polygon[fill="var(--nai-accent, var(--color-indigo-500, #6366f1))"][fill-opacity="0.06"]')).toBeTruthy();
-    expect(svg.querySelector('polygon[fill="#d97706"][fill-opacity="0.06"]')).toBeTruthy();
-    // 自由排版参考分区跳过黑白网点叠加
-    expect(svg.querySelector('[data-halftone-thumb="panel"]')).toBeNull();
+    page.aiPage.layoutLockMode = 'txt2img';
+    page.panels = page.panels.map((panel, index) => ({ ...panel, borderWidth: 0, inset: index === 1 }));
+    const { container, rerender } = render(<ComicPageThumbVisual page={page} />);
+    expect(container.querySelectorAll('[stroke-dasharray]')).toHaveLength(2);
+    expect(container.querySelector('[data-halftone-thumb]')).toBeNull();
+    rerender(<ComicPageThumbVisual page={{
+      ...page,
+      aiPage: { ...page.aiPage, generatedPageImage: { url: '/page.png', width: page.width, height: page.height } },
+    }} />);
+    expect(container.querySelector('[stroke-dasharray]')).toBeNull();
   });
 
-  it('按框线模式缩略图维持既有实线边框，不显示自由排版虚线且跳过 borderWidth 为 0 的格', () => {
+  it('满出血模板只描内部叠框，常规四格仍保留四个闭合框', () => {
+    const preview = (id: string) => (
+      <ComicTemplatePreview panels={getBuiltinTemplatePreviewPanels(COMIC_LAYOUT_TEMPLATES.find(t => t.id === id)!)} />
+    );
+    const { container, rerender } = render(preview('bleed-inset'));
+    expect(container.querySelectorAll('path')).toHaveLength(1);
+    rerender(preview('classic-4-121'));
+    expect(container.querySelectorAll('path')).toHaveLength(4);
+  });
+
+  it('成图缩略图只加载可见且有宿主的前景，并在后期文字之前合成', async () => {
+    const requested: string[] = [];
+    vi.stubGlobal('Image', class {
+      naturalWidth = 40;
+      naturalHeight = 40;
+      onload?: () => void;
+      url = '';
+      get src() { return this.url; }
+      set src(value: string) {
+        this.url = value;
+        requested.push(value);
+        queueMicrotask(() => this.onload?.());
+      }
+    });
+    const write = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      clearRect() {}, save() {}, restore() {}, translate() {}, rotate() {}, drawImage() {},
+      getImageData: (_x: number, _y: number, width: number, height: number) => ({
+        data: new Uint8ClampedArray(width * height * 4).fill(255), width, height,
+      }),
+      putImageData: write,
+    } as unknown as CanvasRenderingContext2D);
     const page = makeManualPage();
-    page.panels = [
-      { ...page.panels[0], id: 'panel-locked-border', borderWidth: 3, borderColor: '#111827', inset: false },
-      { ...page.panels[1], id: 'panel-locked-zero', borderWidth: 0, borderColor: '#123456', inset: false },
+    page.aiPage.generatedPageImage = { url: '/page.png', width: page.width, height: page.height };
+    const layer = {
+      id: 'hero', homePanelId: page.panels[0].id, imageUrl: '/hero.png', prompt: 'hero',
+      x: 0.5, y: 0.2, scale: 1, rotation: 0, rimMode: 'smart' as const, rimWidthPx: 2.5,
+    };
+    page.aiPage.breakoutLayers = [
+      layer,
+      { ...layer, id: 'hidden', visible: false, imageUrl: '/hidden.png' },
+      { ...layer, id: 'orphan', homePanelId: 'missing', imageUrl: '/orphan.png' },
     ];
+    page.texts = [makeText('title', '台词')];
     const { container } = render(<ComicPageThumbVisual page={page} />);
-    const svg = container.querySelector('svg')!;
-    expect(svg.getAttribute('data-layout-mode')).toBe('locked');
-    expect(svg.querySelector('polygon[stroke="#111827"]')).toBeTruthy();
-    expect(svg.querySelector('polygon[stroke="#123456"]')).toBeNull();
-    expect(svg.querySelector('polygon[stroke-dasharray]')).toBeNull();
+    await waitFor(() => expect(write).toHaveBeenCalled());
+    expect(requested).toEqual(['/hero.png']);
+    const canvas = container.querySelector('canvas')!;
+    expect(Math.max(canvas.width, canvas.height)).toBeLessThanOrEqual(320);
+    expect(container.querySelector('image')!.compareDocumentPosition(canvas) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(canvas.compareDocumentPosition(container.querySelector('text')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
-
 });

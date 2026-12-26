@@ -1,4 +1,5 @@
 import { filterComicStyleReferences } from './comicReferences';
+import { isComicBreakoutImageUrl } from './comicBookshelf';
 import { createUuid } from '../id';
 import {
   createDefaultLayers,
@@ -9,7 +10,7 @@ import {
   rectToPolygon,
 } from './comicGeometry';
 import { syncComicLayerStack } from './comicLayers';
-import type { ComicAiPagePlan, ComicAiZoneSplitMode, ComicPageDraft } from './comicTypes';
+import type { ComicAiPagePlan, ComicAiZoneSplitMode, ComicBreakoutLayer, ComicPageDraft } from './comicTypes';
 
 const COMIC_DRAFT_STORAGE_KEY = 'nai_comic_studio_draft_v1';
 
@@ -19,6 +20,46 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const preserveObjectItems = <T>(items: unknown): T[] => {
   if (!Array.isArray(items)) return [];
   return items.map(item => (isRecord(item) ? { ...item } as T : item as T));
+};
+
+const bounded = (n: unknown, min: number, max: number, fallback: number): number =>
+  typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+
+/** 不按当前画格列表过滤，已删除画格的前景仍保有原归属和图片，便于撤销或重新指派。 */
+const normalizeBreakoutLayers = (raw: unknown): ComicBreakoutLayer[] => {
+  if (!Array.isArray(raw)) return [];
+  const layers: ComicBreakoutLayer[] = [];
+  const ids = new Set<string>();
+  for (const item of raw) {
+    if (!isRecord(item) || !isComicBreakoutImageUrl(item.imageUrl)
+      || typeof item.homePanelId !== 'string' || !item.homePanelId) continue;
+    const id = typeof item.id === 'string' && item.id && !ids.has(item.id) ? item.id : createUuid();
+    ids.add(id);
+    const sides = item.allowBreakoutSides;
+    const allowBreakoutSides = isRecord(sides)
+      ? Object.fromEntries(['top', 'right', 'bottom', 'left']
+        .filter(side => typeof sides[side] === 'boolean').map(side => [side, sides[side]]))
+      : { top: true };
+    layers.push({
+      ...item,
+      id,
+      homePanelId: item.homePanelId,
+      imageUrl: item.imageUrl.trim(),
+      historyId: typeof item.historyId === 'string' && item.historyId ? item.historyId : undefined,
+      x: bounded(item.x, 0, 1, 0.5),
+      y: bounded(item.y, 0, 1, 0.5),
+      scale: bounded(item.scale, 0.1, 5, 1),
+      rotation: bounded(item.rotation, -180, 180, 0),
+      rimMode: item.rimMode === 'full' || item.rimMode === 'none' ? item.rimMode : 'smart',
+      rimWidthPx: bounded(item.rimWidthPx, 0, 32, 2.5),
+      allowBreakoutSides,
+      prompt: typeof item.prompt === 'string' ? item.prompt : '',
+      negativePrompt: typeof item.negativePrompt === 'string' ? item.negativePrompt : undefined,
+      seed: typeof item.seed === 'number' && Number.isSafeInteger(item.seed) && item.seed >= 0 ? item.seed : undefined,
+      visible: item.visible !== false,
+    });
+  }
+  return layers;
 };
 
 const normalizeAiPage = (raw: unknown, width: number, height: number, gutterPx: number): ComicAiPagePlan => {
@@ -106,6 +147,7 @@ const normalizeAiPage = (raw: unknown, width: number, height: number, gutterPx: 
     projectSfxText: raw.projectSfxText === true,
     sceneAtmosphere: typeof raw.sceneAtmosphere === 'string' ? raw.sceneAtmosphere : '',
     breakoutZones,
+    ...(raw.breakoutLayers !== undefined ? { breakoutLayers: normalizeBreakoutLayers(raw.breakoutLayers) } : {}),
   };
 };
 
@@ -249,6 +291,7 @@ export const loadComicDraft = (): ComicPageDraft => {
 export const saveComicDraft = (draft: ComicPageDraft): boolean => {
   try {
     if (typeof localStorage === 'undefined') return false;
+    if (draft.aiPage?.breakoutLayers?.some(layer => !isComicBreakoutImageUrl(layer.imageUrl))) return false;
     localStorage.setItem(COMIC_DRAFT_STORAGE_KEY, JSON.stringify({ ...draft, updatedAt: Date.now() }));
     return true;
   } catch {

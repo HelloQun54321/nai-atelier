@@ -1,5 +1,6 @@
 import type { NAIParams } from '../../types';
 import type { NaiNoiseSchedule } from '../naiNoiseSchedule';
+import type { ComicSides } from './comicBleed.mjs';
 
 export type ComicV5ModelId =
   | 'nai-diffusion-5-full'
@@ -399,6 +400,29 @@ export type ComicAiZoneSplitMode = 'auto' | 'single' | 'dual-vertical' | 'dual-h
 export type ComicAiLayoutLockMode = 'infill' | 'txt2img';
 export type ComicAiGutterStyle = 'white' | 'black-flashback';
 
+export type ComicBreakoutRimMode = 'smart' | 'full' | 'none';
+
+/** 透明前景与底页独立。所属画格删除后保留原 ID，待重新指派或撤销。 */
+export interface ComicBreakoutLayer {
+  id: string;
+  homePanelId: string;
+  imageUrl: string;
+  historyId?: string;
+  /** 相对整页的中心坐标、等比缩放倍数和旋转角度。 */
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  rimMode: ComicBreakoutRimMode;
+  rimWidthPx: number;
+  allowBreakoutSides?: ComicSides;
+  prompt: string;
+  negativePrompt?: string;
+  seed?: number;
+  visible?: boolean;
+}
+
+/** 兼容旧草稿中的引导区域。与可独立编辑的透明前景分开保存。 */
 export interface ComicBreakoutZone {
   id: string;
   label: string;
@@ -486,6 +510,7 @@ export interface ComicAiPagePlan {
   sceneAtmosphere?: string;
   /** 叠在分镜边框最上层的破格前景块列表。 */
   breakoutZones?: ComicBreakoutZone[];
+  breakoutLayers?: ComicBreakoutLayer[];
 }
 
 export interface ComicPageDraft {
@@ -557,6 +582,7 @@ export type ComicSelection =
   | { kind: 'ai-anchor'; id: string }
   | { kind: 'panel-anchor'; panelId: string; id: string }
   | { kind: 'breakout-zone'; id: string }
+  | { kind: 'breakout'; id: string }
   | { kind: 'bubble'; id: string }
   | { kind: 'text'; id: string }
   | { kind: 'sticker'; id: string }

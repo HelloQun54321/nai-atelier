@@ -28,7 +28,9 @@ import type {
   ComicReadingDirection,
   ComicStudioPreferences,
 } from './comicTypes';
-import { DEFAULT_COMIC_MARGIN, DEFAULT_COMIC_PREFERENCES } from './comicPreferences';
+import { getPageBleedEdges, pageBleedSide, type ComicSide } from './comicBleed.mjs';
+import { DEFAULT_COMIC_MARGIN, DEFAULT_COMIC_PREFERENCES, resolveDraftMargins } from './comicPreferences';
+import { isUsablePolygonPx, rescaleNormalizedPointsOnCanvasResize, signedAreaPx, snapPaperBoundary } from './comicSnapping';
 
 export {
   COMIC_LAYOUT_TEMPLATES,
@@ -178,15 +180,15 @@ export const sortPanelsByReadingOrder = (
   }));
 };
 
-/**
- * 将所有非出血分镜格从旧页边距安全框重映射到新页边距安全框内；出血格保持铺满纸边。
- */
+/** 仅钉住已贴纸边的坐标分量。即使画格已有出血，其余顶点也要跟随新边距。 */
 export const reflowPanelsToMargins = (
   panels: ComicPanel[],
   oldMarginX: number,
   oldMarginY: number,
   newMarginX: number,
   newMarginY: number,
+  pageWidth = 832,
+  pageHeight = 1216,
 ): ComicPanel[] => {
   const clampM = (v: number) => Math.max(0, Math.min(0.2, v));
   const ox = clampM(oldMarginX);
@@ -197,21 +199,18 @@ export const reflowPanelsToMargins = (
   const oldSpanY = Math.max(0.2, 1 - oy * 2);
   const newSpanX = Math.max(0.2, 1 - nx * 2);
   const newSpanY = Math.max(0.2, 1 - ny * 2);
-  const r4 = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 10000) / 10000;
-
+  const remap = (value: number, oldMargin: number, oldSpan: number, margin: number, span: number) => {
+    if (value <= 0.002) return 0;
+    if (value >= 0.998) return 1;
+    const ratio = Math.max(0, Math.min(1, (value - oldMargin) / oldSpan));
+    return Math.round((margin + ratio * span) * 10000) / 10000;
+  };
   return panels.map(panel => {
-    if (panel.bleed) return panel;
-    return {
-      ...panel,
-      points: panel.points.map(pt => {
-        const relX = Math.max(0, Math.min(1, (pt.x - ox) / oldSpanX));
-        const relY = Math.max(0, Math.min(1, (pt.y - oy) / oldSpanY));
-        return {
-          x: r4(nx + relX * newSpanX),
-          y: r4(ny + relY * newSpanY),
-        };
-      }),
-    };
+    const world = getPanelWorldPoints(panel, pageWidth, pageHeight).map(pt => ({
+      x: remap(pt.x, ox, oldSpanX, nx, newSpanX),
+      y: remap(pt.y, oy, oldSpanY, ny, newSpanY),
+    }));
+    return { ...panel, points: unrotatePanelPoints(world, panel.rotation, pageWidth, pageHeight) };
   });
 };
 
@@ -273,6 +272,8 @@ export const buildTemplatePanelsForScope = (
       DEFAULT_COMIC_MARGIN,
       options?.marginX ?? DEFAULT_COMIC_MARGIN,
       options?.marginY ?? DEFAULT_COMIC_MARGIN,
+      pageWidth,
+      pageHeight,
     );
   }
   if (options?.readingDirection) {
@@ -303,6 +304,8 @@ export const createGuidePanelsFromTemplate = (
       width: Math.round(b.width * 1000) / 1000,
       height: Math.round(b.height * 1000) / 1000,
       points: roundedPoints,
+      borderWidth: panel.borderWidth,
+      borderColor: panel.borderColor,
       ...(panel.bleed ? { bleed: true } : {}),
       ...(panel.inset ? { inset: true } : {}),
       ...(panel.borderWidth === 0 ? { borderless: true } : {}),
@@ -734,6 +737,137 @@ export const rotatePointAround = (
   };
 };
 
+export const getPanelWorldPoints = (
+  panel: Pick<ComicPanel, 'points' | 'rotation'>,
+  pageWidth: number,
+  pageHeight: number,
+): ComicPoint[] => {
+  if (!panel.rotation) return panel.points;
+  const { cx, cy } = getPanelBoundingBox(panel.points, 1, 1);
+  return panel.points.map(pt => rotatePointAround(pt, { x: cx, y: cy }, panel.rotation, pageWidth / pageHeight));
+};
+
+/** 围绕原点反转后重建包围盒中心。异形格旋转后的外接框中心不一定等于原旋转中心。 */
+export const unrotatePanelPoints = (
+  worldPoints: ComicPoint[],
+  rotation: number,
+  pageWidth: number,
+  pageHeight: number,
+): ComicPoint[] => {
+  if (!rotation) return worldPoints;
+  const origin = { x: 0, y: 0 };
+  const aspect = pageWidth / pageHeight;
+  const local = worldPoints.map(pt => rotatePointAround(pt, origin, -rotation, aspect));
+  const { cx, cy } = getPanelBoundingBox(local, 1, 1);
+  const center = rotatePointAround({ x: cx, y: cy }, origin, rotation, aspect);
+  return local.map(pt => ({ x: pt.x - cx + center.x, y: pt.y - cy + center.y }));
+};
+
+/** 修改有内容的页面尺寸时保留旧像素位置，已出血的顶点跟随新纸边。 */
+export const rescalePanelOnCanvasResize = (
+  panel: ComicPanel,
+  oldW: number,
+  oldH: number,
+  newW: number,
+  newH: number,
+): ComicPanel => {
+  const world = getPanelWorldPoints(panel, oldW, oldH);
+  const atEdge = (v: number) => Math.abs(v) <= 0.002 || Math.abs(v - 1) <= 0.002;
+  if (!world.some(pt => atEdge(pt.x) || atEdge(pt.y))) {
+    return { ...panel, points: rescaleNormalizedPointsOnCanvasResize(panel.points, oldW, oldH, newW, newH) };
+  }
+  const scaled = rescaleNormalizedPointsOnCanvasResize(world, oldW, oldH, newW, newH);
+  const next = world.map((pt, i) => ({
+    x: atEdge(pt.x) ? Math.round(pt.x) : scaled[i].x,
+    y: atEdge(pt.y) ? Math.round(pt.y) : scaled[i].y,
+  }));
+  // 缩纸时原像素布局可能越界或翻转，保留原纸面的归一化轮廓。
+  const fits = next.every(pt => pt.x >= 0 && pt.x <= 1 && pt.y >= 0 && pt.y <= 1)
+    && Math.sign(signedAreaPx(world)) === Math.sign(signedAreaPx(next))
+    && isUsablePolygonPx(next.map(pt => ({ x: pt.x * newW, y: pt.y * newH })));
+  return { ...panel, points: unrotatePanelPoints(fits ? next : world, panel.rotation, newW, newH) };
+};
+
+/** 按纸面方向开关一侧出血。相邻斜边沿原直线延长；若会翻转或自交，保留原格。 */
+export const setPanelBleed = (
+  panel: ComicPanel,
+  side: ComicSide,
+  enabled: boolean,
+  page: ComicPageDraft,
+): ComicPanel => {
+  const world = getPanelWorldPoints(panel, page.width, page.height);
+  const before = getPageBleedEdges(world);
+  if (before[side] === enabled || world.length < 3) return panel;
+  const axis = side === 'left' || side === 'right' ? 'x' : 'y';
+  const cross = axis === 'x' ? 'y' : 'x';
+  const near = side === 'left' || side === 'top';
+  const { bounds } = resolveDraftMargins(page);
+  const marginLine = { left: bounds.minX, right: bounds.maxX, top: bounds.minY, bottom: bounds.maxY };
+  const target = enabled ? (near ? 0 : 1) : marginLine[side];
+  const winding = Math.sign(signedAreaPx(world));
+  const count = world.length;
+  const moved = new Set<number>();
+  if (enabled) {
+    // 只在朝向指定纸边的边中，选择中点最近的一条，避免误选邻边。
+    let best = Infinity;
+    for (let i = 0; i < count; i++) {
+      const a = world[i];
+      const b = world[(i + 1) % count];
+      const normal = (b[cross] - a[cross]) * winding * (axis === 'x' ? 1 : -1);
+      if ((near ? -normal : normal) <= 1e-6) continue;
+      const distance = Math.abs((a[axis] + b[axis]) / 2 - target);
+      if (distance >= best) continue;
+      best = distance;
+      moved.clear();
+      moved.add(i);
+      moved.add((i + 1) % count);
+    }
+  } else {
+    world.forEach((pt, i) => {
+      const next = (i + 1) % count;
+      if (pageBleedSide(pt, world[next]) === side) {
+        moved.add(i);
+        moved.add(next);
+      }
+    });
+  }
+  if (!moved.size) return panel;
+  const nextWorld = world.map((point, i) => {
+    if (!moved.has(i)) return point;
+    const adjacent = [(i + count - 1) % count, (i + 1) % count].find(index => !moved.has(index));
+    const ref = adjacent === undefined ? point : world[adjacent];
+    const run = point[axis] - ref[axis];
+    const slope = Math.abs(run) > 1e-8 ? (point[cross] - ref[cross]) / run : 0;
+    const offset = point[cross] + (target - point[axis]) * slope;
+    return { ...point, [axis]: target, [cross]: Math.max(0, Math.min(1, offset)) };
+  });
+  const edges = getPageBleedEdges(nextWorld);
+  if (edges[side] !== enabled || Math.sign(signedAreaPx(nextWorld)) !== winding) return panel;
+  for (const key of Object.keys(before) as ComicSide[]) {
+    if (key !== side && before[key] && !edges[key]) return panel;
+  }
+  const pixels = nextWorld.map(pt => ({ x: pt.x * page.width, y: pt.y * page.height }));
+  if (!isUsablePolygonPx(pixels)) return panel;
+
+  // 调整边框不挪动已有定位点，将原纸面位置重新映射到新格的局部坐标。
+  const points = unrotatePanelPoints(nextWorld, panel.rotation, page.width, page.height);
+  const oldBox = getPanelBoundingBox(panel.points, 1, 1);
+  const box = getPanelBoundingBox(points, 1, 1);
+  const anchors = panel.anchors.map(anchor => {
+    const position = rotatePointAround({
+      x: oldBox.minX + anchor.x * oldBox.width,
+      y: oldBox.minY + anchor.y * oldBox.height,
+    }, { x: oldBox.cx, y: oldBox.cy }, panel.rotation, page.width / page.height);
+    const local = toPanelLocalPoint(position, { points, rotation: panel.rotation }, page.width, page.height);
+    return {
+      ...anchor,
+      x: clampAnchorCoord((local.x - box.minX) / box.width),
+      y: clampAnchorCoord((local.y - box.minY) / box.height),
+    };
+  });
+  return { ...panel, points, anchors, bleed: Object.values(edges).some(Boolean) };
+};
+
 /**
  * 分镜边缩放光标：按边法线方向映射到四向/斜向 resize 光标。
  * 水平边沿上下拖动（↑↓），垂直边沿左右拖动（←→），斜边与旋转后的边取最近方向。
@@ -808,13 +942,18 @@ export const snapComicPoint = (
   threshold = 0.015,
 ): SnapResult => {
   const clamped = {
-    x: Math.min(0.99, Math.max(0.01, point.x)),
-    y: Math.min(0.99, Math.max(0.01, point.y)),
+    x: Math.min(1, Math.max(0, point.x)),
+    y: Math.min(1, Math.max(0, point.y)),
   };
   if (!enabled) return { point: clamped };
 
-  const xTargets = new Set<number>([0.04, 0.5, 0.96]);
-  const yTargets = new Set<number>([0.04, 0.5, 0.96]);
+  const margin = DEFAULT_COMIC_MARGIN;
+  for (const axis of ['x', 'y'] as const) {
+    const hit = snapPaperBoundary(clamped[axis], clamped[axis], 0, margin, 1 - margin);
+    if (hit) clamped[axis] = hit.target;
+  }
+  const xTargets = new Set<number>([0, margin, 0.5, 1 - margin, 1]);
+  const yTargets = new Set<number>([0, margin, 0.5, 1 - margin, 1]);
   for (const panel of siblingPanels) {
     for (const vertex of panel.points) {
       xTargets.add(vertex.x);

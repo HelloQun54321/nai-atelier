@@ -1,5 +1,6 @@
 import { createUuid } from '../id';
 import { broadcastComicCrossTabEvent } from './comicBookshelfService';
+import { getPanelWorldPoints, remapNormalizedPointsToScope, unrotatePanelPoints, type ComicTemplateScope } from './comicGeometry';
 import type { ComicPanel, ComicPoint } from './comicTypes';
 
 const CUSTOM_TEMPLATES_STORAGE_KEY = 'nai_comic_custom_templates_v1';
@@ -24,6 +25,8 @@ export interface ComicCustomTemplatePanel {
 /** 可写入模板的面板输入：完整 ComicPanel 或仅含模板面板字段，兼容 borderless / speedlines / fillColor 扩展。 */
 export type ComicTemplatePanelInput =
   | (ComicPanel & {
+      /** 仅用于保存时换算旋转格的纸面坐标。 */
+      rotationAspect?: number;
       borderless?: boolean;
       speedlines?: boolean;
       fillColor?: string;
@@ -100,21 +103,37 @@ const getTemplateUpdatedAt = (template: Pick<ComicCustomTemplate, 'createdAt' | 
 const cloneCustomTemplatePanels = (
   panels: ReadonlyArray<ComicTemplatePanelInput>,
 ): ComicCustomTemplatePanel[] =>
-  panels.map(panel => ({
-    name: panel.name,
-    points: panel.points.map(pt => ({ x: pt.x, y: pt.y })),
-    rotation: panel.rotation || 0,
-    zIndex: panel.zIndex || 1,
-    borderWidth: panel.borderWidth ?? 2,
-    ...(panel.bleed ? { bleed: true } : {}),
-    ...(panel.inset ? { inset: true } : {}),
-    ...(panel.borderless ? { borderless: true } : {}),
-    ...(panel.speedlines ? { speedlines: true } : {}),
-    ...(typeof panel.fillColor === 'string' && panel.fillColor.trim()
-      ? { fillColor: panel.fillColor.trim() }
-      : {}),
-    ...(isPlainObject(panel.meta) ? { meta: panel.meta } : {}),
-  }));
+  panels.map(panel => {
+    let points = panel.points.map(pt => ({ x: pt.x, y: pt.y }));
+    let rotation = panel.rotation || 0;
+    let meta = isPlainObject(panel.meta) ? panel.meta : undefined;
+    // 贴边斜格的局部顶点可能越界。模板和同步接口只存纸面内的顶点，旋转角留给再次套用。
+    if (rotation && 'rotationAspect' in panel && panel.rotationAspect && panel.rotationAspect > 0) {
+      const world = getPanelWorldPoints(panel, panel.rotationAspect, 1);
+      const inPage = (value: number) => value >= -1e-8 && value <= 1 + 1e-8;
+      const touches = (value: number) => value <= 0.002 || value >= 0.998;
+      if (world.every(p => inPage(p.x) && inPage(p.y)) && world.some(p => touches(p.x) || touches(p.y))) {
+        points = world.map(p => ({ x: Math.max(0, Math.min(1, p.x)), y: Math.max(0, Math.min(1, p.y)) }));
+        meta = { ...meta, bleedRotation: rotation };
+        rotation = 0;
+      }
+    }
+    return {
+      name: panel.name,
+      points,
+      rotation,
+      zIndex: panel.zIndex || 1,
+      borderWidth: panel.borderWidth ?? 2,
+      ...(panel.bleed ? { bleed: true } : {}),
+      ...(panel.inset ? { inset: true } : {}),
+      ...(panel.borderless ? { borderless: true } : {}),
+      ...(panel.speedlines ? { speedlines: true } : {}),
+      ...(typeof panel.fillColor === 'string' && panel.fillColor.trim()
+        ? { fillColor: panel.fillColor.trim() }
+        : {}),
+      ...(meta ? { meta } : {}),
+    };
+  });
 
 const generateCustomTemplateId = (usedIds: ReadonlySet<string>): string => {
   let id = `custom_${createUuid().slice(0, 8)}`;
@@ -376,13 +395,24 @@ type ComicInstantiatedPanel = ComicPanel & {
   fillColor?: string;
 };
 
-export const instantiateCustomTemplatePanels = (template: ComicCustomTemplate): ComicPanel[] =>
+export const instantiateCustomTemplatePanels = (
+  template: ComicCustomTemplate,
+  pageWidth = 832,
+  pageHeight = 1216,
+  scope: ComicTemplateScope = 'full',
+  gutterX = 0.012,
+  gutterY = gutterX,
+): ComicPanel[] =>
   template.panels.map((item, idx) => {
+    const mapped = remapNormalizedPointsToScope(item.points, scope, gutterX, gutterY);
+    const meta = isPlainObject(item.meta) ? { ...item.meta } : undefined;
+    const savedAngle = !item.rotation && isFiniteNumber(meta?.bleedRotation) ? meta.bleedRotation : 0;
+    if (meta && savedAngle) delete meta.bleedRotation;
     const panel: ComicInstantiatedPanel = {
       id: createUuid(),
       name: item.name || `第 ${idx + 1} 格`,
-      points: item.points.map(pt => ({ x: pt.x, y: pt.y })),
-      rotation: item.rotation || 0,
+      points: unrotatePanelPoints(mapped, savedAngle, pageWidth, pageHeight),
+      rotation: savedAngle || item.rotation || 0,
       zIndex: item.zIndex || idx + 1,
       borderColor: '#111827',
       borderWidth: item.borderless === true ? 0 : (item.borderWidth ?? 2),
@@ -394,7 +424,7 @@ export const instantiateCustomTemplatePanels = (template: ComicCustomTemplate): 
       ...(typeof item.fillColor === 'string' && item.fillColor.trim()
         ? { fillColor: item.fillColor.trim() }
         : {}),
-      ...(isPlainObject(item.meta) ? { meta: item.meta } : {}),
+      ...(meta && Object.keys(meta).length ? { meta } : {}),
       prompt: '',
       negativePrompt: '',
       anchors: [],

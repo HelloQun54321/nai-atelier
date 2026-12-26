@@ -1,15 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image as ImageIcon, Loader2, RotateCw } from 'lucide-react';
 import { t, useLanguage } from '../../services/i18n';
+import { panelFramePath, resolveComicFrameColor, type ComicSide } from '../../services/comic/comicBleed.mjs';
 import {
   clampAnchorCoord,
   getPanelBoundingBox,
+  getPanelWorldPoints,
   hitTestPanel,
   pointInPolygon,
   rectToPolygon,
   resolvePanelEdgeResizeCursor,
   rotatePointAround,
   toPanelLocalPoint,
+  unrotatePanelPoints,
 } from '../../services/comic/comicGeometry';
 import { resolveDraftGutters, resolveDraftMargins } from '../../services/comic/comicPreferences';
 import {
@@ -24,7 +27,6 @@ import {
   moveNormalizedPolygonVertex,
   placeComicPanelBadgePx,
   resizeNormalizedRectangleCorner,
-  rotateNormalizedPolygonPoints,
   snapComicPanelAngle,
   snapComicPanelDrag,
   snapCutPointToPanels,
@@ -47,6 +49,7 @@ import {
 } from '../../services/comic/comicLayers';
 import type {
   ComicBlendMode,
+  ComicBreakoutLayer,
   ComicBubbleItem,
   ComicPageDraft,
   ComicPanel,
@@ -58,6 +61,7 @@ import type {
 import { blendModeToCss, COMIC_ACCENT_COLOR, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
 import { ComicBubbleFloatingBar } from './ComicCanvasFloatingToolbars';
 import { ComicCanvasContextMenu } from './ComicCanvasContextMenu';
+import { ComicBreakoutArtwork } from './ComicBreakoutArtwork';
 import { ANCHOR_META, getComicAnchorCanvasCaption } from './ComicInspectorShared';
 
 /** 移除多边形中位于相邻两边同一直线上的冗余中间顶点（如 L 形台阶拉平后合并为干净矩形）。 */
@@ -129,6 +133,9 @@ interface ComicCanvasProps {
   onCommitPanelEdit?: (panelId: string, changeKind?: 'geometry' | 'anchor') => void;
   onTogglePanelOverlay?: (panelId: string) => void;
   onTogglePanelBorderless?: (panelId: string) => void;
+  onSetPanelBleed?: (panelId: string, side: ComicSide, enabled: boolean) => void;
+  onAddBreakout?: (panelId: string) => void;
+  onChangeBreakout?: (layer: ComicBreakoutLayer) => void;
   onBringPanelOrder?: (panelId: string, mode: 'front' | 'back') => void;
   onDuplicatePanel?: (panelId: string) => void;
   onDeletePanel?: (panelId: string) => void;
@@ -230,6 +237,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   onCommitPanelEdit,
   onTogglePanelOverlay,
   onTogglePanelBorderless,
+  onSetPanelBleed,
+  onAddBreakout,
+  onChangeBreakout,
   onBringPanelOrder,
   onDuplicatePanel,
   onDeletePanel,
@@ -276,7 +286,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     activeDragRef.current = next;
     setDragState(next);
   };
-  const [snapGuide, setSnapGuide] = useState<{ x?: number; y?: number }>({});
   const [snapGuides, setSnapGuides] = useState<ComicSnapGuide[]>([]);
   const [rotationBadge, setRotationBadge] = useState<{ cx: number; cy: number; angle: number } | null>(null);
   const [cutHover, setCutHover] = useState<ComicCutSnapHit | null>(null);
@@ -356,6 +365,11 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     () => [...draft.panels].sort((a, b) => a.zIndex - b.zIndex),
     [draft.panels],
   );
+  const visibleBreakouts = useMemo(() => (draft.aiPage?.breakoutLayers ?? []).flatMap(layer => {
+    if (layer.visible === false || !layer.imageUrl) return [];
+    const panel = draft.panels.find(p => p.id === layer.homePanelId);
+    return panel ? [{ layer, panel }] : [];
+  }), [draft.aiPage?.breakoutLayers, draft.panels]);
   // 角标编号始终按 draft.panels 阅读序（与右侧「分镜」Tab 一致），SVG 叠框仍按 zIndex 升序绘制
   const panelReadingNumberMap = useMemo(
     () => new Map(draft.panels.map((panel, index) => [panel.id, index + 1])),
@@ -551,13 +565,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     setInlineEdit(null);
   };
 
-  const getEffectiveManualPoly = (panel: ComicPanel): ComicPoint[] => {
-    if (!panel.rotation) return panel.points;
-    const b = getPanelBoundingBox(panel.points, 1, 1);
-    const center = { x: b.cx, y: b.cy };
-    const aspect = pageW / Math.max(1, pageH);
-    return panel.points.map(pt => rotatePointAround(pt, center, panel.rotation, aspect));
-  };
+  const getEffectiveManualPoly = (panel: Pick<ComicPanel, 'points' | 'rotation'>): ComicPoint[] =>
+    getPanelWorldPoints(panel, pageW, pageH);
 
   const editableCutPanels = useMemo(() => (
     [...sortedPanels]
@@ -608,9 +617,38 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const resolvedGutters = useMemo(() => resolveDraftGutters(draft), [draft]);
   const fullPageBounds: NormalizedBounds = { minX: 0, minY: 0, maxX: 1, maxY: 1 };
   const pageSafeBounds: NormalizedBounds = constrainToMargins ? resolvedMargins.bounds : fullPageBounds;
-  const boundsForPanel = (panel?: { bleed?: boolean; inset?: boolean }): NormalizedBounds => (
-    !constrainToMargins || panel?.bleed || panel?.inset ? fullPageBounds : resolvedMargins.bounds
-  );
+  const snapNewPanelPoint = (point: ComicPoint, altKey: boolean, start?: ComicPoint) => {
+    const { point: snapped, guideX, guideY } = snapSmartNewPanelPoint({
+      point,
+      siblingPolygons: draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly),
+      pageW,
+      pageH,
+      gutterX: resolvedGutters.gutterX,
+      gutterY: resolvedGutters.gutterY,
+      bounds: fullPageBounds,
+      marginGuides: resolvedMargins.bounds,
+      constrainToMargins: constrainToMargins && !drawPanelAsOverlay,
+      snapEnabled: !altKey && draft.snapEnabled,
+    });
+    const guides: ComicSnapGuide[] = [];
+    // 起点已贴纸边时，拖出矩形的过程也保留该边的反馈。
+    for (const axis of ['x', 'y'] as const) {
+      const current = axis === 'x' ? guideX : guideY;
+      const origin = start?.[axis];
+      const values = [current];
+      if (!altKey && draft.snapEnabled && origin !== current && (origin === 0 || origin === 1)) values.push(origin);
+      for (const value of values) {
+        if (value === undefined) continue;
+        guides.push({
+          a: axis === 'x' ? { x: value, y: 0 } : { x: 0, y: value },
+          b: axis === 'x' ? { x: value, y: 1 } : { x: 1, y: value },
+          bleed: value === 0 || value === 1,
+        });
+      }
+    }
+    setSnapGuides(guides);
+    return snapped;
+  };
 
   const isPanningMode = spacePressed;
 
@@ -645,6 +683,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const handleStagePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     setContextMenu(null);
     if (event.pointerType === 'touch') {
+      // 首指由破格前景等独立手柄捕获时，副指不能另起一次分镜拖动。
+      if (event.isPrimary === false && touchPointsRef.current.size === 0) return;
       touchPointsRef.current.set(event.pointerId, toNormalizedPoint(event.clientX, event.clientY));
       const activeDrag = activeDragRef.current;
       if (touchPointsRef.current.size === 2 && activeDrag) {
@@ -743,20 +783,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       if (panelsLayerProps.locked) return;
       event.preventDefault();
       event.currentTarget.setPointerCapture?.(event.pointerId);
-      const siblingPolys = draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
-      const snapped = snapSmartNewPanelPoint({
-        point: pt,
-        siblingPolygons: siblingPolys,
-        pageW,
-        pageH,
-        gutterX: resolvedGutters.gutterX,
-        gutterY: resolvedGutters.gutterY,
-        bounds: drawPanelAsOverlay ? fullPageBounds : pageSafeBounds,
-        marginGuides: resolvedMargins.bounds,
-        snapEnabled: !event.altKey && draft.snapEnabled,
-      });
-      setSnapGuide({ x: snapped.guideX, y: snapped.guideY });
-      setDrag({ kind: 'draw-panel', startPoint: snapped.point, currentPoint: snapped.point });
+      const startPoint = snapNewPanelPoint(pt, event.altKey);
+      setDrag({ kind: 'draw-panel', startPoint, currentPoint: startPoint });
       return;
     }
 
@@ -907,20 +935,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     }
 
     if (drag.kind === 'draw-panel') {
-      const siblingPolys = draft.panels.filter(p => !p.inset).map(getEffectiveManualPoly);
-      const snapped = snapSmartNewPanelPoint({
-        point: pt,
-        siblingPolygons: siblingPolys,
-        pageW,
-        pageH,
-        gutterX: resolvedGutters.gutterX,
-        gutterY: resolvedGutters.gutterY,
-        bounds: drawPanelAsOverlay ? fullPageBounds : pageSafeBounds,
-        marginGuides: resolvedMargins.bounds,
-        snapEnabled: !event.altKey && draft.snapEnabled,
-      });
-      setSnapGuide({ x: snapped.guideX, y: snapped.guideY });
-      setDrag({ ...drag, currentPoint: snapped.point });
+      setDrag({ ...drag, currentPoint: snapNewPanelPoint(pt, event.altKey, drag.startPoint) });
       return;
     }
 
@@ -928,25 +943,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       const resolved = resolveCutDrag(drag.startPoint, pt, event);
       setCutHover(resolved.near);
       setDrag({ ...drag, currentPoint: resolved.point });
-      return;
-    }
-
-    if (drag.kind === 'gesture-panel' && touchPointsRef.current.size >= 2) {
-      const [a, b] = [...touchPointsRef.current.values()];
-      const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const angle = (Math.atan2((b.y - a.y) * pageH, (b.x - a.x) * pageW) * 180) / Math.PI;
-      const dx = center.x - drag.startCenter.x;
-      const dy = center.y - drag.startCenter.y;
-      const siblings = draft.panels.filter(p => p.id !== drag.panelId).map(getEffectiveManualPoly);
-      const snapped = snapComicPanelAngle(drag.origRotation + (angle - drag.startAngle), siblings, pageW, pageH, false, draft.snapEnabled);
-      const nextPts = moveNormalizedPolygon(drag.origPoints, { x: dx, y: dy }, pageW, pageH);
-      const box = getPanelBoundingBox(nextPts, pageW, pageH);
-      setRotationBadge({ cx: box.cx, cy: box.cy, angle: snapped.angle });
-      onUpdatePanel(drag.panelId, panel => ({
-        ...panel,
-        points: nextPts,
-        rotation: Number(snapped.angle.toFixed(1)),
-      }), false);
       return;
     }
 
@@ -968,62 +964,43 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       return;
     }
 
-    if (drag.kind === 'vertex' || drag.kind === 'edge') {
+    if (drag.kind === 'vertex' || drag.kind === 'edge' || drag.kind === 'move-panel' || drag.kind === 'gesture-panel') {
       const targetPanel = draft.panels.find(p => p.id === drag.panelId);
-      const panelBounds = boundsForPanel(targetPanel);
       const thresholdPx = (event.pointerType === 'touch' ? 10 : 7) / Math.max(0.25, zoom);
       const snapEnabled = !event.altKey && draft.snapEnabled;
       const siblings = draft.panels.filter(p => p.id !== drag.panelId).map(getEffectiveManualPoly);
-      let startNorm = drag.startPoint;
-      let curNorm = pt;
-      if (drag.rotation) {
-        const origB = getPanelBoundingBox(drag.origPoints, 1, 1);
-        const center = { x: origB.cx, y: origB.cy };
-        const aspect = pageW / Math.max(1, pageH);
-        startNorm = rotatePointAround(drag.startPoint, center, -drag.rotation, aspect);
-        curNorm = rotatePointAround(pt, center, -drag.rotation, aspect);
+      let rotation = 'origRotation' in drag ? drag.origRotation : drag.rotation;
+      let rawDelta: ComicPoint;
+      if (drag.kind === 'gesture-panel') {
+        if (touchPointsRef.current.size < 2) return;
+        const [a, b] = [...touchPointsRef.current.values()];
+        const angle = (Math.atan2((b.y - a.y) * pageH, (b.x - a.x) * pageW) * 180) / Math.PI;
+        const snappedAngle = snapComicPanelAngle(rotation + angle - drag.startAngle, siblings, pageW, pageH, false, snapEnabled);
+        rotation = Number(snappedAngle.angle.toFixed(1));
+        rawDelta = { x: (a.x + b.x) / 2 - drag.startCenter.x, y: (a.y + b.y) / 2 - drag.startCenter.y };
+      } else {
+        rawDelta = { x: pt.x - drag.startPoint.x, y: pt.y - drag.startPoint.y };
       }
-      const rawDelta = { x: curNorm.x - startNorm.x, y: curNorm.y - startNorm.y };
-      const kind = drag.kind === 'vertex' ? 'vertex' : 'edge';
-      const idx = drag.kind === 'vertex' ? drag.vertexIndex : drag.edgeIndex;
-      const snapped = drag.rotation
-        ? { delta: rawDelta, guides: [] as ComicSnapGuide[] }
-        : snapComicPanelDrag({
-          points: drag.origPoints,
-          kind,
-          index: idx,
-          deltaNorm: rawDelta,
-          siblingPolygons: siblings,
-          pageW,
-          pageH,
-          bounds: panelBounds,
-          marginGuides: resolvedMargins.bounds,
-          thresholdPx,
-          shift: event.shiftKey,
-          enabled: snapEnabled,
-        });
-
-      if (drag.kind === 'vertex') {
-        const useRectResize = !allowFreeVertexEdit && !drag.rotation && isAxisAlignedRectangle(drag.origPoints);
-        const targetCorner = {
-          x: drag.origPoints[drag.vertexIndex].x + snapped.delta.x,
-          y: drag.origPoints[drag.vertexIndex].y + snapped.delta.y,
-        };
-        const rawMovedPts = useRectResize
-          ? resizeNormalizedRectangleCorner(drag.origPoints, drag.vertexIndex, targetCorner, pageW, pageH, panelBounds)
-          : moveNormalizedPolygonVertex(drag.origPoints, drag.vertexIndex, targetCorner, pageW, pageH, panelBounds, !allowFreeVertexEdit);
-        const movedPts = rawMovedPts ? simplifyCollinearPoints(rawMovedPts, pageW, pageH) : null;
-        if (movedPts) {
-          setSnapGuides(snapped.guides);
-          onUpdatePanel(drag.panelId, panel => ({ ...panel, points: movedPts }), false);
-        } else {
-          setSnapGuides([]);
-        }
-        return;
-      }
+      // 先在旋转后的纸面坐标吸附、移动，再还原局部顶点，避免贴边时画格跳位。
+      const points = getEffectiveManualPoly({ points: drag.origPoints, rotation });
+      const snapped = snapComicPanelDrag({
+        points,
+        kind: drag.kind === 'vertex' || drag.kind === 'edge' ? drag.kind : 'move',
+        index: drag.kind === 'vertex' ? drag.vertexIndex : drag.kind === 'edge' ? drag.edgeIndex : 0,
+        deltaNorm: rawDelta,
+        siblingPolygons: siblings,
+        pageW,
+        pageH,
+        bounds: fullPageBounds,
+        marginGuides: resolvedMargins.bounds,
+        constrainToMargins: constrainToMargins && !targetPanel?.inset,
+        thresholdPx,
+        shift: event.shiftKey,
+        enabled: snapEnabled,
+      });
 
       // 拖边：若开启共享格缝联动且当前为非旋转普通格，同步推拉紧邻兄弟格对应边
-      if (!drag.rotation && linkedGutterResize && !targetPanel?.inset && drag.origSiblings && onBatchUpdatePanels) {
+      if (drag.kind === 'edge' && !rotation && linkedGutterResize && !targetPanel?.inset && drag.origSiblings && onBatchUpdatePanels) {
         const linked = moveNormalizedEdgeWithLinkedSiblings({
           targetId: drag.panelId,
           origPoints: drag.origPoints,
@@ -1034,11 +1011,16 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           pageH,
           gutterX: resolvedGutters.gutterX,
           gutterY: resolvedGutters.gutterY,
-          bounds: panelBounds,
+          bounds: fullPageBounds,
           linkedResize: true,
         });
         if (linked) {
-          setSnapGuides(snapped.guides);
+          // 格缝联动可能为邻格保留最小宽高，只点亮实际到达的纸边。
+          setSnapGuides(snapped.guides.filter(guide => {
+            if (!guide.bleed) return true;
+            const axis = guide.a.x === guide.b.x ? 'x' : 'y';
+            return linked.primaryPoints.some(pt => pt[axis] === guide.a[axis]);
+          }));
           onBatchUpdatePanels([
             { id: drag.panelId, points: simplifyCollinearPoints(linked.primaryPoints, pageW, pageH) },
             ...linked.siblingUpdates.map(update => ({
@@ -1052,14 +1034,30 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         return;
       }
 
-      const rawMovedPts = moveNormalizedPolygonEdge(drag.origPoints, drag.edgeIndex, snapped.delta, pageW, pageH, panelBounds, !allowFreeVertexEdit);
-      const movedPts = rawMovedPts ? simplifyCollinearPoints(rawMovedPts, pageW, pageH) : null;
-      if (movedPts) {
-        setSnapGuides(snapped.guides);
-        onUpdatePanel(drag.panelId, panel => ({ ...panel, points: movedPts }), false);
+      let moved: ComicPoint[] | null;
+      if (drag.kind === 'vertex') {
+        const vertex = points[drag.vertexIndex];
+        const target = { x: vertex.x + snapped.delta.x, y: vertex.y + snapped.delta.y };
+        moved = !allowFreeVertexEdit && !rotation && isAxisAlignedRectangle(points)
+          ? resizeNormalizedRectangleCorner(points, drag.vertexIndex, target, pageW, pageH, fullPageBounds)
+          : moveNormalizedPolygonVertex(points, drag.vertexIndex, target, pageW, pageH, fullPageBounds, !allowFreeVertexEdit);
+      } else if (drag.kind === 'edge') {
+        moved = moveNormalizedPolygonEdge(points, drag.edgeIndex, snapped.delta, pageW, pageH, fullPageBounds, !allowFreeVertexEdit);
       } else {
-        setSnapGuides([]);
+        moved = moveNormalizedPolygon(points, snapped.delta, pageW, pageH, fullPageBounds);
       }
+      if (!moved) {
+        setSnapGuides([]);
+        return;
+      }
+      if (drag.kind === 'vertex' || drag.kind === 'edge') moved = simplifyCollinearPoints(moved, pageW, pageH);
+      const nextPoints = unrotatePanelPoints(moved, rotation, pageW, pageH);
+      if (drag.kind === 'gesture-panel') {
+        const box = getPanelBoundingBox(nextPoints, pageW, pageH);
+        setRotationBadge({ cx: box.cx, cy: box.cy, angle: rotation });
+      }
+      setSnapGuides(snapped.guides);
+      onUpdatePanel(drag.panelId, panel => ({ ...panel, points: nextPoints, rotation }), false);
       return;
     }
 
@@ -1091,31 +1089,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         ...current,
         anchors: current.anchors.map(a => a.id === activeMove.anchorId ? { ...a, x: nx, y: ny } : a),
       }), false);
-      return;
-    }
-
-    if (drag.kind === 'move-panel') {
-      const targetPanel = draft.panels.find(p => p.id === drag.panelId);
-      const panelBounds = boundsForPanel(targetPanel);
-      const thresholdPx = (event.pointerType === 'touch' ? 10 : 7) / Math.max(0.25, zoom);
-      const siblings = draft.panels.filter(p => p.id !== drag.panelId).map(getEffectiveManualPoly);
-      const rawDelta = { x: pt.x - drag.startPoint.x, y: pt.y - drag.startPoint.y };
-      const snapped = snapComicPanelDrag({
-        points: drag.origPoints,
-        kind: 'move',
-        deltaNorm: rawDelta,
-        siblingPolygons: siblings,
-        pageW,
-        pageH,
-        bounds: panelBounds,
-        marginGuides: resolvedMargins.bounds,
-        thresholdPx,
-        shift: event.shiftKey,
-        enabled: !event.altKey && draft.snapEnabled,
-      });
-      const movedPts = moveNormalizedPolygon(drag.origPoints, snapped.delta, pageW, pageH, panelBounds);
-      setSnapGuides(snapped.guides);
-      onUpdatePanel(drag.panelId, panel => ({ ...panel, points: movedPts }), false);
       return;
     }
 
@@ -1309,7 +1282,6 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       if (txt) onMoveText(txt.id, txt.x, txt.y, true);
     }
     setDrag(null);
-    setSnapGuide({});
     setSnapGuides([]);
     setRotationBadge(null);
   };
@@ -1351,6 +1323,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
             : 'cursor-default';
 
   const hasRenderedImages = Boolean(pageImageUrl)
+    || visibleBreakouts.length > 0
     || Boolean(generatingPage)
     || Boolean(livePagePreviewImage)
     || draft.panels.some(p => Boolean(p.image?.url))
@@ -1453,8 +1426,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         onPointerCancel={e => finishDrag(e)}
         className={`relative min-h-0 flex-1 overflow-auto ${isPanningMode ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
       >
-        {/* 底部预留约 52px 安全区（桌面 pb 76px = 原 24px + 52px），避免适配缩放时右下缩放浮条压住漫画面底边 */}
-        <div className="flex h-max min-h-full w-max min-w-full items-center justify-center px-6 pt-0 pb-20 md:px-8 md:pt-0 md:pb-[76px]">
+        {/* 上方留出贴纸边手柄的点击区，底部避开缩放浮条。 */}
+        <div className="flex h-max min-h-full w-max min-w-full items-center justify-center px-6 pt-4 pb-16 md:px-8 md:pb-[60px]">
           <div
             ref={stageRef}
             role="application"
@@ -1482,12 +1455,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   break;
                 }
               }
-              const maxX = typeof window !== 'undefined' ? window.innerWidth - 220 : event.clientX;
-              const maxY = typeof window !== 'undefined' ? window.innerHeight - 320 : event.clientY;
-              setContextMenu({
-                x: Math.max(8, Math.min(maxX, event.clientX)),
-                y: Math.max(8, Math.min(maxY, event.clientY)),
-              });
+              setContextMenu({ x: event.clientX, y: event.clientY });
             }}
             style={{
               width: displayW,
@@ -1605,12 +1573,14 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             )}
                             {previewUrl && (
                               <g clipPath={`url(#comic-clip-${panel.id})`}>
+                                {/* 单格重绘的预览仍是整页。仅裁剪随格旋转，底图保持纸面朝向。 */}
                                 <image
                                   href={previewUrl}
-                                  x={isLivePreview ? bounds.minX : drawX}
-                                  y={isLivePreview ? bounds.minY : drawY}
-                                  width={isLivePreview ? bounds.width : drawW}
-                                  height={isLivePreview ? bounds.height : drawH}
+                                  x={isLivePreview ? 0 : drawX}
+                                  y={isLivePreview ? 0 : drawY}
+                                  width={isLivePreview ? pageW : drawW}
+                                  height={isLivePreview ? pageH : drawH}
+                                  transform={isLivePreview && panel.rotation ? `rotate(${-panel.rotation} ${bounds.cx} ${bounds.cy})` : undefined}
                                   preserveAspectRatio="xMidYMid slice"
                                 />
                               </g>
@@ -1651,22 +1621,33 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                 strokeDasharray = isSelected ? undefined : '7 5';
                                 vectorEffect = 'non-scaling-stroke';
                               } else {
-                                stroke = panel.inset ? '#d97706' : isBorderlessUnfilled ? '#94a3b8' : (panel.borderColor || '#111827');
+                                stroke = isBorderlessUnfilled ? '#94a3b8' : resolveComicFrameColor(panel.borderColor, draft.aiPage?.gutterStyle === 'black-flashback');
                                 strokeWidth = isBorderlessUnfilled ? 1.5 : panel.borderWidth;
                                 strokeDasharray = isBorderlessUnfilled ? '8 6' : undefined;
                               }
                               return (
                                 <>
-                                  <polygon
-                                    points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
-                                    fill={isSliceTarget ? 'rgba(239,68,68,0.08)' : 'none'}
-                                    stroke={stroke}
-                                    strokeOpacity={strokeOpacity}
-                                    strokeWidth={strokeWidth}
-                                    vectorEffect={vectorEffect}
-                                    strokeDasharray={strokeDasharray}
-                                    strokeLinejoin="miter"
-                                  />
+                                  {isSliceTarget ? (
+                                    <polygon
+                                      points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
+                                      fill="rgba(239,68,68,0.08)"
+                                      stroke={stroke}
+                                      strokeOpacity={strokeOpacity}
+                                      strokeWidth={strokeWidth}
+                                      vectorEffect={vectorEffect}
+                                      strokeDasharray={strokeDasharray}
+                                    />
+                                  ) : stroke !== 'none' && strokeWidth > 0 && (
+                                    <path
+                                      d={panelFramePath(panel.points, pageW, pageH, panel.rotation)}
+                                      vectorEffect={vectorEffect}
+                                      strokeDasharray={strokeDasharray}
+                                      strokeOpacity={strokeOpacity}
+                                      fill="none"
+                                      stroke={stroke}
+                                      strokeWidth={strokeWidth}
+                                    />
+                                  )}
                                   {isSelected && !isSliceTarget && (
                                     <polygon
                                       points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
@@ -1689,6 +1670,23 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           </g>
                         );
                       })}
+                      {visibleBreakouts.map(({ layer, panel }) => (
+                        <ComicBreakoutArtwork
+                          key={layer.id}
+                          layer={layer}
+                          panel={panel}
+                          pageW={pageW}
+                          pageH={pageH}
+                          zoom={zoom}
+                          selected={selection?.kind === 'breakout' && selection.id === layer.id && activeTool === 'select'}
+                          interactive={activeTool === 'select' && !isPanningMode && !drag && !inlineEdit && !eff.locked}
+                          onSelect={() => {
+                            setContextMenu(null);
+                            onSelect({ kind: 'breakout', id: layer.id });
+                          }}
+                          onChange={onChangeBreakout}
+                        />
+                      ))}
                       {generatingPage && !livePagePreviewImage && (
                         <rect x={0} y={0} width={pageW} height={pageH} fill={COMIC_ACCENT_COLOR} fillOpacity={0.1} pointerEvents="none" />
                       )}
@@ -2223,14 +2221,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 />
               )}
 
-              {snapGuide.x !== undefined && (
-                <line x1={snapGuide.x * pageW} y1={0} x2={snapGuide.x * pageW} y2={pageH} stroke="var(--color-indigo-500, #6366f1)" strokeWidth={1.5} strokeDasharray="6 4" />
-              )}
-              {snapGuide.y !== undefined && (
-                <line x1={0} y1={snapGuide.y * pageH} x2={pageW} y2={snapGuide.y * pageH} stroke="var(--color-indigo-500, #6366f1)" strokeWidth={1.5} strokeDasharray="6 4" />
-              )}
-
-              {/* Figma 级紫色智能吸附线与等距格缝测量标尺 */}
+              {/* 纸边与加格引导线使用主题色，格间对齐和等距测量沿用紫色。 */}
               {snapGuides.map((g, idx) => {
                 const x1 = g.a.x * pageW;
                 const y1 = g.a.y * pageH;
@@ -2238,8 +2229,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 const y2 = g.b.y * pageH;
                 const isVert = Math.abs(x1 - x2) < 0.5;
                 return (
-                  <g key={`sg-${idx}`} stroke="#a855f7" strokeWidth={1.75} fill="none">
-                    <line x1={x1} y1={y1} x2={x2} y2={y2} strokeDasharray={g.measure ? undefined : '5 4'} />
+                  <g key={`sg-${idx}`} stroke={g.bleed || drag?.kind === 'draw-panel' ? COMIC_ACCENT_COLOR : '#a855f7'} strokeWidth={1.75} fill="none">
+                    <line x1={x1} y1={y1} x2={x2} y2={y2} strokeDasharray={g.measure || g.bleed ? undefined : '5 4'} vectorEffect={g.bleed ? 'non-scaling-stroke' : undefined} />
                     {g.measure && (
                       <>
                         <line x1={x1 - (isVert ? 4 : 0)} y1={y1 - (isVert ? 0 : 4)} x2={x1 + (isVert ? 4 : 0)} y2={y1 + (isVert ? 0 : 4)} />
@@ -2431,7 +2422,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                   const isGeneratingThis = generatingPanelId === panel.id;
                   const hasImage = hasPageImage || Boolean((isGeneratingThis && livePreviewImage) || panel.image?.url);
                   // 自由排版参考分区不显示「等待填图」占位图标，避免误解为需要逐格硬填
-                  if (hasImage || isGeneratingThis || isAiFreeLayout) return null;
+                  if (hasImage || isGeneratingThis || isAiFreeLayout || visibleBreakouts.some(item => item.panel.id === panel.id)) return null;
                   const effPoly = getEffectiveManualPoly(panel);
                   const bounds = getPanelBoundingBox(effPoly, 1, 1);
                   return (
@@ -2553,6 +2544,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         aria-label={t('拖动第 {0} 条边调大小', [idx + 1])}
                         title={t('拖动整条边调整画格宽窄')}
                         onPointerDown={event => {
+                          if (isPanningMode || event.button !== 0) return;
                           event.stopPropagation();
                           const pt = toNormalizedPoint(event.clientX, event.clientY);
                           stageRef.current?.setPointerCapture?.(event.pointerId);
@@ -2591,8 +2583,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                         key={`vertex-${idx}`}
                         type="button"
                         aria-label={isRectCorner ? t('拖动第 {0} 个角缩放画格', [idx + 1]) : t('拖动第 {0} 个顶点调斜角', [idx + 1])}
-                        title={isRectCorner ? t('拖动保持矩形缩放（页边距内约束）') : t('拖动调整画格斜角顶点（Alt 临时关闭吸附）')}
                         onPointerDown={event => {
+                          if (isPanningMode || event.button !== 0) return;
                           event.stopPropagation();
                           const pt = toNormalizedPoint(event.clientX, event.clientY);
                           stageRef.current?.setPointerCapture?.(event.pointerId);
@@ -2620,6 +2612,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                       aria-label={t('旋转分镜格')}
                       title={t('拖动旋转分镜格（Shift 按 15° 吸附）')}
                       onPointerDown={event => {
+                        if (isPanningMode || event.button !== 0) return;
                         event.stopPropagation();
                         const pt = toNormalizedPoint(event.clientX, event.clientY);
                         const startAngle = (Math.atan2((pt.y - normBounds.cy) * pageH, (pt.x - normBounds.cx) * pageW) * 180) / Math.PI;
@@ -2728,6 +2721,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       {contextMenu && (
         <ComicCanvasContextMenu
           contextMenu={contextMenu}
+          pageW={pageW}
+          pageH={pageH}
           selectedPanel={selectedPanel}
           dialogueMode={draft.dialogueMode}
           isAiFreeLayout={isAiFreeLayout}
@@ -2741,6 +2736,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           onOpenPanelHistoryPicker={onOpenPanelHistoryPicker}
           onTogglePanelOverlay={onTogglePanelOverlay}
           onTogglePanelBorderless={onTogglePanelBorderless}
+          onSetPanelBleed={onSetPanelBleed}
+          onAddBreakout={onAddBreakout}
           onSelectTool={onSelectTool}
           onBringPanelOrder={onBringPanelOrder}
           onDuplicatePanel={onDuplicatePanel}

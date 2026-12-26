@@ -6,3 +6,5 @@ export function pageBleedSide(a: ComicPoint, b: ComicPoint, eps?: number): Comic
 export function isFullPageBleedEdge(a: ComicPoint, b: ComicPoint, eps?: number): boolean;
 export function getPageBleedEdges(points: readonly ComicPoint[], eps?: number): Record<ComicSide, boolean>;
 export function resolveComicFrameColor(color: string | undefined, isFlashback: boolean): string;
+export function panelFrameSegments(points: readonly ComicPoint[], width: number, height: number, rotation?: number): ComicPoint[][];
+export function panelFramePath(points: readonly ComicPoint[], width: number, height: number, rotation?: number): string;

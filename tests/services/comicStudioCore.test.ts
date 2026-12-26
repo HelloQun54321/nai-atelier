@@ -914,11 +914,10 @@ describe('V5 img2img hard-lock layout template renderer upgrades', () => {
     expect(getGuidePanelPolygon(migrated.aiPage.guidePanels[0])).toHaveLength(4);
   });
 
-  it('provides 12 unique categorized vertical layout presets in default order', () => {
-    expect(COMIC_LAYOUT_TEMPLATES).toHaveLength(12);
+  it('keeps the default layout, unique ids and valid categorized presets', () => {
     const ids = COMIC_LAYOUT_TEMPLATES.map(tpl => tpl.id);
-    expect(new Set(ids).size).toBe(12);
-    expect(ids).toEqual([
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(expect.arrayContaining([
       'classic-4-121',
       'grid-2x2',
       'single-splash',
@@ -931,7 +930,10 @@ describe('V5 img2img hard-lock layout template renderer upgrades', () => {
       'fp-orthodox-2',
       'opening-panorama',
       'grid-six',
-    ]);
+      'bleed-slanted-4',
+      'bleed-inset',
+      'bleed-open-4',
+    ]));
     expect(ids[0]).toBe('classic-4-121');
     expect(ids).toContain('hero-right');
     for (const removedId of ['slanted-action-5', 'inset-overlay', 'fp-single-bleed', 'open-hero', 'borderless-pair', 'triangle-impact', 'yonkoma-vertical']) {

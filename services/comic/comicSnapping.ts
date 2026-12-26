@@ -9,12 +9,14 @@
  * https://github.com/YILING0013/novelai_local_web
  */
 
+import { DEFAULT_COMIC_MARGIN } from './comicPreferences';
 import type { ComicPanelImage, ComicPoint } from './comicTypes';
 
 export interface ComicSnapGuide {
   a: ComicPoint;
   b: ComicPoint;
   measure?: boolean;
+  bleed?: boolean;
 }
 
 export interface ComicCutSnapHit {
@@ -52,6 +54,13 @@ const DEFAULT_NORM_BOUNDS: NormalizedBounds = {
   minY: 0,
   maxX: 1,
   maxY: 1,
+};
+
+const DEFAULT_MARGIN_GUIDES = {
+  minX: DEFAULT_COMIC_MARGIN,
+  minY: DEFAULT_COMIC_MARGIN,
+  maxX: 1 - DEFAULT_COMIC_MARGIN,
+  maxY: 1 - DEFAULT_COMIC_MARGIN,
 };
 
 const PX_EPSILON = 1e-4;
@@ -1055,9 +1064,63 @@ export interface SnapComicPanelDragOptions {
   enabled?: boolean;
   bounds?: NormalizedBounds;
   marginGuides?: ComicNormBounds;
+  constrainToMargins?: boolean;
 }
 
-export const snapComicPanelDrag = ({
+/** 按原始拖动量判定纸边，避免先吸附到边距线导致永远无法越过边距。 */
+export const snapPaperBoundary = (
+  low: number,
+  high: number,
+  delta: number,
+  marginLow: number,
+  marginHigh: number,
+  constrain = false,
+) => {
+  const start = low + delta;
+  const end = high + delta;
+  const nearStart = start <= marginLow * 0.55;
+  const nearEnd = end >= 1 - (1 - marginHigh) * 0.55;
+  if (nearStart && (!nearEnd || delta < 0)) return { delta: -low, target: 0 };
+  if (nearEnd) return { delta: 1 - high, target: 1 };
+  if (constrain && high - low <= marginHigh - marginLow + 1e-8) {
+    if (start < marginLow) return { delta: marginLow - low, target: marginLow };
+    if (end > marginHigh) return { delta: marginHigh - high, target: marginHigh };
+  }
+};
+
+export const snapComicPanelDrag = (options: SnapComicPanelDragOptions): { delta: ComicPoint; guides: ComicSnapGuide[] } => {
+  const result = snapPanelToLayout(options);
+  const {
+    points, kind, index = 0, deltaNorm, bounds = DEFAULT_NORM_BOUNDS, marginGuides = DEFAULT_MARGIN_GUIDES,
+    shift, pageW, pageH, enabled = true, constrainToMargins = false,
+  } = options;
+  if (!enabled || !points.length) return result;
+  const moving = kind === 'move' ? points
+    : kind === 'edge' ? [points[index], points[(index + 1) % points.length]] : [points[index]];
+  const locked = shift ? (Math.abs(deltaNorm.x * pageW) > Math.abs(deltaNorm.y * pageH) ? 'y' : 'x') : null;
+  for (const axis of ['x', 'y'] as const) {
+    if (axis === locked || deltaNorm[axis] === 0) continue;
+    const min = axis === 'x' ? 'minX' : 'minY';
+    const max = axis === 'x' ? 'maxX' : 'maxY';
+    if (bounds[min] !== 0 || bounds[max] !== 1) continue;
+    const values = moving.map(point => point[axis]);
+    const hit = snapPaperBoundary(
+      Math.min(...values), Math.max(...values), deltaNorm[axis],
+      marginGuides[min], marginGuides[max], constrainToMargins,
+    );
+    if (!hit) continue;
+    result.delta[axis] = hit.delta;
+    result.guides = result.guides.filter(line => line.a[axis] !== line.b[axis] && !line.measure);
+    result.guides.push({
+      a: { x: 0, y: 0, [axis]: hit.target },
+      b: { x: 1, y: 1, [axis]: hit.target },
+      bleed: hit.target === 0 || hit.target === 1,
+    });
+  }
+  return result;
+};
+
+const snapPanelToLayout = ({
   points,
   kind,
   index = 0,
@@ -1912,7 +1975,7 @@ export interface SmartNewPanelPointResult {
 
 /**
  * 「加格」智能坐标吸附：
- * - 严格限制在页边距安全框 bounds 内（叠框允许放宽到整页）；
+ * - 以 bounds 为硬边界，允许穿过安全边距吸附到纸边；
  * - 优先吸附页边距、页面中线、兄弟格边缘，以及兄弟格边缘向外偏移一个标准格缝（gutterX / gutterY）的位置。
  */
 export const snapSmartNewPanelPoint = (params: {
@@ -1924,6 +1987,7 @@ export const snapSmartNewPanelPoint = (params: {
   gutterY: number;
   bounds?: NormalizedBounds;
   marginGuides?: ComicNormBounds;
+  constrainToMargins?: boolean;
   snapEnabled?: boolean;
   thresholdPx?: number;
 }): SmartNewPanelPointResult => {
@@ -1936,6 +2000,7 @@ export const snapSmartNewPanelPoint = (params: {
     gutterY,
     bounds = DEFAULT_NORM_BOUNDS,
     marginGuides,
+    constrainToMargins = false,
     snapEnabled = true,
     thresholdPx = 11,
   } = params;
@@ -1948,6 +2013,16 @@ export const snapSmartNewPanelPoint = (params: {
     y: Math.max(bounds.minY, Math.min(bounds.maxY, point.y)),
   };
   if (!snapEnabled) return { point: { x: round4(clamped.x), y: round4(clamped.y) } };
+  const margins = marginGuides ?? DEFAULT_MARGIN_GUIDES;
+  for (const axis of ['x', 'y'] as const) {
+    const min = axis === 'x' ? 'minX' : 'minY';
+    const max = axis === 'x' ? 'maxX' : 'maxY';
+    if (bounds[min] !== 0 || bounds[max] !== 1) continue;
+    const hit = snapPaperBoundary(
+      clamped[axis], clamped[axis], 0, margins[min], margins[max], constrainToMargins,
+    );
+    if (hit) clamped[axis] = hit.target;
+  }
 
   const xTargets = new Set<number>([bounds.minX, 0.5, bounds.maxX]);
   const yTargets = new Set<number>([bounds.minY, 0.5, bounds.maxY]);

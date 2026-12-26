@@ -69,6 +69,10 @@ export const comicBookStorageKey = (userId: string, bookId: string) => `${comicB
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
+/** 前景只保存已落盘的图片地址，不把临时对象或整张 PNG 写进作品 JSON。 */
+export const isComicBreakoutImageUrl = (url: unknown): url is string =>
+  typeof url === 'string' && url.length <= 4096 && /^(?:\/(?!\/)|https?:\/\/)\S+$/i.test(url.trim());
+
 /** 清洗本话出场角色表：仅保留对象项，清洗字段、去重同 id 并最多保留 24 人。 */
 export const normalizeComicBookCastMembers = (raw: unknown): ComicBookCastMember[] => {
   if (!Array.isArray(raw)) return [];
@@ -114,6 +118,11 @@ export function validateComicBook(value: unknown): asserts value is ComicBook {
   for (const page of value.pages) {
     if (!isRecord(page) || typeof page.id !== 'string' || !page.id) {
       throw new Error('漫画页数据结构无效');
+    }
+    const layers = isRecord(page.aiPage) ? page.aiPage.breakoutLayers : undefined;
+    if (layers !== undefined && (!Array.isArray(layers)
+      || layers.some(layer => !isRecord(layer) || !isComicBreakoutImageUrl(layer.imageUrl)))) {
+      throw new Error('破格前景图片地址无效');
     }
   }
   if (!Number.isSafeInteger(Number(value.revision)) || Number(value.revision) < 0) {
@@ -348,6 +357,10 @@ export const collectComicBookImageRefs = (book: ComicBook): { historyIds: string
     collectImage(page.aiPage?.originalGeneratedPageImage);
     collectImage(page.aiPage?.zoneImages?.['0']);
     collectImage(page.aiPage?.zoneImages?.['1']);
+    // 被隐藏或暂时失去所属画格的前景仍可恢复。
+    for (const layer of page.aiPage?.breakoutLayers || []) {
+      collectImage({ historyId: layer.historyId, url: layer.imageUrl });
+    }
     for (const zid of page.aiPage?.generatedPageImage?.zoneHistoryIds || []) {
       if (zid) historyIds.add(zid);
     }

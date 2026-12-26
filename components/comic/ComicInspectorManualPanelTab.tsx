@@ -36,6 +36,8 @@ import type {
   ComicSelection,
 } from '../../services/comic/comicTypes';
 import { createUuid } from '../../services/id';
+import { ComicPanelActions, type ComicPanelActionsProps } from './ComicPanelActions';
+import { ComicBreakoutControls, ComicBreakoutList, type ComicBreakoutActions } from './ComicBreakoutControls';
 import { EmptyState, ToolbarButton } from '../DesignSystem';
 import { PromptLibraryChooser, PromptLibrarySaveDialog, usePromptLibrary } from '../PromptLibraryAccess';
 import type { PromptTidyOptions } from '../PromptTidyActions';
@@ -54,7 +56,8 @@ import {
   POSITIVE_LIBRARY_FIELD,
 } from './ComicInspectorShared';
 
-interface ComicInspectorManualPanelTabProps {
+interface ComicInspectorManualPanelTabProps extends ComicPanelActionsProps {
+  breakoutActions?: ComicBreakoutActions;
   draft: ComicPageDraft;
   activePanel?: ComicPanel;
   selection?: ComicSelection;
@@ -100,6 +103,9 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   generatingPanelId,
   onSelect,
   onQuickAddPanel,
+  onSetPanelBleed,
+  onAddBreakout,
+  breakoutActions,
   onUpdatePanel,
   onDeletePanel,
   onBringPanelOrder,
@@ -221,6 +227,13 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     onSelect({ kind: 'panel-anchor', panelId: panel.id, id: next.id });
   };
 
+  const activeBreakout = selection?.kind === 'breakout' && activePanel
+    ? draft.aiPage.breakoutLayers?.find(layer => layer.id === selection.id && layer.homePanelId === activePanel.id)
+    : undefined;
+  const foregroundList = breakoutActions && (
+    <ComicBreakoutList draft={draft} panel={activePanel} actions={breakoutActions} onSelect={onSelect} />
+  );
+
   const indexBar = (
     <>
       <div className="flex h-9 flex-none items-center gap-1.5 border-b border-gray-200/60 px-3 dark:border-gray-800/60">
@@ -271,7 +284,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           >
             <ImageIcon />
           </ComicMiniIconButton>
-          {activePanel && (
+          {activePanel && !activeBreakout && (
             <ComicMiniIconButton
               ref={panelMenuBtnRef}
               size="sm"
@@ -301,10 +314,10 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           }}
         />
       </div>
-      {activePanel && hasPageImage && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-gray-200/60 px-3 py-1.5 text-xs dark:border-gray-800/60">
-          <label className="flex min-w-0 flex-1 items-center gap-2 text-gray-600 dark:text-gray-300">
-            <span className="shrink-0">{t('重绘强度')}</span>
+      {activePanel && !activeBreakout && hasPageImage && (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 border-b border-gray-200/60 px-3 py-1.5 text-xs dark:border-gray-800/60">
+          <label className="flex grow items-center gap-1.5 text-gray-600 dark:text-gray-300">
+            <span className="shrink-0">{t('强度')}</span>
             <input
               type="range"
               aria-label={t('重绘强度')}
@@ -314,12 +327,13 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               value={redrawStrength}
               disabled={generating}
               onChange={event => setRedrawStrength(event.currentTarget.valueAsNumber)}
-              className="h-7 min-w-12 flex-1 cursor-pointer accent-[var(--nai-accent)] disabled:opacity-50"
+              className="h-7 w-14 grow cursor-pointer accent-[var(--nai-accent)] disabled:opacity-50"
             />
             <span className="font-medium tabular-nums">{redrawStrength.toFixed(2)}</span>
           </label>
           <ToolbarButton
             disabled={generating}
+            className="!px-2"
             onClick={() => onRedrawPanel(activePanel.id, redrawStrength)}
           >
             <RefreshCw aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
@@ -393,6 +407,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {indexBar}
         <div className="comic-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto text-xs">
+          {foregroundList}
           <EmptyState
             title={t('当前页面还没有分镜格')}
             className="flex-1"
@@ -404,6 +419,18 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             )}
           />
         </div>
+      </div>
+    );
+  }
+  if (activeBreakout && breakoutActions) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {indexBar}
+        <ComicBreakoutControls
+          layer={activeBreakout}
+          actions={breakoutActions}
+          onBack={() => onSelect({ kind: 'panel', id: activePanel.id })}
+        />
       </div>
     );
   }
@@ -428,6 +455,15 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {indexBar}
         <div className="comic-scroll-area min-h-0 flex-1 overflow-y-auto text-xs">
+          <ComicPanelActions
+            panel={activePanel}
+            pageW={draft.width}
+            pageH={draft.height}
+            onAddBreakout={onAddBreakout}
+            onSetPanelBleed={isAiFreeLayout ? undefined : onSetPanelBleed}
+            generating={generating}
+          />
+          {foregroundList}
           {!hasPageImage && Boolean(activePanel.image?.url) && (
             <div className="flex items-center gap-2 border-b border-gray-200/60 px-3.5 py-2 dark:border-gray-800/60">
               <span className={`flex-none ${COMIC_FIELD_LABEL_CLASS}`}>{t('缩放')}</span>

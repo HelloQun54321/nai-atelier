@@ -17,12 +17,14 @@ import {
   resolveComicTextWeight,
 } from '../../services/comic/comicArtwork';
 import { resolveBubbleTextBox } from '../../services/comic/comicAssets';
+import { panelFramePath, resolveComicFrameColor } from '../../services/comic/comicBleed.mjs';
 import { getPanelBoundingBox } from '../../services/comic/comicGeometry';
 import { resolveEffectiveLayerProps, syncComicLayerStack } from '../../services/comic/comicLayers';
 import type { ComicNewPageOptions, ComicPageDraft } from '../../services/comic/comicTypes';
 import { ImageLightbox } from '../ImageLightbox';
 import { PressRevealSurface } from '../PressRevealSurface';
 import { blendModeToCss, COMIC_ACCENT_COLOR, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
+import { ComicBreakoutArtwork } from './ComicBreakoutArtwork';
 
 interface ComicPageStripProps {
   book?: ComicBook;
@@ -58,8 +60,8 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
   const pageW = page.width;
   const pageH = page.height;
   const isMonoThumb = page.colorMode === 'monochrome';
-  const isFlashbackThumb = page.backgroundColor?.toLowerCase() === '#0f172a';
-  const isDarkThumbSurface = isFlashbackThumb;
+  const isFlashbackThumb = page.aiPage?.gutterStyle === 'black-flashback';
+  const isDarkThumbSurface = isFlashbackThumb || page.backgroundColor?.toLowerCase() === '#0f172a';
   const thumbBg = page.backgroundColor || '#ffffff';
   const halftoneId = `comic-thumb-halftone-${page.id}`;
   const halftoneSize = Math.max(24, pageW * 0.02);
@@ -86,7 +88,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
   const hasPageImage = Boolean(pageImageUrl);
   const isAiFreeLayout = page.aiPage?.layoutLockMode === 'txt2img';
 
-  return (
+  const artwork = (
     <svg
       viewBox={`0 0 ${pageW} ${pageH}`}
       className="h-full w-full"
@@ -100,7 +102,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
             <circle cx={halftoneSize * 0.25} cy={halftoneSize * 0.25} r={halftoneSize * 0.11} fill={halftoneFill} fillOpacity={halftoneOpacity} />
           </pattern>
         )}
-        {sortedPanels.map(panel => (
+        {!hasPageImage && sortedPanels.filter(panel => panel.image?.url).map(panel => (
           <clipPath key={panel.id} id={`comic-strip-clip-${page.id}-${panel.id}`}>
             <polygon points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')} />
           </clipPath>
@@ -133,7 +135,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                   preserveAspectRatio="xMidYMid slice"
                 />
               )}
-              {sortedPanels.map(panel => {
+              {!hasPageImage && sortedPanels.map(panel => {
                 if (panel.points.length < 3) return null;
                 const bounds = getPanelBoundingBox(panel.points, pageW, pageH);
                 const pts = panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ');
@@ -146,7 +148,9 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                 const drawH = imgH * coverScale;
                 const drawX = bounds.cx - drawW / 2 + (panel.image?.offsetX || 0) * bounds.width;
                 const drawY = bounds.cy - drawH / 2 + (panel.image?.offsetY || 0) * bounds.height;
-                const isInsetOutline = Boolean(panel.inset);
+                const outline = isAiFreeLayout || panel.borderWidth > 0
+                  ? panelFramePath(panel.points, pageW, pageH, panel.rotation)
+                  : '';
                 return (
                   <g
                     key={panel.id}
@@ -154,16 +158,12 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                   >
                     <polygon
                       points={pts}
-                      fill={
-                        hasPageImage
-                          ? 'transparent'
-                          : (isAiFreeLayout
-                            ? (panel.inset ? PANEL_INSET_COLOR : COMIC_ACCENT_COLOR)
-                            : (panel.backgroundColor || '#f8fafc'))
-                      }
-                      fillOpacity={!hasPageImage && isAiFreeLayout ? (isFlashbackThumb ? 0.15 : 0.06) : undefined}
+                      fill={isAiFreeLayout
+                        ? (panel.inset ? PANEL_INSET_COLOR : COMIC_ACCENT_COLOR)
+                        : (panel.backgroundColor || '#f8fafc')}
+                      fillOpacity={isAiFreeLayout ? (isDarkThumbSurface ? 0.15 : 0.06) : undefined}
                     />
-                    {isMonoThumb && !hasPageImage && !hasImage && !isAiFreeLayout && (
+                    {isMonoThumb && !hasImage && !isAiFreeLayout && (
                       <polygon
                         points={pts}
                         fill={`url(#${halftoneId})`}
@@ -171,7 +171,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                         data-halftone-thumb="panel"
                       />
                     )}
-                    {!hasPageImage && hasImage && panel.image && (
+                    {hasImage && panel.image && (
                       <g clipPath={`url(#${clipId})`}>
                         <image
                           href={panel.image.url}
@@ -183,30 +183,41 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                         />
                       </g>
                     )}
-                    {!hasPageImage && isAiFreeLayout && (
-                      <polygon
-                        points={pts}
+                    {outline && isAiFreeLayout && (
+                      <path
+                        d={outline}
                         fill="none"
                         stroke={panel.inset ? PANEL_INSET_COLOR : COMIC_ACCENT_COLOR}
-                        strokeOpacity={isFlashbackThumb ? 0.85 : 0.72}
+                        strokeOpacity={isDarkThumbSurface ? 0.85 : 0.72}
                         strokeWidth={Math.max(4, Math.round(pageW * 0.006))}
                         strokeDasharray={`${Math.max(16, Math.round(pageW * 0.022))} ${Math.max(11, Math.round(pageW * 0.015))}`}
                         strokeLinejoin="miter"
                       />
                     )}
-                    {!hasPageImage && !isAiFreeLayout && (isInsetOutline || panel.borderWidth > 0) && (
-                      <polygon
-                        points={pts}
+                    {outline && !isAiFreeLayout && (
+                      <path
+                        d={outline}
                         fill="none"
-                        stroke={isInsetOutline ? PANEL_INSET_COLOR : (panel.borderColor || '#111827')}
-                        strokeWidth={isInsetOutline && panel.borderWidth === 0
-                          ? Math.max(6, pageW * 0.008)
-                          : Math.max(4, panel.borderWidth * 1.5)}
-                        strokeDasharray={isInsetOutline && panel.borderWidth === 0 ? '12 8' : undefined}
+                        stroke={resolveComicFrameColor(panel.borderColor, isFlashbackThumb)}
+                        strokeWidth={Math.max(4, panel.borderWidth * 1.5)}
                         strokeLinejoin="miter"
                       />
                     )}
                   </g>
+                );
+              })}
+              {page.aiPage?.breakoutLayers?.map(layer => {
+                if (layer.visible === false || !layer.imageUrl) return null;
+                const panel = page.panels.find(item => item.id === layer.homePanelId);
+                return panel && (
+                  <ComicBreakoutArtwork
+                    key={layer.id}
+                    layer={layer}
+                    panel={panel}
+                    pageW={pageW}
+                    pageH={pageH}
+                    thumbnail
+                  />
                 );
               })}
             </g>
@@ -474,6 +485,7 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
 
     </svg>
   );
+  return <span className="block h-full w-full overflow-hidden" data-safe-mode-canvas="true">{artwork}</span>;
 });
 
 /**

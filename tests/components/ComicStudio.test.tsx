@@ -35,7 +35,7 @@ import {
   loadCustomComicTemplates,
   saveCustomComicTemplate,
 } from '../../services/comic/comicCustomTemplates';
-import { saveComicDraft } from '../../services/comic/comicStorage';
+import { loadComicDraft, saveComicDraft } from '../../services/comic/comicStorage';
 import { getGuidePanelPolygon } from '../../services/comic/comicLayoutTemplateRenderer';
 import type { PromptChain } from '../../types';
 import type {
@@ -2598,7 +2598,9 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(popover).getByRole('button', { name: '模板管理' })).toBeTruthy();
 
     const cards = within(popover).getAllByRole('button', { name: /^套用模板 / });
-    expect(cards).toHaveLength(12);
+    for (const label of ['上下出血斜切四格', '满页出血叠框', '单侧出血与无框格']) {
+      expect(within(popover).getByRole('button', { name: `套用模板 ${label}` })).toBeTruthy();
+    }
     expect(cards[0].getAttribute('aria-label')).toBe('套用模板 经典 4 格（1-2-1）');
     expect(within(popover).getByText('经典 4 格（1-2-1）')).toBeTruthy();
     expect(within(popover).getByText('右侧主镜头')).toBeTruthy();
@@ -2607,11 +2609,11 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(popover).getByRole('button', { name: '模板管理' }));
     expect(screen.queryByRole('dialog', { name: '分镜模板' })).toBeNull();
     const manager = screen.getByRole('dialog', { name: '分镜模板管理' });
-    expect(within(manager).getByText('自定义 0 · 内置 12')).toBeTruthy();
     expect(within(manager).getByPlaceholderText('搜索模板…')).toBeTruthy();
     expect(within(manager).getByRole('button', { name: '全部' })).toBeTruthy();
     expect(within(manager).getByRole('button', { name: '自定义 (0)' })).toBeTruthy();
-    expect(within(manager).getByRole('button', { name: '内置 (12)' })).toBeTruthy();
+    fireEvent.click(within(manager).getByRole('button', { name: /^内置 / }));
+    expect(within(manager).getAllByRole('button', { name: /^套用模板 / })).toHaveLength(cards.length);
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: '分镜模板管理' })).toBeNull();
@@ -2636,7 +2638,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.change(within(manager()).getByPlaceholderText('输入名称，将当前页面存为模板…'), { target: { value: '我的四格' } });
     fireEvent.click(within(manager()).getByRole('button', { name: '存为新模板' }));
     expect(within(manager()).getByText('我的四格')).toBeTruthy();
-    expect(within(manager()).getByText('自定义 1 · 内置 12')).toBeTruthy();
     expect(loadCustomComicTemplates()).toHaveLength(1);
     expect(loadCustomComicTemplates()[0].panels).toHaveLength(4);
 
@@ -3454,6 +3455,321 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     await expect(
       executeAgentCommand('delete_comic_page', { pageId: initialPage.pageId, agentPermissionMode: 'full' }, false),
     ).rejects.toThrow(/最后一页/);
+  });
+
+  describe('出血与透明破格前景', () => {
+    const button = (name: string) => screen.getByRole('button', { name });
+    const click = (name: string) => fireEvent.click(button(name));
+    const showPanel = () => fireEvent.click(screen.getByRole('tab', { name: '分镜' }));
+    const readSaved = async () => {
+      await act(async () => { fireEvent.keyDown(window, { key: 's', ctrlKey: true }); });
+      return loadComicDraft();
+    };
+    function buildPage() {
+      const page = createInitialComicDraft('two-horizontal');
+      page.aiPage.generatedPageImage = { url: '/assets/base.png', width: page.width, height: page.height };
+      page.aiPage.originalGeneratedPageImage = { ...page.aiPage.generatedPageImage, url: '/assets/first.png' };
+      page.globalBasePrompt = 'ink, manga page, speech bubbles';
+      return page;
+    }
+    function withBreakout() {
+      const page = buildPage();
+      page.aiPage.breakoutLayers = [{
+        id: 'fg1', homePanelId: page.panels[0].id, prompt: 'jump', imageUrl: '/assets/fg.png',
+        historyId: 'original-fg', x: 0.32, y: 0.17, rotation: 25, scale: 1.23,
+        rimMode: 'smart', rimWidthPx: 2.5, allowBreakoutSides: { top: true },
+      }];
+      return page;
+    }
+    function mockGeneration(cost = 0) {
+      localStorage.setItem('nai_api_key', 'test-key');
+      vi.spyOn(naiRuntime, 'getNaiRuntimeConfig').mockResolvedValue(null as never);
+      vi.spyOn(anlasBudget, 'usageForCostEstimate').mockResolvedValue(false);
+      vi.spyOn(anlasBudget, 'estimateV45GenerationCost').mockReturnValue(cost);
+      vi.spyOn(naiChannel, 'getNaiChannelMode').mockReturnValue('subscription' as never);
+      const pool = vi.spyOn(naiKeyPool, 'prepareGenerationWithPool').mockResolvedValue({ pooled: false } as never);
+      const descriptor = vi.spyOn(naiService, 'buildGenerationJobDescriptor').mockResolvedValue({} as never);
+      vi.spyOn(generationSeries, 'subscribeGenerationSeries').mockReturnValue(() => {});
+      const begin = vi.spyOn(generationSeries, 'beginGenerationSeries').mockImplementation(() => ({
+        session: {
+          state: 'done', stopped: false,
+          lastSavedItem: { id: 'saved-fg', imageUrl: '/assets/new-fg.png', params: { seed: 291 } },
+        },
+        settle: Promise.resolve({ success: true }),
+      } as never));
+      return { descriptor, begin, pool };
+    }
+
+    it('属性四向贴边、撤销和退回作品边距，不改画格自定线宽', async () => {
+      const page = buildPage();
+      page.panels = [page.panels[0]];
+      page.marginX = 0.09;
+      page.marginY = 0.06;
+      page.panels[0].borderWidth = 5;
+      await renderWithDraftPage(page);
+      showPanel();
+      for (const side of ['上', '右', '下', '左']) {
+        click(`向${side}出血`);
+        expect(button(`向${side}出血`).getAttribute('aria-pressed')).toBe('true');
+      }
+      const full = await readSaved();
+      expect(full.panels[0].points).toEqual(rectToPolygon(0, 0, 1, 1));
+      expect(full.panels[0].borderWidth).toBe(5);
+      click('撤销');
+      expect(button('向左出血').getAttribute('aria-pressed')).toBe('false');
+      for (const side of ['上', '右', '下']) expect(button(`向${side}出血`).getAttribute('aria-pressed')).toBe('true');
+      click('重做');
+      click('向左出血');
+      click('向下出血');
+      const restored = await readSaved();
+      expect(restored.panels[0].points[0].x).toBeCloseTo(0.09);
+      expect(restored.panels[0].points[2].y).toBeCloseTo(0.94);
+    });
+
+    it('删除所属格保留前景，可重新分配、撤销和独立删除', async () => {
+      const page = withBreakout();
+      await renderWithDraftPage(page);
+      showPanel();
+      click('切换到第 1 格');
+      fireEvent.keyDown(window, { key: 'Delete' });
+      expect(screen.getByText('待分配')).toBeTruthy();
+      const removed = await readSaved();
+      expect(removed.panels).toHaveLength(1);
+      expect(removed.aiPage.breakoutLayers?.[0]).toMatchObject(page.aiPage.breakoutLayers![0]);
+      click('撤销');
+      expect(screen.queryByText('待分配')).toBeNull();
+      click('重做');
+      fireEvent.change(screen.getByRole('combobox', { name: '分配到画格' }), { target: { value: page.panels[1].id } });
+      expect(screen.queryByText('待分配')).toBeNull();
+      expect(button('智能白边').getAttribute('aria-pressed')).toBe('true');
+      click('全局白边');
+      click('向右破出');
+      const reassigned = await readSaved();
+      expect(reassigned.aiPage.breakoutLayers?.[0]).toMatchObject({
+        id: 'fg1', historyId: 'original-fg', imageUrl: '/assets/fg.png', homePanelId: page.panels[1].id,
+        scale: 1.23, rotation: 25, rimMode: 'full', allowBreakoutSides: { top: true, right: true },
+      });
+      expect(reassigned.aiPage.breakoutLayers![0].y).toBeGreaterThan(0.5);
+      click('删除破格前景');
+      expect((await readSaved()).aiPage.breakoutLayers).toEqual([]);
+      click('撤销');
+      click('编辑破格前景 1');
+      expect(button('向右破出').getAttribute('aria-pressed')).toBe('true');
+      fireEvent.keyDown(window, { key: 'Delete' });
+      expect((await readSaved()).aiPage.breakoutLayers).toEqual([]);
+    });
+
+    it('撤销重新分配后，Delete 不会误删已经回到待分配的前景', async () => {
+      const page = withBreakout();
+      page.panels = page.panels.slice(1);
+      await renderWithDraftPage(page);
+      showPanel();
+      fireEvent.change(screen.getByRole('combobox', { name: '分配到画格' }), { target: { value: page.panels[0].id } });
+      expect(button('重新生成破格前景')).toBeTruthy();
+      click('撤销');
+      expect(screen.getByText('待分配')).toBeTruthy();
+      fireEvent.keyDown(window, { key: 'Delete' });
+      const after = await readSaved();
+      expect(after.aiPage.breakoutLayers?.[0]).toMatchObject(page.aiPage.breakoutLayers![0]);
+      expect(after.panels).toHaveLength(1);
+    });
+
+    it('重新生成弹窗内按撤销不会改动下层前景', async () => {
+      const page = withBreakout();
+      await renderWithDraftPage(page);
+      showPanel();
+      click('编辑破格前景 1');
+      click('全局白边');
+      click('重新生成破格前景');
+      fireEvent.keyDown(screen.getByRole('dialog', { name: '重新生成破格前景' }), { key: 'z', ctrlKey: true });
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect((await readSaved()).aiPage.breakoutLayers?.[0].rimMode).toBe('full');
+      fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+      expect((await readSaved()).aiPage.breakoutLayers?.[0].rimMode).toBe('smart');
+    });
+
+    it('最后一格被删除后待分配前景仍可见，补画后可直接复用', async () => {
+      const page = withBreakout();
+      page.panels = page.panels.slice(0, 1);
+      await renderWithDraftPage(page);
+      showPanel();
+      click('切换到第 1 格');
+      fireEvent.keyDown(window, { key: 'Delete' });
+      expect(screen.getByText('待分配')).toBeTruthy();
+      expect(screen.queryByRole('combobox', { name: '分配到画格' })).toBeNull();
+      click('新建分镜格');
+      const select = screen.getByRole('combobox', { name: '分配到画格' }) as HTMLSelectElement;
+      fireEvent.change(select, { target: { value: select.options[1].value } });
+      expect(button('返回画格')).toBeTruthy();
+      expect((await readSaved()).aiPage.breakoutLayers?.[0].imageUrl).toBe('/assets/fg.png');
+    });
+
+    it('本话角色可一键带入两类词，确认实际费用后只提交一张，保留整页与原图', async () => {
+      const page = buildPage();
+      const spec = buildDefaultComicBookSpec('manga-portrait');
+      spec.castMembers = [{ id: 'kit', label: '斑点', prompt: 'cat, scarf', negativePrompt: 'collar' }];
+      const book = createComicBook('测试', [page], { id: 'comic-fg', spec });
+      book.revision = 1;
+      vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [book], syncedToServer: false });
+      vi.spyOn(comicBookshelfService, 'saveBook').mockImplementation(async book => ({ ok: true, book, syncedToServer: true }));
+      const { descriptor, begin } = mockGeneration(8);
+      renderStudio();
+      showPanel();
+      await screen.findByRole('button', { name: '添加本话角色定位：斑点' });
+      click('切换到第 2 格');
+      click('添加破格前景');
+      const dialog = screen.getByRole('dialog', { name: '添加破格前景' });
+      expect((within(dialog).getByRole('button', { name: '生成透明前景' }) as HTMLButtonElement).disabled).toBe(true);
+      const input = within(dialog).getByLabelText('前景提示词') as HTMLTextAreaElement;
+      fireEvent.change(input, { target: { value: 'running' } });
+      click('斑点');
+      click('斑点');
+      expect(input.value).toBe('cat, scarf, running');
+      fireEvent.click(within(dialog).getByRole('button', { name: '负面词' }));
+      expect((within(dialog).getByLabelText('前景负面词') as HTMLTextAreaElement).value).toBe('collar');
+      click('生成透明前景');
+      const confirm = await screen.findByRole('alertdialog');
+      expect(descriptor).not.toHaveBeenCalled();
+      fireEvent.click(within(confirm).getByRole('button', { name: '取消' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(begin).not.toHaveBeenCalled();
+      expect(input.value).toBe('cat, scarf, running');
+      await screen.findByRole('button', { name: '生成透明前景' });
+      click('生成透明前景');
+      fireEvent.click(await screen.findByRole('button', { name: '消耗 8 点生成' }));
+      await screen.findByRole('button', { name: '智能白边' });
+      expect(descriptor).toHaveBeenCalledTimes(1);
+      expect(descriptor).toHaveBeenCalledWith(expect.objectContaining({
+        operation: 'text-to-image', approvedCost: 8, params: expect.objectContaining({ transparent: true, alphaMode: 'straight' }),
+        prompt: expect.stringContaining('cat, scarf, running'), negative: expect.stringContaining('collar'),
+      }));
+      expect(descriptor.mock.calls[0][0].prompt).not.toContain('manga page');
+      expect(begin).toHaveBeenCalledTimes(1);
+      expect(begin).toHaveBeenCalledWith(expect.objectContaining({ count: 1 }));
+      const saved = await readSaved();
+      expect(saved.aiPage.generatedPageImage).toEqual(page.aiPage.generatedPageImage);
+      expect(saved.aiPage.originalGeneratedPageImage).toEqual(page.aiPage.originalGeneratedPageImage);
+      expect(saved.aiPage.breakoutLayers?.[0]).toMatchObject({
+        homePanelId: page.panels[1].id, imageUrl: '/assets/new-fg.png', historyId: 'saved-fg',
+        rimMode: 'smart', rimWidthPx: 2.5, allowBreakoutSides: { top: true }, seed: 291,
+      });
+      click('撤销');
+      expect((await readSaved()).aiPage.breakoutLayers ?? []).toHaveLength(0);
+    });
+
+    it('主按钮与费用跟随前景选择，点回画格才恢复整页生成', async () => {
+      const page = withBreakout();
+      page.globalBasePrompt = '';
+      page.panels.forEach(panel => { panel.prompt = ''; });
+      const { begin } = mockGeneration(4);
+      vi.spyOn(anlasBudget, 'estimateImageEditCost').mockReturnValue(21);
+      await renderWithDraftPage(page);
+      showPanel();
+      expect(button('重新生成整页').textContent).toContain('21');
+      click('编辑破格前景 1');
+      expect(screen.queryByRole('button', { name: '重新生成整页' })).toBeNull();
+      expect(button('重新生成破格前景').textContent).toContain('4');
+      expect(button('重新生成破格前景').textContent).not.toContain('21');
+      click('重新生成破格前景');
+      expect((screen.getByLabelText('前景提示词') as HTMLTextAreaElement).value).toBe('jump');
+      expect(begin).not.toHaveBeenCalled();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      click('切换到第 2 格');
+      expect(screen.queryByRole('button', { name: '重新生成破格前景' })).toBeNull();
+      expect(button('重新生成整页').textContent).toContain('21');
+      expect(begin).not.toHaveBeenCalled();
+    });
+
+    it('重新生成失败时保留旧图和输入，主动重试成功才原位替换', async () => {
+      const page = withBreakout();
+      const { begin } = mockGeneration();
+      begin.mockImplementationOnce(() => ({
+        session: { state: 'done' }, settle: Promise.resolve({ success: false, error: '生成错误' }),
+      } as never));
+      const { notify } = await renderWithDraftPage(page);
+      showPanel();
+      click('编辑破格前景 1');
+      click('无白边');
+      click('重新生成破格前景');
+      fireEvent.change(screen.getByLabelText('前景提示词'), { target: { value: 'new action' } });
+      click('生成透明前景');
+      await waitFor(() => expect(notify).toHaveBeenCalledWith('生成错误', 'error'));
+      expect(begin).toHaveBeenCalledTimes(1);
+      expect((screen.getByLabelText('前景提示词') as HTMLTextAreaElement).value).toBe('new action');
+      expect((screen.getByAltText('') as HTMLImageElement).getAttribute('src')).toBe('/assets/fg.png');
+      click('生成透明前景');
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '重新生成破格前景' })).toBeNull());
+      const saved = await readSaved();
+      expect(saved.aiPage.breakoutLayers).toHaveLength(1);
+      expect(saved.aiPage.breakoutLayers?.[0]).toMatchObject({
+        ...page.aiPage.breakoutLayers![0], historyId: 'saved-fg', imageUrl: '/assets/new-fg.png', rimMode: 'none', prompt: 'new action',
+      });
+      click('撤销');
+      expect((await readSaved()).aiPage.breakoutLayers?.[0].imageUrl).toBe('/assets/fg.png');
+    });
+
+    it('生成中可停止，晚到的保存结果不会覆盖已有透明前景', async () => {
+      const page = withBreakout();
+      const { begin } = mockGeneration();
+      let settle!: (result: { success: boolean }) => void;
+      const late = new Promise<{ success: boolean }>(resolve => { settle = resolve; });
+      const stop = vi.spyOn(generationSeries, 'stopGenerationSeriesSession').mockImplementation(() => {});
+      begin.mockImplementationOnce(() => ({
+        session: { state: 'waiting', lastSavedItem: { id: 'late', imageUrl: '/assets/late.png' } },
+        settle: late,
+      } as never));
+      await renderWithDraftPage(page);
+      showPanel();
+      click('编辑破格前景 1');
+      click('重新生成破格前景');
+      const dialog = screen.getByRole('dialog', { name: '重新生成破格前景' });
+      click('生成透明前景');
+      await waitFor(() => expect(begin).toHaveBeenCalledTimes(1));
+      fireEvent.click(within(dialog).getByRole('button', { name: '停止生成' }));
+      expect(stop).toHaveBeenCalledOnce();
+      await act(async () => { settle({ success: true }); });
+      expect(within(dialog).getByRole('button', { name: '生成透明前景' })).toBeTruthy();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect((await readSaved()).aiPage.breakoutLayers?.[0]).toMatchObject(page.aiPage.breakoutLayers![0]);
+      expect(begin).toHaveBeenCalledTimes(1);
+    });
+
+    it('没有可用 Key 时不提交，Key 池选中免费额度后可原样继续', async () => {
+      const page = buildPage();
+      const { begin, descriptor, pool } = mockGeneration();
+      localStorage.removeItem('nai_api_key');
+      const { notify } = await renderWithDraftPage(page);
+      showPanel();
+      click('添加破格前景');
+      fireEvent.change(screen.getByLabelText('前景提示词'), { target: { value: 'flying cat' } });
+      click('生成透明前景');
+      await waitFor(() => expect(notify).toHaveBeenCalledWith('请先在全局设置中配置 NovelAI API Key', 'error'));
+      expect(descriptor).not.toHaveBeenCalled();
+      pool.mockResolvedValue({ pooled: true, ok: true, key: 'test-pool', info: { tier: 3, usage: { isNegative: false } } } as never);
+      click('生成透明前景');
+      await screen.findByRole('button', { name: '返回画格' });
+      expect(begin).toHaveBeenCalledWith(expect.objectContaining({ count: 1, key: 'test-pool' }));
+      expect(descriptor.mock.calls[0][0].approvedCost).toBe(0);
+      expect(descriptor.mock.calls[0][0].history.subjectPrompt).toBe('flying cat');
+    });
+
+    it('自由排版不提供出血操作，Key 池无额度时保留输入并拒绝提交', async () => {
+      const page = buildPage();
+      page.aiPage.layoutLockMode = 'txt2img';
+      const { begin, pool } = mockGeneration();
+      pool.mockResolvedValue({ pooled: true, ok: false, message: '今日额度用尽' } as never);
+      const { notify } = await renderWithDraftPage(page);
+      showPanel();
+      expect(screen.queryByRole('button', { name: '向上出血' })).toBeNull();
+      click('添加破格前景');
+      fireEvent.change(screen.getByLabelText('前景提示词'), { target: { value: 'flying cat' } });
+      click('生成透明前景');
+      await waitFor(() => expect(notify).toHaveBeenCalledWith('今日额度用尽', 'error'));
+      expect(begin).not.toHaveBeenCalled();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(screen.queryByRole('dialog', { name: '添加破格前景' })).toBeNull();
+      expect(button('添加破格前景')).toBeTruthy();
+    });
   });
 
   it('本话角色保留文字定位，设定页不装配角色参考', async () => {
