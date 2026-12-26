@@ -2,6 +2,9 @@ import React, { useEffect, useRef } from 'react';
 import { resolveComicFont, seededUnit } from '../../services/comic/comicArtwork';
 import type { ComicBlendMode, ComicStickerItem, ComicStroke } from '../../services/comic/comicTypes';
 
+/** 工坊动态主题强调色：由 <html> 上的 --nai-accent 注入，SVG 中配合原生 opacity 使用。 */
+export const COMIC_ACCENT_COLOR = 'var(--nai-accent, var(--color-indigo-500, #6366f1))';
+
 export const blendModeToCss = (mode: ComicBlendMode): React.CSSProperties['mixBlendMode'] =>
   mode === 'normal' ? 'normal' : mode;
 

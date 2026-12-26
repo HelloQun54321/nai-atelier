@@ -22,7 +22,7 @@ import { resolveEffectiveLayerProps, syncComicLayerStack } from '../../services/
 import type { ComicNewPageOptions, ComicPageDraft } from '../../services/comic/comicTypes';
 import { ImageLightbox } from '../ImageLightbox';
 import { PressRevealSurface } from '../PressRevealSurface';
-import { blendModeToCss, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
+import { blendModeToCss, COMIC_ACCENT_COLOR, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
 
 interface ComicPageStripProps {
   book?: ComicBook;
@@ -84,12 +84,14 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
   );
   const pageImageUrl = page.aiPage?.generatedPageImage?.url || '';
   const hasPageImage = Boolean(pageImageUrl);
+  const isAiFreeLayout = page.aiPage?.layoutLockMode === 'txt2img';
 
   return (
     <svg
       viewBox={`0 0 ${pageW} ${pageH}`}
       className="h-full w-full"
       style={{ backgroundColor: thumbBg }}
+      data-layout-mode={isAiFreeLayout ? 'free' : 'locked'}
       aria-hidden="true"
     >
       <defs>
@@ -150,8 +152,18 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                     key={panel.id}
                     transform={panel.rotation ? `rotate(${panel.rotation} ${bounds.cx} ${bounds.cy})` : undefined}
                   >
-                    <polygon points={pts} fill={hasPageImage ? 'transparent' : (panel.backgroundColor || '#f8fafc')} />
-                    {isMonoThumb && !hasPageImage && !hasImage && (
+                    <polygon
+                      points={pts}
+                      fill={
+                        hasPageImage
+                          ? 'transparent'
+                          : (isAiFreeLayout
+                            ? (panel.inset ? PANEL_INSET_COLOR : COMIC_ACCENT_COLOR)
+                            : (panel.backgroundColor || '#f8fafc'))
+                      }
+                      fillOpacity={!hasPageImage && isAiFreeLayout ? (isFlashbackThumb ? 0.15 : 0.06) : undefined}
+                    />
+                    {isMonoThumb && !hasPageImage && !hasImage && !isAiFreeLayout && (
                       <polygon
                         points={pts}
                         fill={`url(#${halftoneId})`}
@@ -171,7 +183,18 @@ export const ComicPageThumbVisual: React.FC<{ page: ComicPageDraft }> = memo(({ 
                         />
                       </g>
                     )}
-                    {!hasPageImage && (isInsetOutline || panel.borderWidth > 0) && (
+                    {!hasPageImage && isAiFreeLayout && (
+                      <polygon
+                        points={pts}
+                        fill="none"
+                        stroke={panel.inset ? PANEL_INSET_COLOR : COMIC_ACCENT_COLOR}
+                        strokeOpacity={isFlashbackThumb ? 0.85 : 0.72}
+                        strokeWidth={Math.max(4, Math.round(pageW * 0.006))}
+                        strokeDasharray={`${Math.max(16, Math.round(pageW * 0.022))} ${Math.max(11, Math.round(pageW * 0.015))}`}
+                        strokeLinejoin="miter"
+                      />
+                    )}
+                    {!hasPageImage && !isAiFreeLayout && (isInsetOutline || panel.borderWidth > 0) && (
                       <polygon
                         points={pts}
                         fill="none"

@@ -55,7 +55,7 @@ import type {
   ComicStroke,
   ComicTool,
 } from '../../services/comic/comicTypes';
-import { blendModeToCss, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
+import { blendModeToCss, COMIC_ACCENT_COLOR, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
 import { ComicBubbleFloatingBar } from './ComicCanvasFloatingToolbars';
 import { ComicCanvasContextMenu } from './ComicCanvasContextMenu';
 import { ANCHOR_META, getComicAnchorCanvasCaption } from './ComicInspectorShared';
@@ -834,8 +834,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     // 始终读取 ref 中的最新手势：pointerdown 的 setDrag 同步写入 ref，避免异步 state 闭包吞掉早期 move
     const drag = activeDragRef.current;
 
-    // AI 自由排版成图态：记录悬停画格，仅悬停单格时轻描高亮格框
-    if (!drag && activeTool === 'select' && isAiFreeLayout && hasPageImage && panelsLayerProps.visible) {
+    // AI 自由排版：记录悬停画格，生图前与成图后都以轻描虚线反馈当前参考分区
+    if (!drag && activeTool === 'select' && isAiFreeLayout && panelsLayerProps.visible) {
       let nextHoveredId: string | null = null;
       for (let i = sortedPanels.length - 1; i >= 0; i--) {
         if (hitTestPanel(pt, sortedPanels[i], pageW, pageH)) {
@@ -1542,7 +1542,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
                 if (layerNode.kind === 'panels') {
                   return (
-                    <g key={layerNode.id} style={layerStyle}>
+                    <g key={layerNode.id} style={layerStyle} data-layout-mode={isAiFreeLayout ? 'free' : 'locked'}>
                       {hasPageImage && (
                         <image
                           href={displayPageImageUrl}
@@ -1577,9 +1577,24 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                           >
                             <polygon
                               points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
-                              fill={hasPageImage ? 'transparent' : (panel.backgroundColor || '#f8fafc')}
+                              fill={
+                                hasPageImage
+                                  ? 'transparent'
+                                  : (isAiFreeLayout && !previewUrl
+                                    ? (panel.inset ? '#d97706' : COMIC_ACCENT_COLOR)
+                                    : (panel.backgroundColor || '#f8fafc'))
+                              }
+                              fillOpacity={
+                                isAiFreeLayout && !hasPageImage && !previewUrl
+                                  ? (isSelected
+                                    ? (isDarkPageBase ? 0.14 : 0.08)
+                                    : (hoveredPanelId === panel.id
+                                      ? (isDarkPageBase ? 0.10 : 0.055)
+                                      : (isDarkPageBase ? 0.07 : 0.03)))
+                                  : undefined
+                              }
                             />
-                            {isMonochrome && !hasPageImage && !previewUrl && (
+                            {isMonochrome && !hasPageImage && !previewUrl && !isAiFreeLayout && (
                               <polygon
                                 points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
                                 fill="url(#comic-halftone-dots)"
@@ -1602,9 +1617,10 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             )}
                             {(() => {
                               const isBorderlessUnfilled = panel.borderWidth === 0 && !isSelected && !isSliceTarget && (!panel.image?.url || panel.inset);
-                              const pageImageHelperStroke = panel.borderWidth <= 0 ? 'rgba(99,102,241,0.10)' : 'rgba(99,102,241,0.22)';
+                              const pageImageHelperOpacity = panel.borderWidth <= 0 ? 0.10 : 0.22;
                               const isHovered = hoveredPanelId === panel.id;
                               let stroke: string;
+                              let strokeOpacity: number | undefined;
                               let strokeWidth: number;
                               let strokeDasharray: string | undefined;
                               let vectorEffect: 'non-scaling-stroke' | undefined;
@@ -1615,21 +1631,24 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                 vectorEffect = 'non-scaling-stroke';
                               } else if (hasPageImage) {
                                 if (isAiFreeLayout) {
-                                  // 自由排版成图态：非选中/非悬停格隐藏格框，仅编辑单格时轻描高亮
-                                  stroke = isHovered && !isSelected ? 'rgba(99,102,241,0.38)' : 'none';
-                                  strokeWidth = 1.25;
+                                  // 自由排版成图态：非选中/非悬停格隐藏格框，悬停未选中时轻描参考虚线
+                                  stroke = isHovered && !isSelected ? (panel.inset ? '#d97706' : COMIC_ACCENT_COLOR) : 'none';
+                                  strokeOpacity = isHovered && !isSelected ? 0.55 : undefined;
+                                  strokeWidth = 1.5;
                                   strokeDasharray = isHovered && !isSelected ? '6 4' : undefined;
                                 } else {
-                                  stroke = isSelected ? 'none' : pageImageHelperStroke;
+                                  stroke = isSelected ? 'none' : COMIC_ACCENT_COLOR;
+                                  strokeOpacity = isSelected ? undefined : pageImageHelperOpacity;
                                   strokeWidth = 1.5;
                                   strokeDasharray = isSelected ? undefined : '6 4';
                                 }
                                 vectorEffect = 'non-scaling-stroke';
                               } else if (isAiFreeLayout) {
-                                // 自由排版生图前：柔和虚线参考框替代粗实黑框，明确不硬锁排版
-                                stroke = 'rgba(99,102,241,0.24)';
-                                strokeWidth = 1;
-                                strokeDasharray = '6 5';
+                                // 自由排版生图前：清晰参考虚线分区替代实体黑框，选中态交由外层高亮虚线单独绘制避免重叠
+                                stroke = isSelected ? 'none' : (panel.inset ? '#d97706' : COMIC_ACCENT_COLOR);
+                                strokeOpacity = isSelected ? undefined : isHovered ? 0.8 : (isDarkPageBase ? 0.72 : 0.56);
+                                strokeWidth = 1.5;
+                                strokeDasharray = isSelected ? undefined : '7 5';
                                 vectorEffect = 'non-scaling-stroke';
                               } else {
                                 stroke = panel.inset ? '#d97706' : isBorderlessUnfilled ? '#94a3b8' : (panel.borderColor || '#111827');
@@ -1642,6 +1661,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                     points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
                                     fill={isSliceTarget ? 'rgba(239,68,68,0.08)' : 'none'}
                                     stroke={stroke}
+                                    strokeOpacity={strokeOpacity}
                                     strokeWidth={strokeWidth}
                                     vectorEffect={vectorEffect}
                                     strokeDasharray={strokeDasharray}
@@ -1651,8 +1671,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                                     <polygon
                                       points={panel.points.map(p => `${p.x * pageW},${p.y * pageH}`).join(' ')}
                                       fill="none"
-                                      stroke={panel.inset ? '#d97706' : 'var(--color-indigo-500, #6366f1)'}
-                                      strokeWidth={hasPageImage ? 2 : 1.5}
+                                      stroke={panel.inset ? '#d97706' : COMIC_ACCENT_COLOR}
+                                      strokeWidth={isAiFreeLayout ? 2 : (hasPageImage ? 2 : 1.5)}
+                                      strokeDasharray={isAiFreeLayout ? '8 5' : undefined}
                                       vectorEffect="non-scaling-stroke"
                                       strokeLinejoin="miter"
                                     />
@@ -1662,14 +1683,14 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                             })()}
                             {isGeneratingThis && (
                               <g clipPath={`url(#comic-clip-${panel.id})`}>
-                                <rect x={bounds.minX} y={bounds.minY} width={bounds.width} height={bounds.height} fill="rgba(79,70,229,0.12)" />
+                                <rect x={bounds.minX} y={bounds.minY} width={bounds.width} height={bounds.height} fill={COMIC_ACCENT_COLOR} fillOpacity={0.12} />
                               </g>
                             )}
                           </g>
                         );
                       })}
                       {generatingPage && !livePagePreviewImage && (
-                        <rect x={0} y={0} width={pageW} height={pageH} fill="rgba(79,70,229,0.10)" pointerEvents="none" />
+                        <rect x={0} y={0} width={pageW} height={pageH} fill={COMIC_ACCENT_COLOR} fillOpacity={0.1} pointerEvents="none" />
                       )}
                       {/* 格号角标并入 SVG 分镜层：随 zIndex 叠放正确，且位于后续手绘/气泡/文字层之下不压台词 */}
                       {showPanelBadges && sortedPanels.map(panel => {
@@ -1696,14 +1717,22 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               width={badgeWidth}
                               height={badgeHeight}
                               rx={6 * invZ}
-                              strokeWidth={isSelected ? 0 : invZ}
-                              className={
-                                isSelected
-                                  ? 'fill-indigo-600'
-                                  : isMonochrome
-                                    ? 'fill-gray-100 stroke-gray-300 dark:fill-gray-800/90 dark:stroke-gray-600'
-                                    : 'fill-white/90 stroke-gray-200 dark:fill-gray-900/90 dark:stroke-gray-700'
-                              }
+                              strokeWidth={isAiFreeLayout ? invZ : (isSelected ? 0 : invZ)}
+                              {...(isAiFreeLayout
+                                ? {
+                                    fill: panel.inset ? '#d97706' : COMIC_ACCENT_COLOR,
+                                    fillOpacity: isSelected ? 0.9 : (isDarkPageBase ? 0.22 : 0.12),
+                                    stroke: panel.inset ? '#d97706' : COMIC_ACCENT_COLOR,
+                                    strokeOpacity: isSelected ? undefined : (isDarkPageBase ? 0.65 : 0.45),
+                                    strokeDasharray: `${3.5 * invZ} ${2.5 * invZ}`,
+                                  }
+                                : {
+                                    className: isSelected
+                                      ? 'fill-indigo-600'
+                                      : isMonochrome
+                                        ? 'fill-gray-100 stroke-gray-300 dark:fill-gray-800/90 dark:stroke-gray-600'
+                                        : 'fill-white/90 stroke-gray-200 dark:fill-gray-900/90 dark:stroke-gray-700',
+                                  })}
                             />
                             <text
                               x={x + badgeWidth / 2}
@@ -1712,13 +1741,23 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               dominantBaseline="central"
                               fontSize={10.5 * invZ}
                               fontWeight={700}
-                              className={
-                                isSelected
-                                  ? 'fill-white'
-                                  : isMonochrome
-                                    ? 'fill-gray-700 dark:fill-gray-200'
-                                    : 'fill-gray-500 dark:fill-gray-400'
-                              }
+                              {...(isAiFreeLayout
+                                ? {
+                                    fill: isSelected
+                                      ? (panel.inset ? '#ffffff' : 'var(--nai-on-accent, #ffffff)')
+                                      : panel.inset
+                                        ? (isDarkPageBase ? '#fbbf24' : '#b45309')
+                                        : (isDarkPageBase
+                                          ? 'var(--color-indigo-300, #a5b4fc)'
+                                          : 'var(--color-indigo-700, var(--nai-accent, #4338ca))'),
+                                  }
+                                : {
+                                    className: isSelected
+                                      ? 'fill-white'
+                                      : isMonochrome
+                                        ? 'fill-gray-700 dark:fill-gray-200'
+                                        : 'fill-gray-500 dark:fill-gray-400',
+                                  })}
                             >
                               {label}
                             </text>
@@ -2391,7 +2430,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                 {sortedPanels.map(panel => {
                   const isGeneratingThis = generatingPanelId === panel.id;
                   const hasImage = hasPageImage || Boolean((isGeneratingThis && livePreviewImage) || panel.image?.url);
-                  if (hasImage || isGeneratingThis) return null;
+                  // 自由排版参考分区不显示「等待填图」占位图标，避免误解为需要逐格硬填
+                  if (hasImage || isGeneratingThis || isAiFreeLayout) return null;
                   const effPoly = getEffectiveManualPoly(panel);
                   const bounds = getPanelBoundingBox(effPoly, 1, 1);
                   return (
@@ -2690,6 +2730,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
           contextMenu={contextMenu}
           selectedPanel={selectedPanel}
           dialogueMode={draft.dialogueMode}
+          isAiFreeLayout={isAiFreeLayout}
           canUndo={canUndo}
           canRedo={canRedo}
           onClose={() => setContextMenu(null)}

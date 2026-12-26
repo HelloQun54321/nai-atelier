@@ -150,4 +150,48 @@ describe('ComicPageThumbVisual 整页缩略图', () => {
     expect(baseBorder!.compareDocumentPosition(insetBorder!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('AI 自由排版缩略图把所有分镜格画成参考虚线框，即使 borderWidth 为 0 并跳过黑白网点', () => {
+    const page = makeManualPage();
+    page.colorMode = 'monochrome';
+    page.aiPage = { ...page.aiPage!, layoutLockMode: 'txt2img' };
+    page.panels = page.panels.map((panel, index) => ({
+      ...panel,
+      id: `panel-free-${index}`,
+      borderWidth: 0,
+      inset: index === 1,
+    }));
+    const { container } = render(<ComicPageThumbVisual page={page} />);
+    const svg = container.querySelector('svg')!;
+    expect(svg.getAttribute('data-layout-mode')).toBe('free');
+    // 自由排版下即使 borderWidth 为 0 也渲染参考虚线框：普通格用主题强调色、叠框格用琥珀色
+    const dashedPolygons = [...svg.querySelectorAll('polygon[stroke-dasharray]')];
+    expect(dashedPolygons).toHaveLength(2);
+    const accentOutline = dashedPolygons.find(p => p.getAttribute('stroke') === 'var(--nai-accent, var(--color-indigo-500, #6366f1))');
+    const insetOutline = dashedPolygons.find(p => p.getAttribute('stroke') === '#d97706');
+    expect(accentOutline).toBeTruthy();
+    expect(insetOutline).toBeTruthy();
+    expect(accentOutline!.getAttribute('stroke-opacity')).toBe('0.72');
+    expect(insetOutline!.getAttribute('stroke-opacity')).toBe('0.72');
+    expect(accentOutline!.getAttribute('stroke-dasharray')).toBe(`${Math.max(16, Math.round(page.width * 0.022))} ${Math.max(11, Math.round(page.width * 0.015))}`);
+    // 轻透参考填充
+    expect(svg.querySelector('polygon[fill="var(--nai-accent, var(--color-indigo-500, #6366f1))"][fill-opacity="0.06"]')).toBeTruthy();
+    expect(svg.querySelector('polygon[fill="#d97706"][fill-opacity="0.06"]')).toBeTruthy();
+    // 自由排版参考分区跳过黑白网点叠加
+    expect(svg.querySelector('[data-halftone-thumb="panel"]')).toBeNull();
+  });
+
+  it('按框线模式缩略图维持既有实线边框，不显示自由排版虚线且跳过 borderWidth 为 0 的格', () => {
+    const page = makeManualPage();
+    page.panels = [
+      { ...page.panels[0], id: 'panel-locked-border', borderWidth: 3, borderColor: '#111827', inset: false },
+      { ...page.panels[1], id: 'panel-locked-zero', borderWidth: 0, borderColor: '#123456', inset: false },
+    ];
+    const { container } = render(<ComicPageThumbVisual page={page} />);
+    const svg = container.querySelector('svg')!;
+    expect(svg.getAttribute('data-layout-mode')).toBe('locked');
+    expect(svg.querySelector('polygon[stroke="#111827"]')).toBeTruthy();
+    expect(svg.querySelector('polygon[stroke="#123456"]')).toBeNull();
+    expect(svg.querySelector('polygon[stroke-dasharray]')).toBeNull();
+  });
+
 });

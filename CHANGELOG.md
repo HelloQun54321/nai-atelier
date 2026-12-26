@@ -1,3 +1,8 @@
+## 2026-12-26
+- v1.289.137 漫画「AI 自由排版」模式强化主题强调色参考分区视觉反馈与框线控件联动（`components/comic/ComicCanvasArtwork.tsx`、`ComicCanvas.tsx`、`ComicPageStrip.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicCanvasContextMenu.tsx`、`docs/PRODUCT_DECISIONS.md`）：
+  - **画布与缩略图参考分区化**：开启「AI 自由排版」且未出图时，主画布与全部页缩略图（左侧页栏、顶栏页切换、书架卡片）同步改为随 `--nai-accent` 主题强调色联动的轻透参考填充与清晰虚线框（选中态同步保持虚线高亮、悬停实时提亮），隐藏格心「等待填图」占位图标与单格黑白网点，格号徽章弱化为虚线轻量区号牌；成图后维持非选中隐藏，避免与 AI 自画分镜线重叠。
+  - **隐藏仅硬锁框生效的控件**：自由排版下，右侧分镜单格 `⋮` 菜单隐藏「无边框 / 边框粗细 / 边框色 / 底色」，画布右键菜单同步隐藏「无边框」，保留叠框、定位点、画面词、旋转与单格重绘等有效操作。
+
 ## 2026-12-25
 - v1.289.136 漫画工坊全链路实测回归修复与体验打磨（`services/comic/comicLayoutTemplateRenderer.ts`、`comicPageEngine.ts`、`comicPromptShared.ts`、`comicInpaintEngine.ts`、`comicPromptBuilder.ts`、`comicBookshelfService.ts`、`comicStorage.ts`、`comicBubbleCleaner.ts`、`components/comic/ComicCanvas.tsx`、`ComicStudio.tsx`、`ComicBookshelfModal.tsx`、`ComicBookSpecModal.tsx`、`ComicInsertPageModal.tsx`、`ComicPageStrip.tsx`、`ComicInspector.tsx`、`ComicInspectorStyleTab.tsx`、`ComicInspectorManualPanelTab.tsx`、`ComicInspectorShared.tsx`、`components/ToolbarPopover.tsx`、`components/themeDetails.css`、`components/PromptLibraryUnifiedNavigation.tsx`、`locales/messages.json`）：
   - **Variant C+ 消除双层黑框 & 双区拼合精度修正**：默认 14px 格缝遵循「接缝零露白铁律」（`maskExpandPx=2`、`covThreshold=0.30`）并在 1/8 量化后对落入有框画格内沿的 `mask=0` 像素加硬黑封边，配合 trim 阶段按格清边与外缘护城河擦除，彻底消除矩形/斜切/叠框内侧的双重平行黑框；双区拼合改用原区比例 clip 裁缝，消除接缝错位与无格缝白带。

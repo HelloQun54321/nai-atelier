@@ -1526,6 +1526,35 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(screen.queryByRole('toolbar', { name: '工具选项' })).toBeNull();
   });
 
+  it('AI 自由排版下分镜格菜单与画布右键菜单隐藏只对硬锁框生效的边框与底色项', async () => {
+    const page = createInitialComicDraft();
+    page.aiPage = { ...page.aiPage!, layoutLockMode: 'txt2img' };
+    await renderWithDraftPage(page, 'book-free-panel-menu');
+
+    fireEvent.click(screen.getByRole('tab', { name: /^分镜/ }));
+    fireEvent.click(screen.getByRole('button', { name: '切换到第 1 格' }));
+    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
+    expect(screen.getByRole('slider', { name: '画格旋转角度' })).toBeTruthy();
+    expect(screen.queryByRole('slider', { name: '画格边框粗细' })).toBeNull();
+    expect(screen.queryByLabelText('画格边框颜色')).toBeNull();
+    expect(screen.queryByLabelText('画格背景底色')).toBeNull();
+    expect(screen.queryByRole('button', { name: '无边框' })).toBeNull();
+    // 自由排版仍生效的叠框、图层置顶/置底与删除保留
+    expect(screen.getByRole('button', { name: '叠框' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '图层置顶' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '图层置底' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '删除' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '分镜格更多操作' }));
+
+    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
+    fireEvent.contextMenu(stage, { clientX: 8, clientY: 8 });
+    const menu = screen.getByRole('menu', { name: '画布快捷菜单' });
+    expect(within(menu).queryByRole('menuitem', { name: '无边框' })).toBeNull();
+    expect(within(menu).getByRole('menuitem', { name: '叠框' })).toBeTruthy();
+    expect(within(menu).getByRole('menuitem', { name: '删除分镜格' })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '适应屏幕' }));
+  });
+
   it('syncs live margin, gutter, and reading direction from the layout popover to the active page and book spec', () => {
     renderStudio();
 

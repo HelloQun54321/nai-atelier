@@ -8,6 +8,7 @@ export const ComicCanvasContextMenu: React.FC<{
   contextMenu: { x: number; y: number };
   selectedPanel?: ComicPanel;
   dialogueMode?: ComicDialogueMode;
+  isAiFreeLayout?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
   onClose: () => void;
@@ -27,6 +28,7 @@ export const ComicCanvasContextMenu: React.FC<{
   contextMenu,
   selectedPanel,
   dialogueMode,
+  isAiFreeLayout,
   canUndo,
   canRedo,
   onClose,
@@ -101,7 +103,7 @@ export const ComicCanvasContextMenu: React.FC<{
             <span>{selectedPanel.inset ? t('取消叠框') : t('叠框')}</span>
           </button>
         )}
-        {onTogglePanelBorderless && (
+        {onTogglePanelBorderless && !isAiFreeLayout && (
           <button
             type="button"
             role="menuitem"

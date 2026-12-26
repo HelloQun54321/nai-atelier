@@ -133,6 +133,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
     draft,
     resolveComicReferenceCapabilities(draft.v5Model, runtime),
   );
+  const isAiFreeLayout = draft.aiPage?.layoutLockMode === 'txt2img';
 
   useEffect(() => {
     if (selection?.kind === 'panel-anchor' && activePanelId && selection.panelId === activePanelId) {
@@ -808,7 +809,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
               <span>{activePanel.inset ? t('取消叠框') : t('叠框')}</span>
             </button>
           )}
-          {onTogglePanelBorderless && (
+          {onTogglePanelBorderless && !isAiFreeLayout && (
             <button
               type="button"
               className={TOOLBAR_MENU_CLASS}
@@ -840,7 +841,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
           )}
           <div className="my-1 border-t border-gray-200/80 px-2 pt-2 pb-1 dark:border-gray-800">
             <div className="mb-1.5 text-micro font-semibold text-gray-400">{t('画格样式')}</div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className={isAiFreeLayout ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-2 gap-3'}>
               <label className="block min-w-0 space-y-1">
                 <span className={`flex items-center justify-between gap-1 ${COMIC_FIELD_LABEL_CLASS}`}>
                   <span className="truncate">{t('旋转')}</span>
@@ -860,47 +861,51 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   className="block w-full min-w-0 accent-[var(--nai-accent)]"
                 />
               </label>
-              <label className="block min-w-0 space-y-1">
-                <span className={`flex items-center justify-between gap-1 ${COMIC_FIELD_LABEL_CLASS}`}>
-                  <span className="truncate">{t('边框')}</span>
-                  <span className="flex-none font-mono tabular-nums">{activePanel.borderWidth}px</span>
-                </span>
-                <input
-                  type="range"
-                  aria-label={t('画格边框粗细')}
-                  min={0}
-                  max={12}
-                  value={activePanel.borderWidth}
-                  onPointerDown={() => onBeginPanelSliderEdit?.()}
-                  onFocus={() => onBeginPanelSliderEdit?.()}
-                  onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderWidth: Number(e.target.value) }), false)}
-                  onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
-                  onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
-                  className="block w-full min-w-0 accent-[var(--nai-accent)]"
-                />
-              </label>
-              <label className="flex items-center justify-between gap-1.5">
-                <span className={COMIC_FIELD_LABEL_CLASS}>{t('边框色')}</span>
-                <input
-                  type="color"
-                  data-swatch="true"
-                  aria-label={t('画格边框颜色')}
-                  value={activePanel.borderColor || '#111827'}
-                  onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderColor: e.target.value }), true)}
-                  className={`h-6 w-8 cursor-pointer rounded-md bg-transparent ${COMIC_SWATCH_SURFACE_CLASS}`}
-                />
-              </label>
-              <label className="flex items-center justify-between gap-1.5">
-                <span className={COMIC_FIELD_LABEL_CLASS}>{t('底色')}</span>
-                <input
-                  type="color"
-                  data-swatch="true"
-                  aria-label={t('画格背景底色')}
-                  value={activePanel.backgroundColor || '#f8fafc'}
-                  onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, backgroundColor: e.target.value }), true)}
-                  className={`h-6 w-8 cursor-pointer rounded-md bg-transparent ${COMIC_SWATCH_SURFACE_CLASS}`}
-                />
-              </label>
+              {!isAiFreeLayout && (
+                <>
+                  <label className="block min-w-0 space-y-1">
+                    <span className={`flex items-center justify-between gap-1 ${COMIC_FIELD_LABEL_CLASS}`}>
+                      <span className="truncate">{t('边框')}</span>
+                      <span className="flex-none font-mono tabular-nums">{activePanel.borderWidth}px</span>
+                    </span>
+                    <input
+                      type="range"
+                      aria-label={t('画格边框粗细')}
+                      min={0}
+                      max={12}
+                      value={activePanel.borderWidth}
+                      onPointerDown={() => onBeginPanelSliderEdit?.()}
+                      onFocus={() => onBeginPanelSliderEdit?.()}
+                      onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderWidth: Number(e.target.value) }), false)}
+                      onPointerUp={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
+                      onBlur={() => (onCommitPanelSliderEdit ? onCommitPanelSliderEdit(activePanel.id) : onUpdatePanel(activePanel.id, p => p, true))}
+                      className="block w-full min-w-0 accent-[var(--nai-accent)]"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1.5">
+                    <span className={COMIC_FIELD_LABEL_CLASS}>{t('边框色')}</span>
+                    <input
+                      type="color"
+                      data-swatch="true"
+                      aria-label={t('画格边框颜色')}
+                      value={activePanel.borderColor || '#111827'}
+                      onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, borderColor: e.target.value }), true)}
+                      className={`h-6 w-8 cursor-pointer rounded-md bg-transparent ${COMIC_SWATCH_SURFACE_CLASS}`}
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-1.5">
+                    <span className={COMIC_FIELD_LABEL_CLASS}>{t('底色')}</span>
+                    <input
+                      type="color"
+                      data-swatch="true"
+                      aria-label={t('画格背景底色')}
+                      value={activePanel.backgroundColor || '#f8fafc'}
+                      onChange={e => onUpdatePanel(activePanel.id, p => ({ ...p, backgroundColor: e.target.value }), true)}
+                      className={`h-6 w-8 cursor-pointer rounded-md bg-transparent ${COMIC_SWATCH_SURFACE_CLASS}`}
+                    />
+                  </label>
+                </>
+              )}
             </div>
           </div>
           <button
