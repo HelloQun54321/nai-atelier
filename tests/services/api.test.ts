@@ -86,6 +86,8 @@ describe('parseErrorResponse', () => {
     expect(empty.message).toBe('请求失败 (503)');
     const nonString = await parseErrorResponse(jsonResponse(500, { error: 42 }));
     expect(nonString.message).toBe('请求失败 (500)');
+    const nested = await parseErrorResponse(jsonResponse(400, { error: false, message: ['尺寸无效', '超出上限'] }));
+    expect(nested.message).toBe('尺寸无效；超出上限');
   });
 
   it('truncates long non-JSON bodies instead of exposing them whole', async () => {

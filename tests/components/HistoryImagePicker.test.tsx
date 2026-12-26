@@ -6,7 +6,10 @@ import { HistoryImagePicker } from '../../components/HistoryImagePicker';
 
 const mocks = vi.hoisted(() => ({ getPage: vi.fn(), subscribe: vi.fn(() => vi.fn()), fetch: vi.fn() }));
 vi.mock('../../services/localHistory', () => ({ localHistory: { getPage: mocks.getPage, subscribe: mocks.subscribe } }));
-vi.mock('../../components/SmartImage', () => ({ SmartImage: ({ src, alt }: { src: string; alt: string }) => <img src={src} alt={alt} /> }));
+vi.mock('../../components/SmartImage', async original => ({
+  ...await original<typeof import('../../components/SmartImage')>(),
+  SmartImage: ({ src, alt }: { src: string; alt: string }) => <img src={src} alt={alt} />,
+}));
 vi.mock('../../components/ImagePreviewPortal', () => ({ ImagePreviewPortal: ({ children }: { children: React.ReactNode }) => children }));
 
 const deferred = <T,>() => {

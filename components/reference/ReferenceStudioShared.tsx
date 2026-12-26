@@ -18,6 +18,7 @@ import { ImageCardActions } from '../ImageCardActions';
 import { IMAGE_CARD_ACTION_CLASS } from '../ImageShareActions';
 import { BackButton } from '../DesignSystem';
 import { REFERENCE_FOLDER_ALL, REFERENCE_FOLDER_NONE } from '../ReferenceFolderControls';
+import { hasExposedModalOutside, isTopmostModal } from '../useModalA11y';
 import './referenceStudio.css';
 
 export interface ReferenceModeMeta {
@@ -537,6 +538,8 @@ export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = (
   title, imageUrl, onBack, onRename, notify, headerAction, children,
 }) => {
   useLanguage();
+  const inspectorRef = useRef<HTMLDivElement>(null);
+  const cancellingRename = useRef(false);
   const [nameDraft, setNameDraft] = React.useState(title);
   const [renaming, setRenaming] = React.useState(false);
 
@@ -544,8 +547,21 @@ export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = (
     setNameDraft(title);
   }, [title]);
 
+  // 内联详情可嵌入漫画选择器，归档确认等上层弹窗优先消费 Esc。
+  useEffect(() => {
+    const back = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
+      const owner = inspectorRef.current?.closest<HTMLElement>('[aria-modal="true"]');
+      if (owner ? !isTopmostModal(owner) : hasExposedModalOutside(inspectorRef.current)) return;
+      event.preventDefault();
+      onBack();
+    };
+    window.addEventListener('keydown', back);
+    return () => window.removeEventListener('keydown', back);
+  }, [onBack]);
+
   const commitRename = async () => {
-    if (!onRename || renaming) return;
+    if (cancellingRename.current || !onRename || renaming) return;
     const trimmed = nameDraft.trim();
     if (!trimmed) { setNameDraft(title); return; }
     if (trimmed === title) return;
@@ -561,7 +577,7 @@ export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = (
   };
 
   return (
-    <div className="ref-inspector-enter flex flex-col gap-3.5">
+    <div ref={inspectorRef} className="ref-inspector-enter flex flex-col gap-3.5">
       <div className="flex items-center justify-between gap-2 border-b border-gray-200/80 pb-2.5 dark:border-gray-800">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <BackButton onClick={onBack} className="mobile-touch shrink-0" />
@@ -575,8 +591,17 @@ export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = (
                 onChange={event => setNameDraft(event.target.value)}
                 onBlur={() => void commitRename()}
                 onKeyDown={event => {
+                  if (event.nativeEvent.isComposing) return;
                   if (event.key === 'Enter') event.currentTarget.blur();
-                  if (event.key === 'Escape') { event.stopPropagation(); setNameDraft(title); event.currentTarget.blur(); }
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    // blur 会同步触发保存，此时 React 还没把输入框还原到原名。
+                    cancellingRename.current = true;
+                    setNameDraft(title);
+                    event.currentTarget.blur();
+                    cancellingRename.current = false;
+                  }
                 }}
                 className="h-8 w-full min-w-0 truncate rounded-lg border border-transparent bg-transparent pl-2 pr-7 text-sm font-bold text-gray-900 outline-none transition-colors hover:border-gray-200/90 hover:bg-white/75 focus:border-indigo-500 focus:bg-white dark:text-white dark:hover:border-gray-700 dark:hover:bg-gray-900/70 dark:focus:bg-gray-900"
               />
@@ -594,6 +619,7 @@ export const ReferenceInspectorShell: React.FC<ReferenceInspectorShellProps> = (
           {imageUrl ? (
             <ViewableImage
               src={imageUrl}
+              previewZIndex={2100}
               alt={title}
               filename={`${title}.png`}
               notify={notify}

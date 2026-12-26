@@ -15,8 +15,7 @@ vi.mock('../../services/styleRollApi', () => ({ loadRollPresets: vi.fn(), saveRo
 vi.mock('../../services/naiRuntime', async original => ({ ...await original<typeof import('../../services/naiRuntime')>(), useNaiRuntime: () => DEFAULT_NAI_RUNTIME }));
 vi.mock('../../components/ChainEditorParams', () => ({ ChainEditorParams: (props: any) => { mocks.params = props; return null; } }));
 
-/** Roll 的角色栏与实验室普通模式共用多角色编辑器：正文用 placeholder 定位，数据落在 template.characters。 */
-const roleFields = (placeholder = '角色提示词') => screen.queryAllByPlaceholderText(placeholder) as HTMLTextAreaElement[];
+const roleFields = (label = '角色提示词') => screen.queryAllByLabelText(label) as HTMLTextAreaElement[];
 const addRole = (prompt: string) => {
   fireEvent.click(screen.getByRole('button', { name: '添加角色' }));
   const fields = roleFields();
@@ -153,7 +152,7 @@ it.each(legacyTemplateCases)('打开旧默认模板不覆盖%s', async (_label, 
   expect(screen.getByRole('combobox', { name: '公共提示词' })).toHaveProperty('value', originalTemplate.prompt);
   if (templateCharacters.length) {
     expect(roleFields()[0]).toHaveProperty('value', 'structured role');
-    expect(roleFields('选填')[0]).toHaveProperty('value', 'bad role');
+    expect(roleFields('角色负面提示词')[0]).toHaveProperty('value', 'bad role');
   } else if (characterPrompt) {
     expect(roleFields()[0]).toHaveProperty('value', characterPrompt);
   } else {
@@ -229,7 +228,7 @@ it('两套预设完整套用正负词、角色和参数，另存快照不改源�
     choosePreset(preset.id);
     expect(screen.getByRole('combobox', { name: '公共提示词' })).toHaveProperty('value', preset.template.prompt);
     expect(roleFields()[0]).toHaveProperty('value', preset.template.characters![0].prompt);
-    expect(roleFields('选填')[0]).toHaveProperty('value', preset.template.characters![0].negativePrompt);
+    expect(roleFields('角色负面提示词')[0]).toHaveProperty('value', preset.template.characters![0].negativePrompt);
     namePreset(preset.name + ' copy');
     fireEvent.click(screen.getByRole('button', { name: '另存新预设' }));
     await waitFor(() => expect(saveRollPreset).toHaveBeenLastCalledWith(expect.objectContaining({ name: preset.name + ' copy', template: preset.template, revision: 0 })));

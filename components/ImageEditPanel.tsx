@@ -896,7 +896,7 @@ export const ImageEditPanel: React.FC<ImageEditPanelProps> = ({
         await onBaseImageChange(dataUrl, source);
       }
       // 等父层更新草稿后再由底图 effect 加载，避免沿用上一张图的已应用扩展量。
-      if (isCurrent() && extractedMeta) {
+      if (isCurrent() && inheritGenerationData && extractedMeta) {
         notify('已自动解析并带入底图提示词与参数', 'success');
       }
     } catch (error) {

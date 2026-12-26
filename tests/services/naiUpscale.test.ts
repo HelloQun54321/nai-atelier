@@ -54,7 +54,7 @@ it('超过官方 3,145,728 像素上限时提前拒绝', () => {
 it('放大结果走项目统一的导出通道，不用浏览器默认下载', async () => {
   const blob = new Blob(['x']);
   const receipt = await downloadUpscaledImage({ blob, filename: 'a.png', width: 2, height: 2 });
-  expect(saveExportBlob).toHaveBeenCalledWith(blob, 'a.png', undefined);
+  expect(saveExportBlob).toHaveBeenCalledExactlyOnceWith(blob, 'a.png', undefined, expect.objectContaining({ category: 'images-postprocess' }));
   expect(receipt.path).toBe('D:/exports/x.png');
 });
 

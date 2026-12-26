@@ -126,8 +126,11 @@ describe('扩图应用与提交', () => {
 
   it('重新进入时从原图恢复已应用画布，源图尺寸与请求画布分别保留', async () => {
     render(<Harness restored />);
-    await waitFor(() => expect(screen.getByTestId('image')).toHaveProperty('height', 1536));
-    expect(screen.getByTestId('source').textContent).toBe('832×1216');
+    // 画布像素可能先于 React 的尺寸状态恢复，两者都就绪后再验证提交。
+    await waitFor(() => {
+      expect(screen.getByTestId('image')).toHaveProperty('height', 1536);
+      expect(screen.getByTestId('source').textContent).toBe('832×1216');
+    });
     expect(vi.mocked(createOutpaintCanvas).mock.calls[0][1]).toEqual(expansion);
     await waitFor(() => expect((screen.getByRole('button', { name: '生成' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: '生成' }));

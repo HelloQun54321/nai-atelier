@@ -5,6 +5,7 @@ import { t } from '../../services/i18n';
 import { resolveComicFont } from '../../services/comic/comicArtwork';
 import type { ComicFontCatalogState } from '../../services/comic/comicFonts';
 import type { ComicBubbleItem, ComicTextItem } from '../../services/comic/comicTypes';
+import { isTopmostModal, useModalA11y } from '../useModalA11y';
 import { InlineSpinner } from '../DesignSystem';
 import { SETTINGS_INPUT_CLASS } from '../SettingsUI';
 import {
@@ -55,11 +56,12 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
   const installedCount = fontCatalog.fonts.filter(f => f.installed).length + fontCatalog.customFonts.length;
   const modalMode = open !== undefined || onClose !== undefined;
   const modalVisible = modalMode && Boolean(open);
+  const dialogRef = useModalA11y<HTMLDivElement>(modalVisible);
 
   useEffect(() => {
     if (!modalVisible || !onClose) return undefined;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing || !isTopmostModal(dialogRef.current)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (renamingFontId) {
@@ -70,7 +72,7 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
     };
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [modalVisible, onClose, renamingFontId]);
+  }, [dialogRef, modalVisible, onClose, renamingFontId]);
 
   const listContent = (
     <div className="space-y-1.5">
@@ -234,12 +236,13 @@ export const ComicInspectorFontLibrary: React.FC<ComicInspectorFontLibraryProps>
     if (!modalVisible) return null;
     return createPortal(
       <div
-        className="fixed inset-0 z-[2300] flex items-center justify-center bg-black/55 p-3 backdrop-blur-xs sm:p-4"
+        className="fixed inset-0 z-[2100] flex items-center justify-center bg-black/55 p-3 backdrop-blur-xs sm:p-4"
         onMouseDown={e => {
           if (e.target === e.currentTarget) onClose?.();
         }}
       >
         <div
+          ref={dialogRef}
           role="dialog"
           aria-modal="true"
           aria-label={t('字体库')}

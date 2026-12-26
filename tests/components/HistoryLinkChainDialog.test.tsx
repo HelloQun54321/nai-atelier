@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import { setMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
 import React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { HistoryLinkChainDialog } from '../../components/HistoryLinkChainDialog';
 import type { PromptChain } from '../../types';
@@ -10,6 +11,8 @@ vi.mock('../../components/SmartImage', () => ({
   SmartImage: ({ src, alt, className }: { src: string; alt: string; className?: string }) => <img src={src} alt={alt} className={className} />,
 }));
 
+// jsdom 没有可测量的瀑布流视口，使用工坊的平铺图库完成选择。
+beforeEach(() => setMobileImageDisplayPreferences({ layout: 'portrait', columns: 2, desktopColumns: 4 }));
 afterEach(() => cleanup());
 
 const sampleChains: PromptChain[] = [
@@ -77,7 +80,7 @@ const sampleChains: PromptChain[] = [
 ];
 
 describe('HistoryLinkChainDialog', () => {
-  it('只列出非 playground 的风格串，支持按名称与标签搜索并回传所选风格串', () => {
+  it('只列出非 playground 的风格串，支持按名称与标签搜索并回传所选风格串', async () => {
     const onSelect = vi.fn();
     render(
       <HistoryLinkChainDialog
@@ -91,13 +94,13 @@ describe('HistoryLinkChainDialog', () => {
     );
 
     expect(screen.getByRole('dialog', { name: '将 3 张图片添加到风格串' })).toBeTruthy();
-    expect(screen.getByText('赛璐璐日光')).toBeTruthy();
+    const current = await screen.findByRole('button', { name: /赛璐璐日光/ });
     expect(screen.getByText('厚涂夜景')).toBeTruthy();
-    expect(screen.getByText('当前所属')).toBeTruthy();
+    expect(current.getAttribute('aria-pressed')).toBe('true');
     expect(screen.queryByText('自由实验室')).toBeNull();
     expect(screen.queryByText('角色卡不应显示')).toBeNull();
 
-    fireEvent.change(screen.getByLabelText('搜索目标风格串'), { target: { value: 'painterly' } });
+    fireEvent.change(screen.getByLabelText('搜索风格串'), { target: { value: 'painterly' } });
     expect(screen.queryByText('赛璐璐日光')).toBeNull();
     expect(screen.getByText('厚涂夜景')).toBeTruthy();
 

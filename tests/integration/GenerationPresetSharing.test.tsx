@@ -28,9 +28,16 @@ vi.mock('../../services/artistSampleDrafts', async original => ({
 vi.mock('../../services/artistSampleGeneration', async original => ({ ...await original<typeof import('../../services/artistSampleGeneration')>(), beginArtistSampleGeneration: state.generate }));
 vi.mock('../../services/naiRuntime', async original => ({ ...await original<typeof import('../../services/naiRuntime')>(),
   useNaiRuntime: () => DEFAULT_NAI_RUNTIME, getNaiRuntimeConfig: async () => DEFAULT_NAI_RUNTIME }));
-vi.mock('../../components/ConfirmDialog', () => ({ useConfirmDialog: () => async () => true }));
+vi.mock('../../components/ConfirmDialog', async original => ({
+  ...await original<typeof import('../../components/ConfirmDialog')>(),
+  useConfirmDialog: () => async () => true,
+}));
 vi.mock('../../components/ChainEditorParams', () => ({ ChainEditorParams: () => null }));
-vi.mock('../../components/PromptLibraryAccess', () => ({ PromptLibraryWorkspace: ({ children }: any) => children, PromptLibraryRandomButton: () => null }));
+vi.mock('../../components/PromptLibraryAccess', async original => ({
+  ...await original<typeof import('../../components/PromptLibraryAccess')>(),
+  PromptLibraryWorkspace: ({ children }: React.PropsWithChildren) => children,
+  PromptLibraryRandomButton: () => null,
+}));
 vi.mock('../../components/TagAutocompleteTextarea', () => ({ TagAutocompleteTextarea: ({ value, onValueChange, libraryField: _libraryField, showTranslations: _showTranslations, ...props }: any) =>
   <textarea role="combobox" {...props} value={value} onChange={event => onValueChange(event.target.value)} /> }));
 

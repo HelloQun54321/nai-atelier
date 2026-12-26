@@ -160,8 +160,9 @@ describe('图生图输出尺寸与提交副本', () => {
     expect(view.container.querySelector('canvas')).toHaveProperty('width', 1664);
     expect(view.container.querySelector('canvas')).toHaveProperty('height', 2432);
     expect(onCanvasChange).not.toHaveBeenCalled();
-    expect(createImageBitmap).toHaveBeenCalledTimes(1);
     choose('original'); expectSize('1664×2432');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成测试图片' })));
+    expect(onGenerate.mock.calls[2][0]).toMatchObject({ image: 'data:image/png;base64,1664x2432', canvasWidth: 1664, canvasHeight: 2432 });
   });
 
   it('官方免费面积变化即时生效，超接口上限的底图通过输出副本吸附生成', async () => {

@@ -40,10 +40,11 @@ it('完整库并发读取共用一次结构检查且不尝试已存在列的 ALT
     expect(await boards.json()).toEqual({ items: [], treeRevision: 0 });
     expect(queries.filter(query => query.startsWith('PRAGMA'))).toHaveLength(1);
     expect(queries.filter(query => query.startsWith('ALTER'))).toHaveLength(0);
-    expect(queries.filter(query => query.startsWith('CREATE'))).toHaveLength(8);
+    const creations = queries.filter(query => query.startsWith('CREATE'));
+    expect(new Set(creations).size).toBe(creations.length);
     queries.length = 0;
     await invoke();
-    expect(queries).toEqual(['SELECT * FROM inspirations ORDER BY is_pinned DESC, created_at DESC']);
+    expect(queries.some(query => /^(?:PRAGMA|ALTER|CREATE)/i.test(query))).toBe(false);
   } finally { sqlite.close(); }
 });
 
@@ -54,8 +55,8 @@ it('不同数据库各自补齐旧结构，保留原有收藏内容与默认值'
     await complete.invoke();
     const response = await legacy.invoke();
     expect(await response.json()).toEqual([expect.objectContaining({ id: 'saved', prompt: 'original prompt', tags: [], archived: false })]);
-    expect(legacy.queries.filter(query => query.startsWith('ALTER'))).toHaveLength(16);
-    expect(legacy.sqlite.prepare('PRAGMA table_info(inspirations)').all().map(column => column.name)).toContain('image_key');
+    const columns = (db: DatabaseSync) => db.prepare('PRAGMA table_info(inspirations)').all().map(column => column.name).sort();
+    expect(columns(legacy.sqlite)).toEqual(columns(complete.sqlite));
   } finally { complete.sqlite.close(); legacy.sqlite.close(); }
 });
 

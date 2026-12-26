@@ -10,6 +10,10 @@ import { DirectoryNodeDialog } from './DirectoryNodeDialog';
 import { DirectoryTreeChecklist } from './DirectoryTreeChecklist';
 import { CloseButton, ToolbarButton } from './DesignSystem';
 import { useConfirmDialog } from './ConfirmDialog';
+import { ImagePreviewPortal } from './ImagePreviewPortal';
+import { useMobileHistoryLayer } from './MobileUI';
+import { ImageActivityContext } from './SmartImage';
+import { isTopmostModal, useModalA11y } from './useModalA11y';
 
 type Store = ReturnType<typeof useReferenceFolders>;
 type Notify = (message: string, type?: 'success' | 'error') => void;
@@ -33,8 +37,14 @@ export function ReferenceFolderFilter({ store, value, onChange, disabled = false
   </select>;
 }
 
-/** 整理参考目录：新建、改名、删除与调整上级，全部沿用风格串目录的乐观锁保存。 */
-export function ReferenceFolderDialog({ store, open, onClose, notify }: { store: Store; open: boolean; onClose: () => void; notify: Notify }) {
+type FolderDialogProps = { store: Store; onClose: () => void; notify: Notify };
+
+/** 整理目录可从漫画选择器打开，脱离图库的裁剪区域，与新建目录按打开顺序叠放。 */
+export function ReferenceFolderDialog({ open, ...props }: FolderDialogProps & { open: boolean }) {
+  return open ? <ImagePreviewPortal><FolderDialogContent {...props} /></ImagePreviewPortal> : null;
+}
+
+function FolderDialogContent({ store, onClose, notify }: FolderDialogProps) {
   const [editing, setEditing] = useState<ReferenceFolder | 'new' | null>(null);
   const [name, setName] = useState('');
   const [parentId, setParentId] = useState('');
@@ -43,7 +53,22 @@ export function ReferenceFolderDialog({ store, open, onClose, notify }: { store:
   const blocked = busy || !store.ready || Boolean(store.error);
   const tree = useMemo(() => referenceFolderTree(store.state.folders), [store.state.folders]);
 
-  useEffect(() => { if (!open) { setEditing(null); setName(''); setParentId(''); } }, [open]);
+  const active = React.useContext(ImageActivityContext);
+  const dialog = useModalA11y<HTMLDivElement>(active);
+  const requestClose = useMobileHistoryLayer(active, () => {
+    if (busy || !isTopmostModal(dialog.current)) return false;
+    onClose();
+  }, 'reference-folders');
+  useEffect(() => {
+    if (!active) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !isTopmostModal(dialog.current)) return;
+      event.preventDefault();
+      if (!busy) requestClose();
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [active, busy, dialog, requestClose]);
 
   const submit = async () => {
     if (!editing) return;
@@ -62,11 +87,10 @@ export function ReferenceFolderDialog({ store, open, onClose, notify }: { store:
     catch (error: any) { notify(error?.message || t('目录删除失败'), 'error'); }
   };
 
-  if (!open) return null;
   return <>
-    <div className="fixed inset-0 z-[1260] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-label={t('整理参考目录')} className="appearance-panel max-h-[80dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-900">
-        <div className="mb-4 flex items-center justify-between"><h2 className="font-bold">{t('整理参考目录')}</h2><CloseButton disabled={busy} onClick={onClose} /></div>
+    <div hidden={!active} className={active ? 'fixed inset-0 z-[2100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm' : 'hidden'} onMouseDown={event => { if (event.target === event.currentTarget && !busy && isTopmostModal(dialog.current)) requestClose(); }}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('整理参考目录')} className="appearance-panel max-h-[80dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-900">
+        <div className="mb-4 flex items-center justify-between"><h2 className="font-bold">{t('整理参考目录')}</h2><CloseButton disabled={busy} onClick={requestClose} /></div>
         {store.error && <p role="alert" className="mb-3 text-xs text-red-600">{store.error}</p>}
         <div className="space-y-1">{tree.map(node => <div key={node.id} className="flex items-center gap-1 rounded-lg px-2 py-1 hover:bg-gray-50 dark:hover:bg-gray-800" style={{ paddingLeft: `${8 + node.depth * 16}px` }}>
           <span className="min-w-0 flex-1 truncate text-sm">{node.name}</span>

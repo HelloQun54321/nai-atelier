@@ -166,18 +166,6 @@ export const CharacterReferenceManager: React.FC<Props> = ({
     return () => { if (sessionRef.current === session) sessionRef.current++; };
   }, [active]);
 
-  // Esc 仅关闭左半屏内联详情
-  useEffect(() => {
-    if (!active || !detail) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      setDetail(null);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [active, detail]);
-
   const loadSeqRef = useRef(0);
   const load = async () => {
     const seq = ++loadSeqRef.current;

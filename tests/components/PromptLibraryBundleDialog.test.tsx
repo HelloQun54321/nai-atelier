@@ -281,8 +281,6 @@ it('改名或清空目录仍发送固定用途，保存时可校正 Tag', async 
   fireEvent.click(screen.getByRole('button', { name: '生成搭配' }));
   await screen.findByText('已生成 1 条');
   expect(mocks.generate.mock.calls[0][0]).toEqual({ brief: '白裙', purposes: ['appearance', 'clothing', 'pose', 'place', 'atmosphere', 'camera'] });
-  const group = screen.getAllByRole('button', { name: '画面与场景' }).at(-1)!;
-  if (group.getAttribute('aria-expanded') === 'false') fireEvent.click(group);
   fireEvent.click(screen.getAllByRole('button', { name: '镜头与构图' }).at(-1)!);
   fireEvent.click(screen.getByRole('button', { name: '全部保存到提示词库' }));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());

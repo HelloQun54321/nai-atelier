@@ -55,7 +55,7 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
 
   return (
     <div
-      className="ui-backdrop-enter fixed inset-0 z-[2300] flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm"
+      className="ui-backdrop-enter fixed inset-0 z-[2100] flex items-center justify-center bg-black/50 p-3 backdrop-blur-sm"
       onMouseDown={event => { if (event.target === event.currentTarget && !busy) requestClose(); }}
     >
       <div

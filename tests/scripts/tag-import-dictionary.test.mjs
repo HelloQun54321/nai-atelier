@@ -29,6 +29,8 @@ const writeSourceDatabase = file => {
     insert.run('1girl', 0, '一个女孩', 9000);
     insert.run('artist_synthetic', 1, '合成画师', 1200);
     insert.run('hatsune_miku', 4, '初音未来', 7000);
+    insert.run('artist_untranslated', 1, null, 120);
+    insert.run('character_untranslated', 4, null, 200);
     insert.run('low_post_tag', 0, '热度不足', 3);
     insert.run('missing_chinese', 0, null, 500);
   } finally {
@@ -44,14 +46,19 @@ test('手动导入的 tag.sqlite 跳过网络下载，按同一格式生成词�
     const result = await runGenerator({ NAI_TAG_LOCAL_SOURCE: source, NAI_TAG_DATA_DIR: output });
     assert.equal(result.code, 0, result.stderr);
     const manifest = JSON.parse(await readFile(join(output, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, 7);
+    assert.ok(Number.isSafeInteger(manifest.version) && manifest.version >= 8, '新版词库须保留无中文译名的画师和角色');
     assert.equal(manifest.sourceDownloadUrl, 'manual-import');
     assert.deepEqual(manifest.sourceValidators, {});
-    assert.equal(manifest.count, 3 + Number(manifest.categoryCounts.novelai), '只接受有中文译名且热度达标的条目');
-    assert.equal(manifest.categoryCounts.artist, 1);
-    assert.equal(manifest.categoryCounts.character, 1);
+    assert.equal(manifest.count, 5 + Number(manifest.categoryCounts.novelai));
+    assert.equal(manifest.categoryCounts.artist, 2);
+    assert.equal(manifest.categoryCounts.character, 2);
     assert.equal(manifest.categoryCounts.novelai > 0, true);
-    assert.equal(Array.isArray(manifest.characterSearchShards) && manifest.characterSearchShards.length, 128);
+    assert.ok(manifest.characterSearchShardCount > 0);
+    assert.equal(manifest.characterSearchShards.length, manifest.characterSearchShardCount);
+    const records = JSON.parse(await readFile(join(output, manifest.characterSearchRecords), 'utf8'));
+    assert.deepEqual(records.find(([name]) => name === 'character untranslated'), ['character untranslated', '', 200]);
+    const artists = JSON.parse(await readFile(join(output, 'shards', manifest.shards.ar), 'utf8'));
+    assert.ok(artists.some(([name, chinese, category]) => name === 'artist untranslated' && chinese === '' && category === 1));
     const shard = JSON.parse(await readFile(join(output, 'shards', manifest.shards.ha), 'utf8'));
     assert.equal(shard.some(entry => entry[0] === 'hatsune miku'), true);
   } finally {

@@ -459,14 +459,22 @@ describe('界面语言', () => {
       expect(variants, source).toHaveLength(4);
       for (const variant of variants) { expect(variant.trim(), source).not.toBe(''); expect(placeholders(variant), source).toEqual(placeholders(source)); }
     }
+    const missing = new Map<string, string>();
     for (const file of ['App.tsx', ...readdirSync('components', { recursive: true }).filter(file => /\.tsx?$/.test(String(file))).map(file => `components/${file}`)]) {
       const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
       const visit = (node: ts.Node) => {
-        if (ts.isCallExpression(node) && node.expression.getText(source) === 't' && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]) && /[\u3400-\u9fff]/.test(node.arguments[0].text)) expect(catalog[node.arguments[0].text], `${file}: ${node.arguments[0].text}`).toBeDefined();
+        if (ts.isCallExpression(node) && node.expression.getText(source) === 't') {
+          const arg = node.arguments[0];
+          if (arg && ts.isStringLiteralLike(arg) && /[\u3400-\u9fff]/.test(arg.text) && !catalog[arg.text] && !missing.has(arg.text)) {
+            const { line } = source.getLineAndCharacterOfPosition(arg.getStart(source));
+            missing.set(arg.text, file + ':' + (line + 1));
+          }
+        }
         ts.forEachChild(node, visit);
       };
       visit(source);
     }
+    expect([...missing].map(([key, location]) => location + ' ' + key), '缺少界面译文').toEqual([]);
   });
 
   it('助手交流语言只接受白名单，客户端文本不能插入系统指令', () => {

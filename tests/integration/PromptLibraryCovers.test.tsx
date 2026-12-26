@@ -75,7 +75,7 @@ it('片段封面选择与清除只提交显式修改，正文和生成参数保�
   const clear = vi.fn(async () => {});
   render(<ConfirmDialogProvider><PromptLibraryEntryEditor entry={entry} chains={[entry]} onCreate={vi.fn()}
     onUpdateChain={clear} onDelete={vi.fn()} notify={vi.fn()} onClose={vi.fn()} /></ConfirmDialogProvider>);
-  fireEvent.click(screen.getByRole('button', { name: '清除' }));
+  fireEvent.click(screen.getByRole('button', { name: '清除封面' }));
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() => expect(clear).toHaveBeenCalledWith(entry.id, expect.objectContaining({ previewImage: '' })));
 });

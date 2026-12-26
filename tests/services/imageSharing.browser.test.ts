@@ -34,8 +34,11 @@ describe('分享输出与剪贴板', () => {
   it('指定导出目的地收到清洗副本，原图不变，真实写入失败向上传递', async () => {
     let received!: Blob;
     const save = vi.spyOn(exportLocation, 'saveExportBlob').mockImplementation(async blob => { received = blob; throw new Error('synthetic disk full'); });
-    await expect(downloadSharedImage('/image', 'NAI.png', true)).rejects.toThrow('synthetic disk full');
-    expect(save).toHaveBeenCalledWith(received, 'NAI-分享版.png', undefined);
+    const options = { category: 'images-generated' } as const;
+    await expect(downloadSharedImage('/image', 'NAI.png', true, undefined, options)).rejects.toThrow('synthetic disk full');
+    expect(save).toHaveBeenCalledOnce();
+    expect(save.mock.calls[0][1]).toBe('NAI-分享版.png');
+    expect(save.mock.calls[0][3]).toMatchObject(options);
     expect(await extractNovelAiMetadataFromPng(await received.arrayBuffer())).toBeNull();
     expect(await extractNovelAiMetadataFromPng(await original.arrayBuffer())).toContain('private style');
     expect(created).toHaveLength(0);

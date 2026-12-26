@@ -238,17 +238,6 @@ export const VibeManager: React.FC<VibeManagerProps> = ({
     return () => { if (sessionRef.current === session) sessionRef.current++; };
   }, [active]);
 
-  useEffect(() => {
-    if (!active || !detail) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      setDetail(null);
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [active, detail]);
-
   const updateVibes = (next: NonNullable<NAIParams['vibes']>) => {
     selectionRevision.current++;
     const current = latestParams.current;

@@ -5,6 +5,8 @@ import type { CollectionImage, CollectionTarget } from '../../services/collectio
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), uploadFile: vi.fn(), historyPage: vi.fn(), historyFavorites: vi.fn(), workFavorite: vi.fn(), pixivImport: vi.fn(), danbooruImport: vi.fn(), codexFile: vi.fn(), codexMetadata: vi.fn() }));
 vi.mock('../../services/api', async original => ({ ...await original<typeof import('../../services/api')>(), api: { get: mocks.get, post: mocks.post, put: mocks.put, uploadFile: mocks.uploadFile } }));
+// 每项用例重载收藏模块，避免旧实例在后续用例收到真实跨窗口广播。广播行为由 workspaceSync.test.ts 单独验证。
+vi.mock('../../services/workspaceSync', () => ({ publishWorkspaceSync: vi.fn(), subscribeWorkspaceSync: () => () => {} }));
 vi.mock('../../services/localHistory', () => ({ localHistory: { getPage: mocks.historyPage, setFavorite: vi.fn(), setFavorites: mocks.historyFavorites } }));
 vi.mock('../../services/aitagService', async original => ({ ...await original<typeof import('../../services/aitagService')>(), aitagService: { setFavorite: mocks.workFavorite } }));
 vi.mock('../../services/pixivService', () => ({ importPixivImageAsFile: mocks.pixivImport }));

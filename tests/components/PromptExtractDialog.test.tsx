@@ -25,6 +25,7 @@ vi.mock('../../services/tagDictionary', () => ({
   preloadTagDictionary: () => undefined,
   searchTagDictionary: async () => [],
   lookupTagTranslations: async () => new Map(),
+  lookupTagDictionaryEntries: async () => new Map(),
   /* 上游 1.121.1 起输入框会查词典释义；这里同样桩成空表，不影响提取流程断言。 */
   lookupTagCatalogEntries: async () => new Map(),
 }));

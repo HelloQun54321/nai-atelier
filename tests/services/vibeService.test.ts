@@ -27,7 +27,7 @@ describe('Vibe 导出回执和删除接口', () => {
     vi.stubGlobal('fetch', fetch);
     expect(await vibeService.download(asset)).toBe(receipt);
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/vibes/synthetic%2Fid/file');
-    expect(exports.save).toHaveBeenCalledWith(expect.anything(), `四份编码.${extension}`, target);
+    expect(exports.save).toHaveBeenCalledWith(expect.anything(), `四份编码.${extension}`, target, expect.objectContaining({ category: 'presets' }));
     expect(exports.begin).toHaveBeenCalledOnce();
   });
 
@@ -38,7 +38,7 @@ describe('Vibe 导出回执和删除接口', () => {
     exports.save.mockResolvedValueOnce(receipt).mockRejectedValueOnce(new DOMException('cancelled', 'AbortError'));
     expect(await vibeService.downloadGroup('组合', slots, false)).toBe(receipt);
     expect(post).toHaveBeenCalledWith('/vibes/export', { slots, normalizeStrengths: false });
-    expect(exports.save).toHaveBeenCalledWith(expect.anything(), '组合.naiv4vibeBundle', undefined);
+    expect(exports.save).toHaveBeenCalledWith(expect.anything(), '组合.naiv4vibeBundle', undefined, expect.objectContaining({ category: 'presets' }));
     await expect(vibeService.downloadGroup('组合', slots, false)).rejects.toMatchObject({ name: 'AbortError' });
   });
 

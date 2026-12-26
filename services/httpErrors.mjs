@@ -4,7 +4,8 @@
 const describeValue = (value, depth = 0) => {
   if (depth > 3 || value === null || value === undefined) return '';
   if (typeof value === 'string') return value.trim();
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  // 裸数字和布尔值不能解释失败原因，继续查找可读消息或回退到 HTTP 状态。
+  if (typeof value === 'number' || typeof value === 'boolean') return '';
   if (Array.isArray(value)) return value.map(item => describeValue(item, depth + 1)).filter(Boolean).join('；');
   if (typeof value === 'object') {
     const record = value;

@@ -1,4 +1,3 @@
-import { openPurposeGroup } from '../support/promptPurposeGroups';
 // @vitest-environment jsdom
 import React from 'react';
 import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
@@ -141,13 +140,13 @@ it('真实目录支持片段不归类并通过第五参数保留明确空归属'
 it('关闭再打开保留人工用途选择，新的入口初值才替换', () => {
   const props = { open: true, onSave: vi.fn(), onClose: vi.fn(), initialText: 'dress' };
   const view = render(<PromptCaptureDialog {...props} />);
-  openPurposeGroup('人物'); fireEvent.click(screen.getByRole('button', { name: '服饰穿搭' }));
+  fireEvent.click(screen.getByRole('button', { name: '服饰穿搭' }));
   view.rerender(<PromptCaptureDialog {...props} open={false} />);
   view.rerender(<PromptCaptureDialog {...props} />);
-  openPurposeGroup('人物'); expect(screen.getByRole('button', { name: '服饰穿搭' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('button', { name: '服饰穿搭' }).getAttribute('aria-pressed')).toBe('true');
   view.rerender(<PromptCaptureDialog {...props} open={false} />);
   view.rerender(<PromptCaptureDialog {...props} initialPurposes={['pose']} />);
-  openPurposeGroup('人物'); expect(screen.getByRole('button', { name: '服饰穿搭' }).getAttribute('aria-pressed')).toBe('false');
+  expect(screen.getByRole('button', { name: '服饰穿搭' }).getAttribute('aria-pressed')).toBe('false');
   expect(screen.getByRole('button', { name: '动作与神态' }).getAttribute('aria-pressed')).toBe('true');
 });
 
@@ -173,7 +172,6 @@ it('真实目录切换实时跟随目录继承并保持显式用途为空，手�
   cleanup();
   onSave.mockClear();
   render(<PromptCaptureDialog open directories={directories} initialCategory="general" initialDirectoryIds={['person-pose']} onSave={onSave} onClose={vi.fn()} />);
-  openPurposeGroup('画面与场景');
   fireEvent.click(screen.getByRole('button', { name: '光影与氛围' }));
   expect(screen.getByText('已单独指定：光影与氛围')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '恢复默认' }));

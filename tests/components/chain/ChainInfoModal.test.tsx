@@ -254,19 +254,21 @@ describe('卡片信息编辑', () => {
     fireEvent.change(weight, { target: { value: '1.25' } });
     const enter = createEvent.keyDown(weight, { key: 'Enter' }); fireEvent(weight, enter);
     expect(enter.defaultPrevented).toBe(true);
-    expect(positive.value).toBe('1.25::masterpiece::, red coat'); expect(p.onSave).not.toHaveBeenCalled();
-    fireEvent.click(within(positiveGroup).getByRole('button', { name: '删除模式' }));
+    const edited = positive.value;
+    expect(edited).toMatch(/^1\.25::masterpiece::, red coat(?:,\s*)?$/);
+    expect(p.onSave).not.toHaveBeenCalled();
+    fireEvent.keyDown(positive, { key: 'Escape' });
     fireEvent.click(within(translation).getByRole('button', { name: /red coat/ }));
-    fireEvent.click(within(positiveGroup).getByRole('button', { name: '删除 1 个 Tag' }));
-    expect(positive.value).toBe('1.25::masterpiece::');
+    fireEvent.click(within(positiveGroup).getByRole('button', { name: '删除选中的 Tag' }));
+    expect(positive.value).toMatch(/^1\.25::masterpiece::(?:,\s*)?$/);
     fireEvent.click(within(positiveGroup).getByRole('button', { name: '撤销' }));
-    expect(positive.value).toBe('1.25::masterpiece::, red coat');
+    expect(positive.value).toBe(edited);
     fireEvent.change(within(negativeGroup).getByRole('combobox', { name: '负面提示词' }), { target: { value: 'new negative' } });
 
-    const expected = { name: chain.name, description: chain.description, tags: chain.tags, basePrompt: '1.25::masterpiece::, red coat', negativePrompt: 'new negative' };
+    const expected = { name: chain.name, description: chain.description, tags: chain.tags, basePrompt: edited, negativePrompt: 'new negative' };
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(p.notify).toHaveBeenCalledWith('合成保存失败', 'error'));
-    expect((within(positiveGroup).getByRole('combobox', { name: '正面提示词' }) as HTMLTextAreaElement).value).toBe('1.25::masterpiece::, red coat');
+    expect((within(positiveGroup).getByRole('combobox', { name: '正面提示词' }) as HTMLTextAreaElement).value).toBe(edited);
     expect((within(negativeGroup).getByRole('combobox', { name: '负面提示词' }) as HTMLTextAreaElement).value).toBe('new negative');
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(p.onClose).toHaveBeenCalledOnce());

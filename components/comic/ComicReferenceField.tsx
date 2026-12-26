@@ -79,7 +79,7 @@ export const ComicReferenceField: React.FC<ComicReferenceFieldProps> = ({ draft,
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || !isTopmostModal(dialogRef.current)) return;
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || !isTopmostModal(dialogRef.current)) return;
       // 图库详情优先处理 Esc，仅在未消费时收起选择器。
       queueMicrotask(() => { if (!event.defaultPrevented) setOpen(false); });
     };
@@ -158,7 +158,7 @@ export const ComicReferenceField: React.FC<ComicReferenceFieldProps> = ({ draft,
       {modalOpen && (
         <ImagePreviewPortal>
           <div
-            className="ui-backdrop-enter fixed inset-0 z-[2500] flex items-center justify-center bg-black/55 p-2 backdrop-blur-sm sm:p-4"
+            className="ui-backdrop-enter fixed inset-0 z-[2100] flex items-center justify-center bg-black/55 p-2 backdrop-blur-sm sm:p-4"
             onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}
           >
             <div

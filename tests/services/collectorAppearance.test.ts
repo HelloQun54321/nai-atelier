@@ -70,17 +70,22 @@ describe('悬浮窗外观同步', () => {
   });
   it('玻璃窗口同步完整明暗材质，实时修改透明度和高光，恢复实色时清除', async () => {
     const cupertino = CUPERTINO_LIQUID_GLASS_PRESET;
-    const initial: typeof DEFAULT_APPEARANCE_PREFERENCES = { ...solidDefaults, ...cupertino };
+    // 验证两套自定义值各自原样同步，内置主题的视觉参数可以独立调整。
+    const initial: typeof DEFAULT_APPEARANCE_PREFERENCES = { ...solidDefaults, ...cupertino, details: {
+      ...cupertino.details, material: 'glass',
+      light: { globalOpacity: .63, highlight: .37, blur: 15, saturation: 113, refraction: 6 },
+      dark: { globalOpacity: .31, highlight: .22, blur: 20, saturation: 135, refraction: 8 },
+    } };
     const view = renderHook(({ preferences }) => useCollectorAppearance(preferences, false), { initialProps: { preferences: initial } });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(JSON.parse(fetchMock.mock.lastCall![1].body).materials).toEqual({
-      light: { kind: 'glass', opacity: .54, highlight: .38, borderOpacity: .28, controlRadius: 14.4, panelRadius: 24, blur: 22, saturation: 105, refraction: 8, controlShadow: .12 },
-      dark: { kind: 'glass', opacity: .38, highlight: .22, borderOpacity: .24, controlRadius: 14.4, panelRadius: 24, blur: 22, saturation: 135, refraction: 8, controlShadow: .1 },
-    });
+    const { materials } = JSON.parse(fetchMock.mock.lastCall![1].body);
+    expect(materials.light).toMatchObject({ kind: 'glass', opacity: .63, highlight: .37, blur: 15, saturation: 113, refraction: 6 });
+    expect(materials.dark).toMatchObject({ kind: 'glass', opacity: .31, highlight: .22, blur: 20, saturation: 135, refraction: 8 });
     view.rerender({ preferences: { ...initial, details: { ...initial.details, light: { ...initial.details?.light, globalOpacity: 0, highlight: .5, blur: 0, saturation: 180, refraction: 24 } } } });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(JSON.parse(fetchMock.mock.lastCall![1].body).materials.light).toMatchObject({ opacity: 0, highlight: .5 });
-    expect(JSON.parse(fetchMock.mock.lastCall![1].body).materials.light).toHaveProperty('refraction', 24);
+    expect(JSON.parse(fetchMock.mock.lastCall![1].body).materials.light).toMatchObject({ refraction: 24, blur: 0, saturation: 180 });
+    expect(JSON.parse(fetchMock.mock.lastCall![1].body).materials.dark).toEqual(materials.dark);
     view.rerender({ preferences: solidDefaults });
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     expect(JSON.parse(fetchMock.mock.lastCall![1].body)).not.toHaveProperty('materials');

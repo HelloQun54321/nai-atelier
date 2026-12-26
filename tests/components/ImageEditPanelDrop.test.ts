@@ -12,6 +12,7 @@ vi.mock('../../components/ImageEditControls', () => ({
   ImageEditControls: (props: React.ComponentProps<typeof import('../../components/ImageEditControls').ImageEditControls>) => React.createElement('div', null,
     React.createElement('button', { onClick: props.onPasteImage, disabled: props.isBusy }, '粘贴'),
     props.previewSourceItem && React.createElement('button', { onClick: () => props.onSelectImageSource(props.previewSourceItem!, 'generated'), disabled: props.isBusy }, '当前预览'),
+    props.canImportBaseMeta && React.createElement('button', { onClick: props.onImportBaseMeta }, '读入原图词参'),
     React.createElement('textarea', { 'aria-label': '提示词' }),
     React.createElement('input', { type: 'file', ref: props.fileInputRef, onChange: props.onFileChange }),
   ),
@@ -52,24 +53,30 @@ const mockClipboard = (read: () => Promise<unknown[]>) => {
 };
 
 describe('ImageEditPanel 图片粘贴', () => {
-  it.each(['upload', 'button', 'keyboard'])('图生图%s 导入含生成信息的底图时不解析或继承配置', async entry => {
+  it.each(['upload', 'button', 'keyboard'])('图生图%s 只缓存原图词参，主动读入才会应用', async entry => {
     vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 832, height: 1216, close: vi.fn() })));
     vi.mocked(extractMetadata).mockResolvedValue(JSON.stringify({ prompt: 'image prompt', uc: 'image negative' }));
     vi.mocked(getCopiedImageData).mockResolvedValue({ prompt: 'copied prompt', negativePrompt: 'copied negative', params });
     const file = new File(['synthetic'], 'copy.png', { type: 'image/png' });
     mockClipboard(async () => [{ types: ['image/png'], getType: async () => file }]);
-    const props = panelProps('image-to-image');
-    const { container } = render(React.createElement(ImageEditPanel, props));
+    const props = { ...panelProps('image-to-image'), onApplyBaseMeta: vi.fn() };
+    const { container, rerender } = render(React.createElement(ImageEditPanel, props));
     const zone = container.querySelector('[data-image-edit-drop-zone]')!;
     if (entry === 'button') fireEvent.click(screen.getByRole('button', { name: '粘贴' }));
     else if (entry === 'keyboard') fireEvent.paste(zone, { clipboardData: { files: [file] } });
     else fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
     await waitFor(() => expect(props.onBaseImageChange).toHaveBeenCalledExactlyOnceWith(expect.any(String), entry === 'upload' ? 'upload' : 'clipboard'));
-    expect(extractMetadata).not.toHaveBeenCalled();
-    expect(getCopiedImageData).not.toHaveBeenCalled();
+    rerender(React.createElement(ImageEditPanel, { ...props, baseImage: props.onBaseImageChange.mock.calls[0][0] }));
+    const apply = await screen.findByRole('button', { name: '读入原图词参' });
+    expect(props.onApplyBaseMeta).not.toHaveBeenCalled();
     expect(props.onPromptChange).not.toHaveBeenCalled();
     expect(props.onDraftChange).not.toHaveBeenCalled();
     expect(props.notify).not.toHaveBeenCalledWith('已自动解析并带入底图提示词与参数', 'success');
+    fireEvent.click(apply);
+    expect(props.onApplyBaseMeta).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      prompt: entry === 'upload' ? 'image prompt' : 'copied prompt',
+      negativePrompt: entry === 'upload' ? 'image negative' : 'copied negative',
+    }));
   });
 
   it('上传全局为空的原图仍导入角色提示词，不丢掉有效生成信息', async () => {
@@ -107,7 +114,7 @@ describe('ImageEditPanel 图片粘贴', () => {
     render(React.createElement(ImageEditPanel, props));
     fireEvent.click(screen.getByRole('button', { name: '粘贴' }));
     await waitFor(() => expect(props.onBaseImageChange).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^data:image\/png;base64,/), 'clipboard'));
-    expect(extractMetadata).toHaveBeenCalledTimes(operation === 'image-to-image' ? 0 : 1);
+    expect(screen.queryByRole('button', { name: '读入原图词参' })).toBeNull();
     expect(props.onPromptChange).not.toHaveBeenCalled();
     expect(props.onDraftChange).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(1);

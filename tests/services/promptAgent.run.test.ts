@@ -6,6 +6,7 @@ import { parsePromptTags, resolvePromptTranslations, subscribeTagTranslations } 
 
 vi.mock('../../services/tagDictionary', () => ({
   normalizeTagQuery: (value: string) => value.replaceAll('_', ' ').replace(/\s+/g, ' ').trim().toLowerCase(),
+  lookupTagDictionaryEntries: vi.fn(async () => new Map()),
   lookupTagTranslations: vi.fn(async () => new Map()),
 }));
 

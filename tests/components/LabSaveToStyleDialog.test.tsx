@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
+import { setMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
 import React from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { LabSaveToStyleDialog } from '../../components/LabSaveToStyleDialog';
 import type { LocalGenItem, PromptChain } from '../../types';
 
@@ -48,6 +49,8 @@ const makeStyleChain = (id: string, name: string): PromptChain => ({
 });
 
 describe('LabSaveToStyleDialog', () => {
+  // jsdom 没有可测量的瀑布流视口，使用工坊的平铺图库完成选择。
+  beforeEach(() => setMobileImageDisplayPreferences({ layout: 'portrait', columns: 2, desktopColumns: 4 }));
   afterEach(() => cleanup());
 
   it('creates a new style chain with selectable trial images', async () => {
@@ -103,7 +106,8 @@ describe('LabSaveToStyleDialog', () => {
     );
 
     fireEvent.click(screen.getByRole('tab', { name: '归入已有风格串' }));
-    fireEvent.click(screen.getByText('赛博厚涂'));
+    fireEvent.click(screen.getByRole('button', { name: '选择目标风格串' }));
+    fireEvent.click(await screen.findByRole('button', { name: /选择风格串：赛博厚涂/ }));
     fireEvent.click(screen.getByLabelText('同时覆盖该风格串的提示词与参数'));
     fireEvent.click(screen.getByRole('button', { name: /归入风格串/ }));
 

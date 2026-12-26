@@ -107,10 +107,10 @@ describe('共用角色编辑器', () => {
     expect(positiveBox().value).toBe('red hair');
   });
 
-  it('角色骰子始终使用人物四类用途和稳定ID，Alt+方向键重排后整段编辑仍对应原角色', () => {
+  it('角色骰子始终使用单人用途和稳定 ID，Alt+方向键重排后整段编辑仍对应原角色', () => {
     const random = vi.spyOn(PromptLibraryAccess, 'PromptLibraryRandomButton').mockImplementation(({ roleId }) => <button type="button" aria-label={`random-${roleId}`} />);
     render(<Harness library={{ showCharacterReference: true }} />);
-    const purposes = ['appearance', 'clothing', 'pose', 'expression'];
+    const purposes = ['appearance', 'clothing', 'pose'];
     expect(document.querySelector('[aria-label="random-a"]')).toBeNull();
     openLibrary();
     expect(random.mock.calls.some(([props]) => props.roleId === 'a' && JSON.stringify(props.purposes) === JSON.stringify(purposes))).toBe(true);

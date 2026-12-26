@@ -395,19 +395,9 @@ it('画师弹窗内可直接展开手动添加固定 Tag，切换已锁定回到
   expect(screen.queryByRole('button', { name: '锁定画师：beta' })).toBeNull();
 });
 
-it('卡片复用角色卡图文结构和图库动效，点击名字与键盘选择保持一致', async () => {
-  installPointerEvents(); render(<Fixture />); const image = await screen.findByAltText('alpha');
-  const card = image.closest('article')!;
-  expect(card.classList.contains('gallery-image-card')).toBe(true);
-  expect(card.classList.contains('press-reveal-surface')).toBe(true);
-  expect(image.closest('.mobile-gallery-frame')).toBeTruthy();
-  expect(card.classList.contains('gallery-card-visual')).toBe(true);
-  expect(card.querySelector(':scope > .gallery-card-caption > p')?.textContent).toBe('alpha');
-  expect(card.querySelector(':scope > .mobile-gallery-frame')).toBeTruthy();
-  fireEvent.pointerEnter(card, { pointerType: 'mouse' });
-  expect(card.getAttribute('data-press-input')).toBe('mouse');
-  fireEvent.pointerEnter(card, { pointerType: 'touch' });
-  expect(card.getAttribute('data-press-input')).toBe('touch');
+it('点击画师名锁定，键盘可取消锁定', async () => {
+  render(<Fixture />);
+  const card = await screen.findByRole('button', { name: '锁定画师：alpha' });
   fireEvent.click(within(card).getByText('alpha', { exact: true }));
   expect(screen.getByRole('button', { name: '锁定画师：alpha' }).getAttribute('aria-pressed')).toBe('true');
   fireEvent.keyDown(card, { key: 'Enter' });
