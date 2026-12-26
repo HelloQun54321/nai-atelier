@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [![Version](https://img.shields.io/badge/version-1.289.154-6366f1?style=flat-square)](./CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-1.290.0-6366f1?style=flat-square)](./CHANGELOG.md)
   [![NovelAI](https://img.shields.io/badge/NovelAI-V4%20%7C%20V4.5%20%7C%20V5-8b5cf6?style=flat-square)](https://novelai.net/)
   [![Local First](https://img.shields.io/badge/data-local--first-10b981?style=flat-square)](#-本地数据主权与备份)
   [![Mobile](https://img.shields.io/badge/mobile-LAN%20optimized-0ea5e9?style=flat-square)](#-手机局域网创作体验)
@@ -180,6 +180,7 @@ flowchart LR
 
 实验室将 **文生图、图生图、局部重绘、扩图** 整合在同一工作台，各模式独立保存草稿，自由实验室支持跨重启按需记忆文字与参数：
 
+- **创作轨迹**　从实验室顶栏打开「轨迹」，在点阵画布上查看版本和分支。只换随机种子的结果归在同一节点，点图数就能在下方逐张查看。选中图片可与另一张并排、滑动或按住切换，核对提示词权重、角色和参数变化。浏览时保留当前草稿，选「从这里继续」才把这一版带回编辑区。
 - **四大模式各司其职**：
   1. **文生图**：支持多角色独立提示词与画布构图定位（V4/V4.5 5×5 格点，V5 自由坐标）、V5 透明背景生成与 High／Medium 档位切换；
   2. **图生图**：上传、粘贴或一键取用「文生图最新」作底图（单纯换底图不覆盖当前提示词），输出尺寸可选原尺寸、等比缩至免费像素范围或自定义；
@@ -355,6 +356,7 @@ flowchart TD
 - 感谢 [@sdnwls](https://github.com/sdnwls) 的 [nai-style-lab](https://github.com/sdnwls/nai-style-lab)：Roll 串的随机抽卡与画风探索体验受该项目启发并结合工坊独立实现；
 - 感谢 [@yexi-by](https://github.com/yexi-by) 的 [dsh-unrestricted](https://github.com/yexi-by/dsh-unrestricted)：创作助手「破限模式」的交付契约设计参考了该项目；
 - 感谢 [@clanso](https://github.com/clanso) 在 [#21](https://github.com/HelloQun54321/nai-atelier/pull/21) 中贡献的画师统计解析与收藏状态修复；
+- 感谢 [@YILING0013](https://github.com/YILING0013) 的 [novelai_local_web](https://github.com/YILING0013/novelai_local_web)（AGPL-3.0）。其实验室作品蓝图和版本对比启发了 Atelier 的创作轨迹、分支续作与参数差异视图。
 - 感谢 [@jonigata](https://github.com/jonigata) 的 [FramePlanner2](https://github.com/jonigata/FramePlanner2)（MIT）、[@YILING0013](https://github.com/YILING0013) 的 [novelai_local_web](https://github.com/YILING0013/novelai_local_web)（AGPL-3.0）与 [@new-sankaku](https://github.com/new-sankaku) 的 [manga-editor-desu](https://github.com/new-sankaku/manga-editor-desu)（GPL-3.0）：漫画模式的日漫气泡引擎、12 款竖版分镜预设模板，以及画格折线拐弯切分、整边拖拉、Figma 级等距格缝／平行四边形对称智能吸附、跨切分图内定位延续、上层叠加画框、不锁框软分镜提示词编译与锚点防越界钳位等设计参考或适配自上述项目；
 - 本地反推模型基于 [SmilingWolf WD ViT Tagger V3](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3)（Apache-2.0）。
 

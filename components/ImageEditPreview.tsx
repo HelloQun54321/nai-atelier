@@ -66,6 +66,7 @@ export const ImageEditPreview: React.FC<ImageEditPreviewProps> = ({
         handleGenerate={onGenerate}
         errorMsg={t(error)}
         generatedImage={image}
+        trajectoryStream={image && !historyId ? image : null}
         previewImage={undefined}
         setLightboxImg={onOpenLightbox}
         isOwner={false}
@@ -94,7 +95,6 @@ export const ImageEditPreview: React.FC<ImageEditPreviewProps> = ({
         emptyLabel={t("暂无生成结果")}
         resultAlt={t("{0}预览", [getOperationLabel(operation)])}
         generationDisabled={isGenerationDisabled}
-        hideGenerateButtonOnMobile
       />
     </div>
   );

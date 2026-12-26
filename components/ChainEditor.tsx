@@ -15,7 +15,8 @@ import { getGenerationQueue, setGenerationQueuePaused, setGenerationInterval, ty
 
 import React, { Suspense, useState, useEffect, useRef, useMemo } from 'react';
 import { GenerationMode, ImageEditBaseImageSource, ImageEditMetadata, ImageEditOperation, LabSectionLockKey, LabSectionLocks, PromptChain, PromptModule, CharacterParams, NAIParams, LocalGenItem, PromptAgentDraft, PromptAgentGenerationResult, LabImageEditDraft, LabWorkspaceSession, PromptSections } from '../types';
-import { compilePrompt, getEditableGlobalNegative, getEditableGlobalPrompt } from '../services/promptUtils';
+import { TrajectoryContext, useTrajectoryView } from './trajectory/useTrajectoryView';
+import { compilePrompt, hasConsistentStructuredHistoryPrompt, getEditableGlobalNegative, getEditableGlobalPrompt } from '../services/promptUtils';
 import { buildGenerationJobDescriptor } from '../services/naiService';
 import { localHistory } from '../services/localHistory';
 import { isSystemManagedHistorySource } from '../services/historyBrowse';
@@ -540,6 +541,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
 
     const sourceChainId = chain.id;
     const trajectory = useTrajectoryOrigins(sourceChainId);
+    const trajectoryOpenRef = useRef(false);
     const activeGenerationMode = workspaceSession.activeMode;
     const sectionedActive = sectionedPrompt && activeGenerationMode === 'text-to-image';
     const showReference = sectionedActive ? categoryTab === 'reference' : mobileEditorTab === 'reference';
@@ -1457,7 +1459,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 setGeneratedImage(item.imageUrl);
                 setPreviewIndex(0);
                 setPreviewMode('history');
-                if (session.count === 1 && !item.edit && window.matchMedia('(max-width: 1023px)').matches) setLightboxImg(item.imageUrl);
+                if (!trajectoryOpenRef.current && session.count === 1 && !item.edit && window.matchMedia('(max-width: 1023px)').matches) setLightboxImg(item.imageUrl);
             }
             if (!keepPreview) setGenerationProgress(null);
             // 历史变更与额度刷新广播由后台任务监督器统一发出，本页不再重复 add。
@@ -1534,7 +1536,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         const draft: LabImageEditDraft = merged
             ? { ...merged.next, locks: previousDraft?.locks }
             : { ...incomingDraft, locks: previousDraft?.locks };
-        let restoredMask: string | undefined;
+        // 先读取用户点名的蒙版。素材丢失时保留当前画布与草稿。
+        const maskBlob = reuseEditMask && parentHistoryId ? await localHistory.getEditMask(parentHistoryId) : null;
+        if (reuseEditMask && !maskBlob) throw new Error(t('蒙版不存在或已无法读取'));
+        const restoredMask = maskBlob ? await blobToDataUrl(maskBlob) : undefined;
         const baseAssetId = getLabWorkspaceAssetId(workspaceKey, operation, 'base');
         if (sourceImage) {
             draft.baseImageRef = await dataUrlToWorkspaceAsset(sourceImage, baseAssetId);
@@ -1546,17 +1551,11 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             setImageEditPreviewImage(null);
         }
         const maskAssetId = getLabWorkspaceAssetId(workspaceKey, operation, 'mask');
-        await deleteLabWorkspaceAsset(maskAssetId);
+        if (maskBlob) draft.maskRef = await saveLabWorkspaceAsset(maskBlob, maskAssetId);
+        else await deleteLabWorkspaceAsset(maskAssetId);
         // 重建草稿会丢弃旧结果引用；同步删除旧结果资产避免泄漏
         if (previousDraft?.resultImageRef) {
             await deleteLabWorkspaceAsset(previousDraft.resultImageRef).catch(error => console.warn('删除编辑结果资产失败:', error));
-        }
-        if (reuseEditMask && parentHistoryId) {
-            const maskBlob = await localHistory.getEditMask(parentHistoryId);
-            if (maskBlob) {
-                draft.maskRef = await saveLabWorkspaceAsset(maskBlob, maskAssetId);
-                restoredMask = await blobToDataUrl(maskBlob);
-            }
         }
         updateWorkspace(previous => ({ ...previous, activeMode: operation, edits: { ...previous.edits, [operation]: draft } }));
         trajectory.choose(operation, parentHistoryId ? previewHistory.find(item => item.id === parentHistoryId) : undefined);
@@ -2307,7 +2306,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
      * 从外部投递的数据（历史/灵感页面的一键导入）中加载参数
      * 由 useEffect 在检测到 sessionStorage 中的 nai_pending_import 时调用
      */
-    const applyImportData = (data: PendingImportData | PromptFragmentImport | BaseImageImport) => {
+    const applyImportData = (data: PendingImportData | PromptFragmentImport | BaseImageImport, origin?: LocalGenItem) => {
         setArtistSampleTarget(data.mode === 'prompt-fragments' ? data.artistSampleTarget || null : null);
         setArtistSampleRandomSeed(false);
         if (data.mode === 'base-image') {
@@ -2560,9 +2559,13 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         setActiveModules(merged.next.activeModules);
         setNegativePrompt(merged.next.negativePrompt);
         setParams(merged.next.params);
-        trajectory.choose('text-to-image', data.parentHistoryId ? previewHistory.find(item => item.id === data.parentHistoryId) : undefined);
+        trajectory.choose('text-to-image', origin);
         clearPresetSources();
         markChange();
+        if (origin) {
+            if (hasPreservedLocks(merged.preserved)) notify(formatLockedNoticeSuffix(merged.preserved));
+            return true;
+        }
         const charCount = data.params?.characters?.length || 0;
         const lockedSuffix = formatLockedNoticeSuffix(merged.preserved);
         if (charCount > 0) {
@@ -3541,6 +3544,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             if (previousResultRef) {
                 void deleteLabWorkspaceAsset(previousResultRef).catch(() => undefined);
             }
+            trajectory.choose('image-to-image', previewHistory.find(item => item.id === parentHistoryId));
             setImageEditBaseImage(dataUrl);
             setImageEditBaseVersion(previous => previous + 1);
             setImageEditMaskData(undefined);
@@ -4477,7 +4481,54 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         };
     }, [labActive, chain.id, externalImportToken]);
 
+    const trajectoryView = useTrajectoryView({
+        scope: sourceChainId, active: labActive && isPlayground, mode: activeGenerationMode, history: previewHistory, notify,
+        preview: activeEditOperation ? imageEditPreviewItem : displayedPreviewItem,
+        origin: trajectory.origins[activeGenerationMode],
+        busy: modeSwitchLocked || isSwitchingMode || imageEditBaseLoading,
+        onContinue: async (item, reuseMask) => {
+            if (modeSwitchLocked || modeTransitionRef.current || imageEditBaseLoading) return false;
+            const restoredParams = stripTransientHistoryParams(item.params);
+            if (activeEditOperation) {
+                modeTransitionRef.current = true;
+                setIsSwitchingMode(true);
+                try {
+                    const source = item.imageUrl.startsWith('data:') ? item.imageUrl
+                        : await blobToDataUrl(await dataUrlToBlob(item.imageUrl));
+                    if (!mountedRef.current) return false;
+                    await flushMaskSave(activeEditOperation);
+                    cancelPendingMaskSave();
+                    editBaseResolveRevisionRef.current += 1;
+                    const preserved = await createEditDraftFromSource(activeEditOperation, source, 'history', item.id,
+                        item.prompt, item.negativePrompt ?? '', restoredParams,
+                        item.edit?.operation === activeEditOperation ? item.edit : undefined, reuseMask, true);
+                    if (preserved && hasPreservedLocks(preserved)) notify(formatLockedNoticeSuffix(preserved));
+                    if (!previewHistory.some(entry => entry.id === item.id)) trajectory.choose(activeEditOperation, item);
+                    setImageEditBaseVersion(previous => previous + 1);
+                    setImageEditPreviewImage(item.imageUrl);
+                } finally {
+                    modeTransitionRef.current = false;
+                    setIsSwitchingMode(false);
+                }
+            } else {
+                const restored = applyImportData({
+                    prompt: item.prompt, negativePrompt: item.negativePrompt ?? '', params: restoredParams,
+                    ...(hasConsistentStructuredHistoryPrompt(item) ? {
+                        basePrompt: item.basePrompt ?? '', subjectPrompt: item.subjectPrompt ?? '', modules: item.modules ?? [],
+                    } : {}),
+                }, item);
+                if (!restored) return false;
+                previewSelectionRevisionRef.current += 1;
+                setGeneratedImage(item.imageUrl);
+                setPreviewMode('history');
+            }
+            return true;
+        },
+    });
+    const showTrajectory = isPlayground && trajectoryView.open;
+    trajectoryOpenRef.current = showTrajectory;
     return (
+        <TrajectoryContext.Provider value={showTrajectory ? trajectoryView : null}>
         <PromptLibraryWorkspace key={chain.id} register active={activeGenerationMode === 'text-to-image'} state={{ params, base: basePrompt, subject: subjectPrompt, negative: negativePrompt, classified: false, sectioned: sectionedActive }} onExternalChange={async () => {
             if (isGenerating || modeTransitionRef.current) throw new Error(t('实验室正在执行任务，请稍后使用提示词'));
             await selectGenerationMode('text-to-image');
@@ -4485,6 +4536,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             setParams(next.params); setBasePrompt(next.base); setSubjectPrompt(next.subject); setNegativePrompt(next.negative); markChange();
         }}><div
             ref={agentPromptScopeRef}
+            data-trajectory={showTrajectory ? trajectoryView.panel : undefined}
             className="workspace-canvas chain-editor-workspace flex-1 flex flex-col h-full bg-gray-50 dark:bg-gray-900 transition-colors relative"
             onDragEnter={handleImportDragEnter}
             onDragOver={handleImportDragOver}
@@ -4523,6 +4575,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 isGenerating={modeSwitchLocked || isSwitchingMode}
                 onBack={onBack}
                 onOpenComic={onOpenComic}
+                trajectory={isPlayground ? trajectoryView : undefined}
                 handleReset={handleReset}
                 handleFork={handleFork}
                 handleSaveAll={handleSaveAll}
@@ -4746,6 +4799,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 {/* Right Panel - Preview (Testing) - Extracted Component */}
                 <div className="appearance-content chain-editor-preview-wrapper hidden min-h-0 flex-1 lg:contents">
                 <ChainEditorPreview
+                    trajectoryStream={previewMode === 'result' || previewMode === 'unsaved' ? displayedPreviewImage : null}
                     favorite={displayedPreviewItem ? { imageUrl: displayedPreviewItem.imageUrl, sourceType: 'history', sourceId: displayedPreviewItem.id } : { imageUrl: chain.previewImage || '', title: chain.name, sourceType: chain.type === 'character' ? 'character' : 'chain', sourceId: chain.id, prompt: chain.basePrompt, negativePrompt: chain.negativePrompt, params: chain.params }}
                     generationData={displayedPreviewItem ? { prompt: displayedPreviewItem.prompt, negativePrompt: displayedPreviewItem.negativePrompt, params: displayedPreviewItem.params } : undefined}
                     historyId={displayedPreviewItem?.id}
@@ -4938,6 +4992,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     }
                     setImageEditBaseImage(dataUrl);
                     setImageEditBaseVersion(previous => previous + 1);
+                    trajectory.choose(activeEditOperation, previewHistory.find(item => item.id === parentHistoryId));
                     // 换底图后右侧等待新结果；底图在左侧展示
                     setImageEditPreviewImage(null);
                     setImageEditMaskData(undefined);
@@ -4980,7 +5035,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 subscription={novelaiStatus}
                 runtime={naiRuntimeConfig}
                 keyboardOffset={keyboardOffset}
-                previewImage={mobileFloatingPreviewImage}
+                previewImage={showTrajectory && trajectoryView.panel === 'canvas'
+                    ? trajectoryView.selected?.imageUrl ?? mobileFloatingPreviewImage : mobileFloatingPreviewImage}
                 errorMsg={errorMsg}
                 onOpenLightbox={setLightboxImg}
                 generation={{
@@ -5143,6 +5199,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             )}
 
         </div></PromptLibraryWorkspace>
+        </TrajectoryContext.Provider>
     );
 };
 

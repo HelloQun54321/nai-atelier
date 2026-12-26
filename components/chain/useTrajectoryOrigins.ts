@@ -3,6 +3,7 @@ import type { GenerationMode, LocalGenItem } from '../../types';
 import type { GenerationJobDescriptor } from '../../worker/generationJobs.mjs';
 import { withTrajectory } from '../../services/labTrajectory';
 import { createUuid } from '../../services/id';
+import { localHistory } from '../../services/localHistory';
 
 type Origins = Partial<Record<GenerationMode, LocalGenItem>>;
 
@@ -22,6 +23,18 @@ export function useTrajectoryOrigins(scope: string) {
     revisions.current.set(mode, (revisions.current.get(mode) ?? 0) + 1);
     setOrigins(current => ({ ...current, [mode]: item }));
   }, []);
+
+  useEffect(() => {
+    if (!Object.values(origins).some(Boolean) || typeof localHistory.subscribe !== 'function') return;
+    return localHistory.subscribe(change => {
+      if (!['delete', 'move', 'clear', 'cleanup', 'purge'].includes(change.type)) return;
+      const removed = new Set(change.completedIds ?? (change.id ? [change.id] : []));
+      for (const mode of Object.keys(origins) as GenerationMode[]) {
+        const item = origins[mode];
+        if (item && (removed.has(item.id) || (change.type === 'clear' && !removed.size))) choose(mode);
+      }
+    });
+  }, [origins, choose]);
 
   const record = useCallback((token: string, item: LocalGenItem) => {
     const mode = item.edit?.operation ?? 'text-to-image';

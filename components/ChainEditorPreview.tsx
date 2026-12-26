@@ -2,8 +2,9 @@ import { t, useLanguage } from '../services/i18n';
 import { useAlertDialogEffect } from './ConfirmDialog';
 import { PressRevealSurface } from './PressRevealSurface';
 
-import React from 'react';
-import { Image as ImageIcon } from 'lucide-react';
+import React, { lazy, Suspense, useContext, useMemo } from 'react';
+import { TrajectoryContext } from './trajectory/useTrajectoryView';
+import { Image as ImageIcon, X } from 'lucide-react';
 import { OriginalImage } from './SmartImage';
 import { CloudQueueButton, useCloudQueueStatus } from './CloudQueueStatus';
 import { isCloudQueueTaskActive } from '../services/cloudQueue';
@@ -13,7 +14,10 @@ import { GenerationCountControl, type GenerationCountControlProps } from './Gene
 import type { CollectionTarget } from '../services/collectionFavorites';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
 
+const TrajectoryStage = lazy(() => import('./trajectory/TrajectoryStage'));
+
 interface ChainEditorPreviewProps {
+    trajectoryStream?: string | null;
     isGenerating: boolean;
     handleGenerate: () => void;
     errorMsg: string | null;
@@ -59,14 +63,13 @@ interface ChainEditorPreviewProps {
     resultAlt?: string;
     showQueueStatus?: boolean;
     generationDisabled?: boolean;
-    hideGenerateButtonOnMobile?: boolean;
     /** 下载失败时除 console.error 外同时走全局提示（若外部提供）。 */
     notify?: (msg: string, type?: 'success' | 'error') => void;
 }
 
 export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     isGenerating,
-    handleGenerate,
+    handleGenerate, trajectoryStream,
     errorMsg,
     generatedImage,
     previewImage,
@@ -104,19 +107,34 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     emptyLabel = '暂无生成结果',
     resultAlt = '已生成',
     showQueueStatus = true,
-    hideGenerateButtonOnMobile = false,
     generationDisabled = false,
     notify,
 }) => {
   useLanguage();
     useAlertDialogEffect(errorMsg || '', { title: t('生成失败') });
     const queueStatus = useCloudQueueStatus();
+    const trajectory = useContext(TrajectoryContext);
+    const group = trajectory?.filtered;
+    const trajectoryItems = group?.items ?? trajectory?.history;
+    const strip = useMemo(() => trajectoryItems?.map(item => ({
+        id: item.id, imageUrl: item.imageUrl, width: item.params.width, height: item.params.height,
+    })) ?? historyItems, [trajectoryItems, historyItems]);
+    const select = (index: number) => {
+        if (trajectory && trajectoryItems) {
+            const item = trajectoryItems[index];
+            if (item) trajectory.viewItem(item);
+        } else onSelectHistoryIndex?.(index);
+    };
 
     return (
         <div className="appearance-content chain-editor-preview min-w-0 w-full lg:w-1/2 flex flex-col bg-gray-100 dark:bg-black/20 order-1 lg:order-2 border-b lg:border-b-0 border-gray-200 dark:border-gray-800 lg:shrink-0">
             <div className="flex-1 flex flex-col p-4 md:p-6 overflow-hidden lg:min-h-[400px]">
                 {/* Generated Image */}
-                <PressRevealSurface pressResetKey={generatedImage || previewImage} touchActions="bar"
+                {trajectory ? (
+                    <Suspense fallback={<div className="atelier-dot-surface flex-1" />}>
+                        <TrajectoryStage model={trajectory} stream={trajectoryStream} />
+                    </Suspense>
+                ) : <PressRevealSurface pressResetKey={generatedImage || previewImage} touchActions="bar"
                     className={`appearance-media lab-preview-stage flex-1 min-h-0 lg:min-h-[300px] flex items-center justify-center relative group overflow-hidden ${generatedImage || previewImage ? 'cursor-zoom-in' : 'cursor-default'}`}
                     onClick={() => {
                         const img = generatedImage || previewImage;
@@ -200,18 +218,24 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                         onOpenEnhance={onOpenEnhance}
                         onOpenDirectorTools={onOpenDirectorTools}
                     />
-                </PressRevealSurface>
+                </PressRevealSurface>}
 
-                {historyItems && historyItems.length >= 2 && onSelectHistoryIndex && (
-                    <PreviewFilmstrip
-                        items={historyItems}
-                        activeId={activeHistoryId}
-                        onSelect={onSelectHistoryIndex}
-                    />
+                {strip && strip.length >= 2 && onSelectHistoryIndex && (
+                    <div className={trajectory ? 'trajectory-strip' : 'contents'}>
+                        {group && <button type="button" className="trajectory-chip" aria-label={t('显示最近生成')} onClick={() => trajectory?.setFilter(undefined)}>
+                            V{group.version}<X />
+                        </button>}
+                        <PreviewFilmstrip
+                            items={strip}
+                            activeId={trajectory ? trajectory.selected?.id : activeHistoryId}
+                            onSelect={select}
+                        />
+                    </div>
                 )}
 
-                <div className={`${historyItems && historyItems.length >= 2 && onSelectHistoryIndex ? 'mt-2.5' : 'mt-4'} flex flex-none flex-col items-center`}>
-                    <div className={`flex w-full items-stretch justify-center gap-2 ${hideGenerateButtonOnMobile ? 'hidden lg:flex' : ''}`}>
+                {/* 窄屏四种模式都由 MobileLabDock 提供生成操作，轨迹只复用上方的历史条。 */}
+                <div className={`${strip && strip.length >= 2 && onSelectHistoryIndex ? 'mt-2.5' : 'mt-4'} hidden flex-none flex-col items-center lg:flex`}>
+                    <div className="flex w-full items-stretch justify-center gap-2">
                     {generationCountControl ? <GenerationCountControl {...generationCountControl} generationProgress={generationProgress} showQueueStatus={showQueueStatus} onGenerate={handleGenerate} costLabel={generationCostLabel} unavailableLabel={unavailableLabel} busy={isGenerating} disabled={isGenerating || generationDisabled} /> : <>
                     <button onClick={handleGenerate} disabled={isGenerating || generationDisabled || (showQueueStatus && isCloudQueueTaskActive(queueStatus))} className={`generation-action-button generation-action-button--workbench flex min-h-11 w-full max-w-xs items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold ${isGenerating && (!isCloudQueueTaskActive(queueStatus) || queueStatus?.phase === 'generating' || Boolean(queueStatus?.proxy)) ? 'generation-action-button--loading' : 'disabled:opacity-50'}`}>
                       <ImageIcon aria-hidden="true" className="h-4 w-4" /><span>{isGenerating ? t("生成中…") : unavailableLabel || t("生成")}</span>{!isGenerating && !unavailableLabel && <span className="generation-action-button__cost">{generationCostLabel}</span>}

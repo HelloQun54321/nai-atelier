@@ -194,7 +194,6 @@ describe('生成后的操作恢复', () => {
     const view = renderInDialog(React.createElement(ImageEditPreview, props));
     const button = screen.getByRole('button', { name: /^生成.*免费$/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
-    expect(button.parentElement?.className).toContain('hidden lg:flex');
     fireEvent.click(button);
     expect(onGenerate).toHaveBeenCalledTimes(1);
     view.rerender(React.createElement(ImageEditPreview, { ...props, canGenerate: false }));

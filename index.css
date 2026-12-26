@@ -2582,3 +2582,12 @@ html:is([data-motion='reduced'], [data-motion='off']) .roll-stop-btn-ring {
 html:is([data-motion='reduced'], [data-motion='off']) .reading-bookmark-highlight {
   animation: none;
 }
+
+/* 漫画纸和实验室创作轨迹共用的绘图桌。 */
+.atelier-dot-surface {
+  --canvas-dot: color-mix(in srgb, var(--color-gray-300) 40%, transparent);
+  background-color: var(--nai-canvas);
+  background-image: radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.dark .atelier-dot-surface { --canvas-dot: rgb(255 255 255 / .06); }

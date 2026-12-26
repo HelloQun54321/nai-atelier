@@ -61,6 +61,7 @@ export interface ChainEditorHeaderProps {
     isGenerating?: boolean;
     onBack: () => void | Promise<void>;
     onOpenComic?: () => void;
+    trajectory?: React.ComponentProps<typeof ChainEditorModeHeader>['trajectory'];
     handleReset: () => void;
     handleFork: () => void;
     handleSaveAll: () => void;
@@ -117,7 +118,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
     selectGenerationMode,
     isGenerating = false,
     onBack,
-    onOpenComic,
+    onOpenComic, trajectory,
     handleReset,
     handleFork,
     handleSaveAll,
@@ -575,6 +576,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                     isGenerating={isGenerating}
                     onBack={onBack}
                     onOpenComic={onOpenComic}
+                    trajectory={trajectory}
                 />
                 {!compact && <div className="lab-header-tabs-slot flex min-w-0 flex-1 basis-[224px] items-center justify-center" />}
                 {!compact && (

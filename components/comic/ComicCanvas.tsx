@@ -1424,12 +1424,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--nai-canvas)] [--canvas-dot:color-mix(in_srgb,var(--color-gray-300)_40%,transparent)] dark:[--canvas-dot:rgb(255_255_255/0.06)]"
-      style={{
-        // 细微绘图桌点阵底纹：跟随主题画布底色，淡化圆点突出画纸主体
-        backgroundImage: 'radial-gradient(circle, var(--canvas-dot) 1px, transparent 1px)',
-        backgroundSize: '20px 20px',
-      }}
+      className="atelier-dot-surface relative flex min-h-0 flex-1 flex-col overflow-hidden"
     >
       {cleaningInProgress && (
         <div
