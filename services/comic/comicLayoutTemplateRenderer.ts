@@ -1484,6 +1484,50 @@ export const strokeInfillFrame = (
   ctx.stroke();
 };
 
+// 仅外延靠纸边的直线，和相邻边求交以保留斜切角度。成品始终使用原始 spec。
+function extendPaperGuides(panels: ZoneInfillPanel[], width: number, height: number) {
+  const shift = (v: number, size: number) =>
+    v > 8 && v <= size * 0.06 ? 8 : v < size - 8 && v >= size * 0.94 ? size - 8 : v;
+  const extended: ZoneInfillPanel[] = [];
+  for (const panel of panels) {
+    const { pts } = panel;
+    if (!panel.spec.borderWidth || pts.length !== 4) return;
+    const sign = Math.sign(signedPolygonArea(pts));
+    const lines = pts.map((a, i) => {
+      const b = pts[(i + 1) % 4];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const x = Math.abs(dx) < 1e-6 ? shift(a.x, width) : a.x;
+      const y = Math.abs(dy) < 1e-6 ? shift(a.y, height) : a.y;
+      return { dx, dy, c: dx * y - dy * x };
+    });
+    const corners: ComicPoint[] = [];
+    for (const [i, b] of lines.entries()) {
+      const a = lines[(i + 3) % 4];
+      const det = a.dx * b.dy - a.dy * b.dx;
+      if (det * sign <= 1e-6) return;
+      const x = (a.c * b.dx - b.c * a.dx) / det;
+      const y = (a.c * b.dy - b.c * a.dy) / det;
+      if (x < -1e-6 || x > width + 1e-6 || y < -1e-6 || y > height + 1e-6) return;
+      corners.push({ x, y });
+    }
+    extended.push({ ...panel, pts: corners });
+  }
+  // 凸四边形至少要有一条分离轴，否则保留整页原引导。
+  const separated = (a: ComicPoint[], b: ComicPoint[]) => {
+    const sign = Math.sign(signedPolygonArea(a));
+    return a.some((p, i) => {
+      const q = a[(i + 1) % 4];
+      return b.every(r => sign * ((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)) <= 1e-6);
+    });
+  };
+  for (const [i, a] of extended.entries()) {
+    for (const b of extended.slice(i + 1)) {
+      if (!separated(a.pts, b.pts) && !separated(b.pts, a.pts)) return;
+    }
+  }
+  return extended;
+}
+
 /**
  * 渲染锁框底图和 1/8 二值掩码。启用修边时提交逐格裁切描述，
  * 旧版破格区和硬锁气泡须保留精确挖空，仍走矢量蒙版回贴。
@@ -1519,9 +1563,13 @@ export const renderComicZoneInfillTemplate = async (
   const project = (guides: ComicAiGuidePanel[]) => guides
     .map(gp => prepareZoneInfillPanel(gp, zone.rect, width, height, maskParams, isFlashback))
     .filter((panel): panel is ZoneInfillPanel => Boolean(panel));
-  const regPolys = project(regularGuides);
+  const originals = project(regularGuides);
   const insetPolys = project(insetGuides);
-  const panelPolys = [...regPolys, ...insetPolys];
+  const panelPolys = [...originals, ...insetPolys];
+  const fineGuides = autoTrimFrames && !isFlashback && originals.length > 1 && !insetPolys.length
+    && !breakouts.length && !bubbles.length && zone.rect.width === 1 && zone.rect.height === 1
+    ? extendPaperGuides(originals, width, height) : undefined;
+  const regPolys = fineGuides ?? originals;
 
   // 1. 生成 Variant C+ 底图
   const baseCanvas = createScratchCanvas(width, height);
@@ -1567,9 +1615,9 @@ export const renderComicZoneInfillTemplate = async (
   }
 
   // 1b. 常规格外侧保护带，回忆页采用白色。
-  const guideCanvas = createScratchCanvas(width, height);
-  const gCtx = guideCanvas.getContext('2d');
-  if (gCtx) {
+  const guideCanvas = fineGuides ? undefined : createScratchCanvas(width, height);
+  const gCtx = guideCanvas?.getContext('2d');
+  if (guideCanvas && gCtx) {
     for (const panel of regPolys) {
       strokeInfillFrame(gCtx, panel, guideColor, maskParams.guideOutPx * 2);
     }
@@ -1587,7 +1635,7 @@ export const renderComicZoneInfillTemplate = async (
   }
 
   for (const panel of regPolys) {
-    strokeInfillFrame(bCtx, panel, guideColor, maskParams.seamWidth);
+    strokeInfillFrame(bCtx, panel, guideColor, fineGuides ? 2 : maskParams.seamWidth);
   }
 
   // 1c. 破格前景区开启白色通行闸门
@@ -1638,7 +1686,8 @@ export const renderComicZoneInfillTemplate = async (
   const paintMask = (panel: ZoneInfillPanel) => {
     tracePolygon(mCtx, panel.pts);
     mCtx.fill();
-    strokeInfillFrame(mCtx, panel, '#ffffff', maskParams.maskExpandPx * 2);
+    // 量化前只外扩 1px，避免吞掉靠纸边保留的最后一个 8px 块。
+    strokeInfillFrame(mCtx, panel, '#ffffff', fineGuides ? 2 : maskParams.maskExpandPx * 2);
   };
   for (const panel of regPolys) paintMask(panel);
   for (const bz of breakouts) {
@@ -1767,6 +1816,7 @@ export const renderComicZoneInfillTemplate = async (
         mode: 'full-page',
         gutterColor,
         isFlashback,
+        ...(fineGuides ? { axisCropPx: 2, slantedCropPx: 4 } : {}),
         panels: panelPolys.map(panel => panel.spec),
       };
     }

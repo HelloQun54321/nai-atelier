@@ -147,3 +147,25 @@ describe('漫画锁框底图与逐格裁切描述', () => {
     expect(legacy.preparedEdit.compositeMask).toBeInstanceOf(Blob);
   });
 });
+
+it('整页外延只改变生成引导，成品保留画格坐标、框宽和颜色', async () => {
+  const strokes = recordStrokes();
+  const page = createInitialComicDraft('grid-six');
+  page.panels = [0, 1].map(i => ({
+    ...page.panels[0], id: String(i), points: rectToPolygon(0.04, 0.04 + i * 0.48, 0.92, 0.44),
+    borderWidth: 5, borderColor: '#123456',
+  }));
+  const before = JSON.stringify(page.panels);
+  const zone = { rect: fullPage, resolution: { width: 512, height: 512 } };
+  const { preparedEdit } = await renderComicZoneInfillTemplate(page, zone);
+  expect(strokes.some(s => s.segment[0] === 8 && s.segment[1] === 8)).toBe(true);
+  expect(strokes.every(s => s.width === 2)).toBe(true);
+  expect(preparedEdit.panelTrimComposition).toMatchObject({ axisCropPx: 2, slantedCropPx: 4 });
+  expect(preparedEdit.panelTrimComposition?.panels[0]).toMatchObject({
+    borderWidth: 5, borderColor: '#123456', points: page.panels[0].points.map(p => [p.x, p.y]),
+  });
+  expect(JSON.stringify(page.panels)).toBe(before);
+  page.panels[1].points = rectToPolygon(0.04, 0.4, 0.92, 0.45);
+  const overlapping = await renderComicZoneInfillTemplate(page, zone);
+  expect(overlapping.preparedEdit.panelTrimComposition?.axisCropPx).toBeUndefined();
+});
