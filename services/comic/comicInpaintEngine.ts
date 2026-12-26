@@ -106,12 +106,14 @@ export const computePageCoverViewport = (
   return { offX: 0, offY: (bh - visH) / 2, visW: bw, visH };
 };
 
-const resolveStrength = (value: number | undefined): number => {
+export const resolvePanelRedrawStrength = (value: number | undefined): number => {
   const raw = typeof value === 'number' && Number.isFinite(value)
     ? value
     : COMIC_PANEL_INPAINT_DEFAULT_STRENGTH;
   return Math.max(0, Math.min(1, raw));
 };
+
+export const clearsPanelBeforeRedraw = (strength?: number): boolean => resolvePanelRedrawStrength(strength) >= 0.98;
 
 const findNearestSpeakerAnchor = (
   bubble: ComicAnchor,
@@ -212,7 +214,7 @@ export const buildComicPanelInpaintRequest = (
     width: roundCoord((rectBottomRight.x - rectTopLeft.x) / baseWidth),
     height: roundCoord((rectBottomRight.y - rectTopLeft.y) / baseHeight),
   };
-  const strength = resolveStrength(options?.strength);
+  const strength = resolvePanelRedrawStrength(options?.strength);
   const dialogueMode: ComicDialogueMode = page.dialogueMode === 'ai-bubble' ? 'ai-bubble' : 'clean-vector';
   const warnings: string[] = [];
 
@@ -415,7 +417,7 @@ export const planComicPanelInpaint = (input: PanelInpaintInput) => {
     protectedPanels,
     params,
     guideColor: isFlashback ? '#ffffff' : '#0a0a0a',
-    clearInterior: resolveStrength(input.strength) >= 0.98,
+    clearInterior: clearsPanelBeforeRedraw(input.strength),
   };
 };
 

@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowRightLeft,
   ArrowUp,
+  BookOpen,
   Brush,
   ChevronRight,
   Copy,
@@ -22,7 +23,7 @@ import {
   SettingsDisclosure,
   SettingsSelect,
 } from '../SettingsUI';
-import { EmptyState, SegmentedControl } from '../DesignSystem';
+import { EmptyState, SegmentedControl, ToolbarButton } from '../DesignSystem';
 import {
   COMIC_CUSTOM_ASSET_ACCEPT,
   compressBubbleImageToDataUrl,
@@ -1084,18 +1085,20 @@ export const ComicInspectorLayersTab: React.FC<ComicInspectorLayersTabProps> = (
           <EmptyState
             icon={<Type aria-hidden="true" />}
             title={t('本页还没有嵌字')}
-            hint={t('在画布创建气泡或文字后会列在这里，可上下调整层级。')}
             action={(
-                <button
-                  type="button"
-                  {...COMIC_CONTROL_PROPS}
-                  data-control-size="compact"
-                  onClick={() => setFontLibraryOpen(true)}
-                  className={COMIC_GHOST_BTN_CLASS}
-              >
-                <Type className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t('管理字体')}</span>
-              </button>
+              <div className="flex flex-wrap justify-center gap-2">
+                {!aiBubbleMode && (
+                  <ToolbarButton tone="primary" aria-pressed={activeTool === 'bubble'} onClick={() => onSelectTool('bubble')}>
+                    <MessageCircle aria-hidden="true" />{t('气泡')}
+                  </ToolbarButton>
+                )}
+                <ToolbarButton aria-pressed={activeTool === 'text'} onClick={() => onSelectTool('text')}>
+                  <Type aria-hidden="true" />{t('文字')}
+                </ToolbarButton>
+                <ToolbarButton aria-label={t('管理字体')} title={t('管理字体')} onClick={() => setFontLibraryOpen(true)}>
+                  <BookOpen aria-hidden="true" />
+                </ToolbarButton>
+              </div>
             )}
           />
         ) : (

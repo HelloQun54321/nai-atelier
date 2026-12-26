@@ -2593,6 +2593,32 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(notify.mock.calls.some(call => call[1] === 'error' && String(call[0]).includes('上限'))).toBe(true);
   });
 
+  it('模板保护已写分镜，取消不写入，替换可撤销，副本不覆盖原稿', async () => {
+    vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
+    renderStudio();
+    fireEvent.click(screen.getByRole('tab', { name: '分镜' }));
+    if (!screen.queryByLabelText('本格画面描述')) fireEvent.click(screen.getByRole('button', { name: '新建分镜格' }));
+    const input = () => screen.getByLabelText('本格画面描述') as HTMLTextAreaElement;
+    fireEvent.change(input(), { target: { value: 'silver moon' } });
+    const open = () => {
+      fireEvent.click(screen.getByRole('button', { name: '分镜模板' }));
+      fireEvent.click(screen.getByRole('button', { name: '套用模板 六格叙事' }));
+      return within(screen.getByRole('alertdialog', { name: '更换分镜模板' }));
+    };
+    fireEvent.click(open().getByRole('button', { name: '取消' }));
+    expect(input().value).toBe('silver moon');
+    fireEvent.click(open().getByRole('button', { name: '替换本页' }));
+    await screen.findByRole('button', { name: '切换到第 6 格' });
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    expect(input().value).toBe('silver moon');
+    fireEvent.click(open().getByRole('button', { name: '在副本应用' }));
+    await screen.findByRole('button', { name: '切换到第 6 格' });
+    expect(screen.getByText('2/2')).toBeTruthy();
+    expect(input().value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: '切换到 P01' }));
+    await waitFor(() => expect(input().value).toBe('silver moon'));
+  });
+
   it('slims the template popover to flat ordered cards with a template manager entry', async () => {
     vi.spyOn(comicBookshelfService, 'loadBooks').mockResolvedValue({ books: [], syncedToServer: false });
     renderStudio();

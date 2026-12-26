@@ -283,7 +283,9 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
     : undefined;
   // 撤销或删除画格后，失去所属格的前景不能回退成整页生成。
   const generateDisabled = generating || (editingBreakout ? !regenerateBreakout : !canGenerate || pageZoneHardExceeded || missingFrames);
-  const primaryLabel = editingBreakout ? t('重新生成破格前景') : hasPageImage ? t('重新生成整页') : t('生成整页');
+  const pageAction = hasPageImage ? t('重新生成整页') : t('生成整页');
+  const primaryLabel = editingBreakout ? t('重新生成破格前景') : pageAction;
+  const requestCount = editingBreakout ? 1 : pagePlan.zones.length;
   const PrimaryIcon = editingBreakout ? RefreshCw : WandSparkles;
   const primaryCost = editingBreakout ? breakoutCost : estimatedCost;
   const generateProgressText = generationStageText || t('生成中…');
@@ -448,6 +450,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
 
       <ComicGenerateBar
         primaryLabel={primaryLabel}
+        requestCount={requestCount}
         primaryIcon={<PrimaryIcon className="h-4 w-4 flex-none" aria-hidden="true" />}
         cost={primaryCost}
         costLabel={primaryCost > 0 ? formatGenerationCostLabel(primaryCost, draft.v5Model) : undefined}

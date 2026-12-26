@@ -194,6 +194,7 @@ type DragAction =
     startClientY: number;
     grabOffsetX: number;
     grabOffsetY: number;
+    origAutoPosition?: boolean;
     origAnchorX: number;
     origAnchorY: number;
     moved: boolean;
@@ -1092,7 +1093,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
       beginPanelChange();
       onUpdatePanel(activeMove.panelId, current => ({
         ...current,
-        anchors: current.anchors.map(a => a.id === activeMove.anchorId ? { ...a, x: nx, y: ny } : a),
+        anchors: current.anchors.map(a => a.id === activeMove.anchorId ? { ...a, x: nx, y: ny, autoPosition: false } : a),
       }), false);
       return;
     }
@@ -1260,7 +1261,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         // 手势被系统打断：回滚到拖动前坐标并清空基线，不压入撤销栈
         onUpdatePanel(drag.panelId, panel => ({
           ...panel,
-          anchors: panel.anchors.map(a => a.id === drag.anchorId ? { ...a, x: drag.origAnchorX, y: drag.origAnchorY } : a),
+          anchors: panel.anchors.map(a => a.id === drag.anchorId ? { ...a, x: drag.origAnchorX, y: drag.origAnchorY, autoPosition: drag.origAutoPosition } : a),
         }), false);
         onCommitPanelEdit?.(drag.panelId, 'anchor');
       } else if (drag.moved) {
@@ -2480,6 +2481,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
                               startClientY: event.clientY,
                               grabOffsetX: rotated.x - pointerStart.x,
                               grabOffsetY: rotated.y - pointerStart.y,
+                              origAutoPosition: anchor.autoPosition,
                               origAnchorX: anchor.x,
                               origAnchorY: anchor.y,
                               moved: false,

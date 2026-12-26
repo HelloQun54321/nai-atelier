@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComicInspector } from '../../components/comic/ComicInspector';
 import { ComicBreakoutDialog } from '../../components/comic/ComicBreakoutDialog';
 import { createInitialComicDraft } from '../../services/comic/comicGeometry';
-import type { ComicBreakoutLayer } from '../../services/comic/comicTypes';
+import type { ComicBreakoutLayer, ComicPanel } from '../../services/comic/comicTypes';
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
@@ -76,12 +76,52 @@ describe('漫画生成范围', () => {
     expect(onRedrawPanel).toHaveBeenCalledTimes(1);
   });
 
+  it('六格预告两次生成，单格和没有分开的普通页保持原标签', () => {
+    const props = setupPage();
+    const draft = createInitialComicDraft('grid-six');
+    draft.globalBasePrompt = 'ink';
+    const { rerender } = render(<ComicInspector {...props} draft={draft} />);
+    fireEvent.click(button('生成整页 · 2 次'));
+    expect(props.onGeneratePage).toHaveBeenCalledTimes(1);
+    draft.aiPage.generatedPageImage = { url: '/p.png', width: draft.width, height: draft.height };
+    rerender(<ComicInspector {...props} draft={draft} />);
+    expect(button('重新生成整页 · 2 次')).toBeTruthy();
+    expect(button('重绘第 1 格')).toBeTruthy();
+    rerender(<ComicInspector {...props} />);
+    expect(button('生成整页')).toBeTruthy();
+  });
+
+  function StatefulInspector(props: React.ComponentProps<typeof ComicInspector>) {
+    const [draft, setDraft] = React.useState(props.draft);
+    return <ComicInspector {...props} draft={draft}
+      onUpdatePanel={(id: string, apply: (panel: ComicPanel) => ComicPanel) =>
+        setDraft(page => ({ ...page, panels: page.panels.map(panel => panel.id === id ? apply(panel) : panel) }))} />;
+  }
+
+  it('强度保存在目标格，跨格不带入清空重画状态，菜单和主操作一致', () => {
+    const props = setupPage();
+    props.draft.aiPage.generatedPageImage = { url: '/page.png', width: 832, height: 1216 };
+    const { rerender } = render(<StatefulInspector {...props} />);
+    const slider = () => screen.getByRole('slider', { name: '重绘强度' }) as HTMLInputElement;
+    fireEvent.change(slider(), { target: { value: '0.97' } });
+    expect(button('重绘第 2 格')).toBeTruthy();
+    fireEvent.change(slider(), { target: { value: '0.98' } });
+    fireEvent.click(button('重画第 2 格'));
+    expect(props.onRedrawPanel).toHaveBeenLastCalledWith(props.draft.panels[1].id, 0.98);
+    rerender(<StatefulInspector {...props} selection={{ kind: 'panel', id: props.draft.panels[0].id }} />);
+    expect(slider().valueAsNumber).toBe(0.88);
+    rerender(<StatefulInspector {...props} />);
+    expect(slider().valueAsNumber).toBe(0.98);
+    fireEvent.click(button('分镜格更多操作'));
+    expect(within(screen.getByRole('dialog', { name: '分镜格操作' })).getByRole('button', { name: '重画第 2 格' })).toBeTruthy();
+  });
+
   it('窄屏画格菜单沿用当前重绘强度，取消或确认后清理预览', () => {
     vi.stubGlobal('innerWidth', 375);
     const props = setupPage();
     const { draft, onGenerationPreview, onRedrawPanel } = props;
     draft.aiPage.generatedPageImage = { url: '/page.png', width: draft.width, height: draft.height };
-    render(<ComicInspector {...props} />);
+    render(<StatefulInspector {...props} />);
     fireEvent.change(screen.getByRole('slider', { name: '重绘强度' }), { target: { value: '0.73' } });
     const openMenu = () => {
       fireEvent.click(button('分镜格更多操作'));

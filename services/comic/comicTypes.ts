@@ -159,6 +159,8 @@ export interface ComicAnchor {
   x: number;
   y: number;
   enabled: boolean;
+  /** 仅新增且未手动移过的定位点可随同类新点让位，旧数据按手动处理。 */
+  autoPosition?: boolean;
   bubbleShape?: ComicBubbleShape;
   bubbleText?: string;
   /** 可视化气泡锚点在画布上的实际尺寸与尾巴/排布（不再是盲点圆点）。 */
@@ -211,6 +213,8 @@ export interface ComicPanel {
   negativePrompt: string;
   anchors: ComicAnchor[];
   useCoords: boolean;
+  /** 仅本格的返修强度，缺省沿用默认值。 */
+  redrawStrength?: number;
   /** 若用户手动覆盖了该格尺寸则记录；缺省按画格比例自动匹配 Opus 免费分辨率。 */
   customWidth?: number;
   customHeight?: number;

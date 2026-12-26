@@ -220,6 +220,7 @@ ComicMiniIconButton.displayName = 'ComicMiniIconButton';
 export interface ComicGenerateBarProps {
   /** 主按钮文案：「生成」或「重新生成」 */
   primaryLabel: string;
+  requestCount?: number;
   /** 主按钮图标（可选） */
   primaryIcon?: React.ReactNode;
   /** 预估费用；为 0 或未传时不显示费用徽标 */
@@ -251,6 +252,7 @@ export interface ComicGenerateBarProps {
 /** 漫画检查器底部固定生成栏：对齐实验室单颗主生成按钮（内联费用徽标、阶段进度与停止交互）。 */
 export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   primaryLabel,
+  requestCount = 1,
   primaryIcon,
   cost,
   costLabel,
@@ -266,6 +268,7 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   showWarningText = false,
   className = '',
 }) => {
+  const countText = requestCount > 1 ? t('{0} 次', [requestCount]) : '';
   const showCost = !generating && cost !== undefined && cost > 0;
   const showStop = Boolean((stopping ?? generating) && onStop);
   const disabledReason = disabled ? (warningText || t('当前不可生成')) : undefined;
@@ -291,12 +294,13 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
             {...previewEvents}
             disabled={disabled || !onPrimary}
             title={disabledReason}
-            aria-label={primaryLabel}
+            aria-label={countText ? [primaryLabel, countText].join(' · ') : primaryLabel}
             onClick={onPrimary}
             className="generation-action-button generation-action-button--workbench flex h-11 min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-sm font-semibold"
           >
             {primaryIcon}
             <span className="truncate">{primaryLabel}</span>
+            {countText && <span className="flex-none tabular-nums">· {countText}</span>}
             {showCost && (
               <span className="generation-action-button__cost flex-none">
                 {costLabel || `${cost} Anlas`}

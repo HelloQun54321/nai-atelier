@@ -8,7 +8,8 @@ import {
   formatGenerationCostLabel,
   usageForCostEstimate,
 } from '../../services/anlasBudget';
-import { getNaiChannelMode } from '../../services/naiChannel';
+import { appendComicAnchor } from '../../services/comic/comicAnchorPlacement';
+import { getNaiChannelMode, useNaiChannelMode } from '../../services/naiChannel';
 import { prepareGenerationWithPool } from '../../services/naiKeyPool';
 import { buildGenerationJobDescriptor } from '../../services/naiService';
 import type { GenerationJobDescriptor } from '../../services/generationJob';
@@ -454,6 +455,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useLanguage();
   const confirmAction = useConfirmDialog();
   const novelaiSubscription = useNovelaiUsage();
+  const channelMode = useNaiChannelMode();
 
   const [draft, setDraft] = useState<ComicPageDraft>(() => loadComicDraft());
   const draftRef = useRef(draft);
@@ -1835,26 +1837,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     return { ...current, panels: nextPanels };
   }, []);
 
-  const handleApplyTemplate = useCallback(async (templateId: string, scope: ComicTemplateScope = 'full') => {
-    const template = COMIC_LAYOUT_TEMPLATES.find(item => item.id === templateId);
-    if (!template) return;
-    const affectedHasImages = draft.panels.some(p => {
-      if (!p.image?.url) return false;
-      const b = getPanelBoundingBox(p.points, 1, 1);
-      return isPointInTemplateScope(b.cx, b.cy, scope);
-    });
-    if (affectedHasImages) {
-      const ok = await confirmAction({
-        title: t('套用新分镜模板？'),
-        message: t('套用模板会替换当前页面的分镜格布局（已生成的单格原图仍保留在生成历史中，也可随时撤销）。'),
-        confirmLabel: t('确认套用'),
-      });
-      if (!ok) return;
-    }
-    applyDraftChange(current => applyBuiltinTemplateToDraft(current, templateId, scope), true);
-    setSelection(defaultPanelSelection(draftRef.current.panels));
-  }, [applyBuiltinTemplateToDraft, applyDraftChange, confirmAction, draft.panels]);
-
   const collectCurrentTemplatePanels = useCallback((current: ComicPageDraft): ComicTemplatePanelInput[] => {
     return current.panels.map((panel): ComicTemplatePanelInput => ({
       ...panel,
@@ -1885,26 +1867,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const savedLabel = next[0]?.label || label;
     notify(t('已保存自定义模板「{0}」', [savedLabel]));
   }, [applyTemplateLibraryUpdate, collectCurrentTemplatePanels, draft, notify]);
-
-  const handleApplyCustomTemplate = useCallback(async (templateId: string, scope: ComicTemplateScope = 'full') => {
-    const template = customTemplates.find(item => item.id === templateId);
-    if (!template) return;
-    const affectedHasImages = draft.panels.some(p => {
-      if (!p.image?.url) return false;
-      const b = getPanelBoundingBox(p.points, 1, 1);
-      return isPointInTemplateScope(b.cx, b.cy, scope);
-    });
-    if (affectedHasImages) {
-      const ok = await confirmAction({
-        title: t('套用自定义模板「{0}」？', [template.label]),
-        message: t('切换模板将重置当前页面的分镜框与格内图片（可随时撤销 Ctrl+Z）。'),
-        confirmLabel: t('确认套用'),
-      });
-      if (!ok) return;
-    }
-    applyDraftChange(current => applyCustomTemplateToDraft(current, template, scope), true);
-    setSelection(defaultPanelSelection(draftRef.current.panels));
-  }, [applyCustomTemplateToDraft, applyDraftChange, confirmAction, customTemplates, draft.panels]);
 
   const handleRenameCustomTemplate = useCallback((templateId: string, label: string) => {
     const trimmed = label.trim();
@@ -2465,13 +2427,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     const panelId = breakoutTarget?.pageId === draft.id ? breakoutTarget.panelId
       : selection?.kind === 'breakout' ? draft.aiPage.breakoutLayers?.find(layer => layer.id === selection.id)?.homePanelId
         : undefined;
-    if (!panelId || getNaiChannelMode() === 'per-use') return 0;
+    if (!panelId || channelMode === 'per-use') return 0;
     const panel = draft.panels.find(item => item.id === panelId);
     if (!panel) return 0;
     const params = buildComicBreakoutParams(draft, panel);
     const info = novelaiSubscription.info;
     return estimateV45GenerationCost(params, (info?.tier ?? 3) >= 3, info?.usage?.isNegative === true);
-  }, [breakoutTarget, draft, selection, novelaiSubscription.info]);
+  }, [channelMode, breakoutTarget, draft, selection, novelaiSubscription.info]);
 
   const handleGenerateBreakout = useCallback(async (subject: Pick<ComicBreakoutLayer, 'prompt' | 'negativePrompt'>) => {
     if (generationInFlightRef.current || !breakoutTarget) return;
@@ -2572,6 +2534,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 
   // 估算当前整页（含自动拆分区）总费用，与右侧操作台生成条保持一致。
   const estimatedCost = useMemo(() => {
+    if (channelMode === 'per-use') return 0;
     const plan = planComicPageZones(draft);
     const opusTier = novelaiSubscription.info?.tier ?? 3;
     const exhausted = novelaiSubscription.info?.usage?.isNegative === true;
@@ -2583,7 +2546,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         : estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, exhausted);
     }
     return total;
-  }, [draft, forceEmptySeed, novelaiSubscription.info]);
+  }, [channelMode, draft, forceEmptySeed, novelaiSubscription.info]);
 
   // 核心：整页生成（V5 Infill Variant C+ 精准锁框，超限自动拆双区并无缝拼合）
   const handleGeneratePage = useCallback(async (options?: {
@@ -4000,7 +3963,10 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       : t('已导入 {0} 张插入页（已统一为 {1}×{2}）', [createdPages.length, refPage.width, refPage.height]));
   }, [activeBookId, insertPageBookId, notify, persistBooks, switchToPage]);
 
-  const handleDuplicatePageInBook = useCallback((bookId: string, pageId: string, options?: { switchToNewPage?: boolean }) => {
+  const handleDuplicatePageInBook = useCallback((bookId: string, pageId: string, options?: {
+    switchToNewPage?: boolean;
+    prepareCopy?: (page: ComicPageDraft) => ComicPageDraft;
+  }) => {
     const target = booksRef.current.find(b => b.id === bookId);
     const leaving = draftRef.current;
     const mergedBasePages = target && bookId === activeBookIdRef.current
@@ -4008,12 +3974,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       : target?.pages;
     const source = mergedBasePages?.find(p => p.id === pageId);
     if (!target || !mergedBasePages || !source) return;
-    const clone: ComicPageDraft = {
+    const copy: ComicPageDraft = {
       ...structuredClone(source),
       id: createUuid(),
       title: `${source.title || '漫画页'} 副本`,
       updatedAt: Date.now(),
     };
+    const clone = options?.prepareCopy ? syncComicLayerStack(options.prepareCopy(copy)) : copy;
     const idx = mergedBasePages.findIndex(p => p.id === pageId);
     const rawNextPages = [...mergedBasePages];
     rawNextPages.splice(idx + 1, 0, clone);
@@ -4040,6 +4007,61 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       title: clone.title,
     };
   }, [notify, persistBooks, switchToPage, syncActiveDraftTitle]);
+
+  // 内置模板、自定义模板和助手共用同一保护。仅检查本次替换会触及的画格。
+  const applyTemplateWithProtection = useCallback(async (
+    transform: (page: ComicPageDraft) => ComicPageDraft,
+    scope: ComicTemplateScope,
+  ): Promise<ComicPageDraft | undefined> => {
+    const original = draftRef.current;
+    const bookId = activeBookIdRef.current;
+    const affected = original.panels.filter(p => {
+      const b = getPanelBoundingBox(p.points, 1, 1);
+      return isPointInTemplateScope(b.cx, b.cy, scope);
+    });
+    const needsChoice = affected.length > 0 && (
+      Boolean(original.aiPage.generatedPageImage?.url)
+      || affected.some(p => p.prompt.trim() || p.negativePrompt?.trim() || p.image?.url || p.anchors.length
+        || original.aiPage.breakoutLayers?.some(layer => layer.homePanelId === p.id))
+    );
+    let copy = needsChoice;
+    if (needsChoice) {
+      const proceed = await confirmAction({
+        title: t('更换分镜模板'),
+        message: t('将重置 {0} 格的分镜与定位，保留整页底图。', [affected.length]),
+        confirmLabel: t('在副本应用'),
+        actionLabel: t('替换本页'),
+        onAction: () => { copy = false; },
+      });
+      if (!proceed) return;
+    }
+    if (original !== draftRef.current || bookId !== activeBookIdRef.current || generationInFlightRef.current || cleaningInFlightRef.current) {
+      notify(t('页面已变化或正在处理，请重新选择模板'), 'error');
+      return;
+    }
+    // 助手可能马上读回当前页、覆盖自定义模板，必须先提交新的分镜。
+    flushSync(() => {
+      if (copy) handleDuplicatePageInBook(bookId, original.id, { prepareCopy: transform });
+      else applyDraftChange(transform, true);
+    });
+    const next = draftRef.current;
+    if (copy && next.id === original.id) return;
+    const selected = defaultPanelSelection(next.panels);
+    latestComicSelectionRef.current = selected;
+    setSelection(selected);
+    return next;
+  }, [applyDraftChange, confirmAction, handleDuplicatePageInBook, notify]);
+
+  const handleApplyTemplate = useCallback((templateId: string, scope: ComicTemplateScope = 'full') => {
+    if (!COMIC_LAYOUT_TEMPLATES.some(template => template.id === templateId)) return;
+    return applyTemplateWithProtection(page => applyBuiltinTemplateToDraft(page, templateId, scope), scope);
+  }, [applyBuiltinTemplateToDraft, applyTemplateWithProtection]);
+
+  const handleApplyCustomTemplate = useCallback((templateId: string, scope: ComicTemplateScope = 'full') => {
+    const template = latestCustomTemplatesRef.current.find(item => item.id === templateId);
+    if (!template) return;
+    return applyTemplateWithProtection(page => applyCustomTemplateToDraft(page, template, scope), scope);
+  }, [applyCustomTemplateToDraft, applyTemplateWithProtection]);
 
   const handleDeletePageInBook = useCallback(async (
     bookId: string,
@@ -4728,7 +4750,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useAgentCommand({
     name: 'apply_comic_template',
     label: '套用漫画分镜模板',
-    description: '按 templateId 直接将内置或自定义分镜模板套用到当前漫画页（写入撤销栈，跳过确认弹窗）。',
+    description: '套用内置或自定义分镜模板。已有内容时由用户选择副本或本页，后续请使用返回的 pageId。',
     parameters: {
       type: 'object',
       properties: {
@@ -4741,7 +4763,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       required: ['templateId'],
     },
     scope: () => comicAgentScopeRef.current,
-    execute: (args) => {
+    execute: async (args) => {
       const templateId = typeof args.templateId === 'string' ? args.templateId.trim() : '';
       if (!templateId) {
         throw new Error('缺少 templateId，请先调用 list_comic_templates 获取有效模板 id');
@@ -4766,53 +4788,21 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         nextDraft.panels.filter(item => !beforeIds.has(item.id)).map(item => item.id)
       );
 
-      if (builtinMatch) {
-        let nextDraft: ComicPageDraft | undefined;
-        flushSync(() => applyDraftChange(current => {
-          nextDraft = syncComicLayerStack(applyBuiltinTemplateToDraft(current, builtinMatch.id, scope));
-          return nextDraft;
-        }, true));
-        if (!nextDraft) throw new Error('套用分镜模板失败，请重新读取');
-        latestComicDraftRef.current = nextDraft;
-        const nextSelection = defaultPanelSelection(nextDraft.panels);
-        latestComicSelectionRef.current = nextSelection;
-        setSelection(nextSelection);
-        return {
-          ok: true,
-          templateId: builtinMatch.id,
-          label: builtinMatch.label,
-          custom: false,
-          scope,
-          mode: nextDraft.creationMode,
-          panelCount: nextDraft.panels.length,
-          pageId: nextDraft.id,
-          panelIds: freshPanelIds(nextDraft),
-        };
-      }
-      if (customMatch) {
-        let nextDraft: ComicPageDraft | undefined;
-        flushSync(() => applyDraftChange(current => {
-          nextDraft = syncComicLayerStack(applyCustomTemplateToDraft(current, customMatch, scope));
-          return nextDraft;
-        }, true));
-        if (!nextDraft) throw new Error('套用分镜模板失败，请重新读取');
-        latestComicDraftRef.current = nextDraft;
-        const nextSelection = defaultPanelSelection(nextDraft.panels);
-        latestComicSelectionRef.current = nextSelection;
-        setSelection(nextSelection);
-        return {
-          ok: true,
-          templateId: customMatch.id,
-          label: customMatch.label,
-          custom: true,
-          scope,
-          mode: nextDraft.creationMode,
-          panelCount: nextDraft.panels.length,
-          pageId: nextDraft.id,
-          panelIds: freshPanelIds(nextDraft),
-        };
-      }
-      throw new Error(`未找到分镜模板「${templateId}」，请先调用 list_comic_templates 获取有效 templateId`);
+      const template = builtinMatch || customMatch;
+      if (!template) throw new Error('未找到分镜模板「' + templateId + '」，请先调用 list_comic_templates 获取有效 templateId');
+      const nextDraft = await (builtinMatch ? handleApplyTemplate : handleApplyCustomTemplate)(template.id, scope);
+      if (!nextDraft) return { ok: false, cancelled: true, pageId: currentDraft.id };
+      return {
+        ok: true,
+        templateId: template.id,
+        label: template.label,
+        custom: !builtinMatch,
+        scope,
+        mode: nextDraft.creationMode,
+        panelCount: nextDraft.panels.length,
+        pageId: nextDraft.id,
+        panelIds: freshPanelIds(nextDraft),
+      };
     },
   });
 
@@ -5260,22 +5250,24 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         label: explicitLabel || (castMember?.label || `${defaultPrefix} ${count + 1}`),
         prompt: explicitPrompt !== undefined ? explicitPrompt : (castMember?.prompt || ''),
         negativePrompt: explicitNegative !== undefined ? explicitNegative : (castMember?.negativePrompt || ''),
+        autoPosition: args.x === undefined && args.y === undefined,
         x: clampAnchorCoord(args.x, 0.3 + ((count * 0.2) % 0.45)),
         y: clampAnchorCoord(args.y, 0.3 + ((count * 0.2) % 0.45)),
         enabled: true,
         ...(sourceCharacterId ? { sourceCharacterId } : {}),
         ...(kind === 'bubble' ? { bubbleText: typeof args.bubbleText === 'string' ? args.bubbleText : '', bubbleShape: undefined, bubbleWritingMode: 'vertical' as const } : {}),
       };
+      const anchors = appendComicAnchor(panel, anchor, currentDraft);
       const nextSelection: ComicSelection = { kind: 'panel-anchor', panelId: panel.id, id: anchor.id };
       latestComicDraftRef.current = {
         ...currentDraft,
-        panels: currentDraft.panels.map(item => item.id === panel.id ? { ...item, anchors: [...item.anchors, anchor] } : item),
+        panels: currentDraft.panels.map(item => item.id === panel.id ? { ...item, anchors } : item),
       };
       latestComicSelectionRef.current = nextSelection;
-      handleUpdatePanel(panel.id, cur => ({ ...cur, anchors: [...cur.anchors, anchor] }), true);
+      handleUpdatePanel(panel.id, cur => ({ ...cur, anchors }), true);
       setInspectorTab('panel');
       setSelection(nextSelection);
-      return { ok: true, creationMode: 'manual', panelId: panel.id, index: count + 1, anchor };
+      return { ok: true, creationMode: 'manual', panelId: panel.id, index: count + 1, anchor: anchors[count] };
     },
   });
 
@@ -5317,6 +5309,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         ...(typeof args.label === 'string' ? { label: args.label } : {}),
         ...(typeof args.prompt === 'string' ? { prompt: args.prompt } : {}),
         ...(typeof args.negativePrompt === 'string' ? { negativePrompt: args.negativePrompt } : {}),
+        ...(args.x !== undefined || args.y !== undefined ? { autoPosition: false } : {}),
         ...(args.x !== undefined ? { x: clampAnchorCoord(args.x, anchor.x) } : {}),
         ...(args.y !== undefined ? { y: clampAnchorCoord(args.y, anchor.y) } : {}),
         ...(typeof args.enabled === 'boolean' ? { enabled: args.enabled } : {}),

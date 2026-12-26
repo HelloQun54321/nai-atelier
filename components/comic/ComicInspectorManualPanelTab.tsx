@@ -13,6 +13,7 @@ import {
   MoreVertical,
   Plus,
   RefreshCw,
+  Sparkles,
   RotateCcw,
   Trash2,
   Upload,
@@ -26,7 +27,8 @@ import {
   COMIC_ANCHOR_SOFT_LIMIT,
   evaluateAnchorGuard,
 } from '../../services/comic/comicPromptBuilder';
-import { COMIC_PANEL_INPAINT_DEFAULT_STRENGTH } from '../../services/comic/comicInpaintEngine';
+import { appendComicAnchor } from '../../services/comic/comicAnchorPlacement';
+import { clearsPanelBeforeRedraw, resolvePanelRedrawStrength } from '../../services/comic/comicInpaintEngine';
 import type {
   ComicAnchor,
   ComicAnchorKind,
@@ -124,7 +126,9 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onCommitPanelSliderEdit,
 }) => {
   const personalLibrary = usePromptLibrary();
-  const [redrawStrength, setRedrawStrength] = useState(COMIC_PANEL_INPAINT_DEFAULT_STRENGTH);
+  const redrawStrength = resolvePanelRedrawStrength(activePanel?.redrawStrength);
+  const clearBeforeRedraw = clearsPanelBeforeRedraw(redrawStrength);
+  const RedrawIcon = clearBeforeRedraw ? Sparkles : RefreshCw;
   const anchorRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [expandedAnchorId, setExpandedAnchorId] = useState<string>('');
   const [negOpen, setNegOpen] = useState(false);
@@ -141,7 +145,8 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const promptMenuBtnRef = useRef<HTMLButtonElement>(null);
   const activePanelId = activePanel?.id;
   const panelNumber = draft.panels.findIndex(panel => panel.id === activePanelId) + 1;
-  const redrawLabel = t('重绘第 {0} 格', [panelNumber]);
+  const redrawLabel = clearBeforeRedraw ? t('重画第 {0} 格', [panelNumber]) : t('重绘第 {0} 格', [panelNumber]);
+  const redrawHint = clearBeforeRedraw ? t('清空格内画面后重画') : undefined;
   const isAiFreeLayout = draft.aiPage?.layoutLockMode === 'txt2img';
 
   useEffect(() => {
@@ -214,21 +219,18 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   const addAnchorToPanel = (panel: ComicPanel, kind: ComicAnchorKind, seed?: { label?: string; prompt?: string; negativePrompt?: string; sourceCharacterId?: string }) => {
     if (panel.anchors.length >= COMIC_ANCHOR_HARD_LIMIT) return;
     const countOfKind = panel.anchors.filter(a => a.kind === kind).length + 1;
-    const bubbleCount = panel.anchors.filter(a => a.kind === 'bubble').length;
     const next: ComicAnchor = {
       id: createUuid(),
       kind,
       label: seed?.label || `${ANCHOR_META[kind].label} ${countOfKind}`,
       prompt: seed?.prompt || '',
       negativePrompt: seed?.negativePrompt || '',
-      // 气泡定位点默认落在画格上半区安全区，多泡左右错开
-      x: kind === 'bubble' ? (bubbleCount % 2 === 0 ? 0.25 : 0.75) : 0.5,
-      y: kind === 'bubble' ? (bubbleCount % 2 === 0 ? 0.18 : 0.22) : 0.5,
+      x: 0.5, y: 0.5, autoPosition: true,
       enabled: true,
       ...(kind === 'bubble' ? { bubbleShape: undefined, bubbleText: '', bubbleWritingMode: 'vertical' as const } : {}),
       ...(seed?.sourceCharacterId ? { sourceCharacterId: seed.sourceCharacterId } : {}),
     };
-    onUpdatePanel(panel.id, current => ({ ...current, anchors: [...current.anchors, next] }), true);
+    onUpdatePanel(panel.id, current => ({ ...current, anchors: appendComicAnchor(current, next, draft) }), true);
     setExpandedAnchorId(next.id);
     onSelect({ kind: 'panel-anchor', panelId: panel.id, id: next.id });
   };
@@ -495,18 +497,23 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                   step={0.01}
                   value={redrawStrength}
                   disabled={generating}
-                  onChange={event => setRedrawStrength(event.currentTarget.valueAsNumber)}
+                  aria-valuetext={clearBeforeRedraw ? redrawStrength.toFixed(2) + " · " + redrawHint : undefined}
+                  onChange={event => {
+                    const value = event.currentTarget.valueAsNumber;
+                    onUpdatePanel(activePanel.id, p => ({ ...p, redrawStrength: value }), false);
+                  }}
                   className="h-7 w-14 grow cursor-pointer accent-[var(--nai-accent)] disabled:opacity-50"
                 />
-                <span className="font-medium tabular-nums">{redrawStrength.toFixed(2)}</span>
+                <span title={redrawHint} className={clearBeforeRedraw ? "font-semibold tabular-nums text-amber-700 dark:text-amber-300" : "font-medium tabular-nums"}>{redrawStrength.toFixed(2)}</span>
               </label>
               <ToolbarButton
                 {...redrawPreviewEvents}
+                title={redrawHint}
                 disabled={generating}
                 className="!px-2"
                 onClick={() => onRedrawPanel(activePanel.id, redrawStrength)}
               >
-                <RefreshCw aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
+                <RedrawIcon aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
                 <span>{redrawLabel}</span>
               </ToolbarButton>
             </div>
@@ -832,6 +839,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
             <button
               type="button"
               {...redrawPreviewEvents}
+              title={redrawHint}
               className={TOOLBAR_MENU_CLASS}
               disabled={generating}
               onClick={() => {
@@ -839,7 +847,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 setPanelMenuOpen(false);
               }}
             >
-              <RefreshCw aria-hidden="true" />
+              <RedrawIcon aria-hidden="true" />
               <span>{redrawLabel}</span>
             </button>
           )}

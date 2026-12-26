@@ -1,4 +1,5 @@
 import { createUuid } from '../id';
+import { arrangeDefaultAnchors } from './comicAnchorPlacement';
 import { COMIC_BUBBLE_SHAPES } from './comicArtwork';
 import {
   clampAnchorCoord,
@@ -369,6 +370,7 @@ export function buildStoryboardPanelsFromPlan(
       });
       if (!anchor) continue;
       anchorSequence += 1;
+      if (raw.x == null && raw.y == null) anchor.autoPosition = true;
       bucket.push(anchor);
       buckets.set(placed.panelId, bucket);
     }
@@ -391,6 +393,11 @@ export function buildStoryboardPanelsFromPlan(
     })
   );
 
+  const placeDefaults = (panel: ComicPanel, anchors: ComicAnchor[]) => {
+    const people = arrangeDefaultAnchors({ ...panel, anchors }, 'character', draft);
+    return arrangeDefaultAnchors({ ...panel, anchors: people }, 'bubble', draft);
+  };
+
   const sourcePanels = readSourcePanels(input);
   const preserveExisting = input.preserveExistingPanels === true && draft.panels.length > 0;
 
@@ -408,9 +415,8 @@ export function buildStoryboardPanelsFromPlan(
       if (rawId) targetIndex = panels.findIndex(panel => panel.id === rawId);
       if (targetIndex < 0 && index < panels.length) targetIndex = index;
       if (targetIndex < 0) {
-        const created = createPanelFromInput(raw, panels.length, style, usedPanelIds);
-        panels.push(created);
-        continue;
+        targetIndex = panels.length;
+        panels.push(createPanelFromInput(raw, targetIndex, style, usedPanelIds));
       }
       const target = panels[targetIndex];
       const updated: ComicPanel = { ...target };
@@ -424,7 +430,7 @@ export function buildStoryboardPanelsFromPlan(
           y: readFiniteNumber(anchor.y) ?? 0.5,
           panelId: target.id,
         }));
-        updated.anchors = (perPanel.get(target.id) || []).slice(0, COMIC_ANCHOR_HARD_LIMIT);
+        updated.anchors = placeDefaults(updated, perPanel.get(target.id) || []);
       }
       panels[targetIndex] = updated;
     }
@@ -433,7 +439,7 @@ export function buildStoryboardPanelsFromPlan(
       for (let index = 0; index < panels.length; index += 1) {
         const mapped = pageAnchors.get(panels[index].id);
         if (mapped && mapped.length > 0) {
-          panels[index] = { ...panels[index], anchors: mapped.slice(0, COMIC_ANCHOR_HARD_LIMIT) };
+          panels[index] = { ...panels[index], anchors: placeDefaults(panels[index], mapped) };
         }
       }
     }
@@ -465,9 +471,8 @@ export function buildStoryboardPanelsFromPlan(
   const pageAnchors = distributePageAnchors(panels);
   for (const panel of panels) {
     const mapped = pageAnchors.get(panel.id);
-    if (!mapped || mapped.length === 0) continue;
-    const combined = [...panel.anchors, ...mapped].slice(0, COMIC_ANCHOR_HARD_LIMIT);
-    panel.anchors = combined;
+    const combined = [...panel.anchors, ...(mapped || [])].slice(0, COMIC_ANCHOR_HARD_LIMIT);
+    panel.anchors = placeDefaults(panel, combined);
   }
 
   if (!panels.length) throw new Error('分镜规划未包含任何有效分镜格，请检查 guidePanels 或 panels');
