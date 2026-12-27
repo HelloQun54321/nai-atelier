@@ -37,7 +37,7 @@ it('手选密钥用于本轮每张图和费用记录，不切换全局密钥', a
   await beginRollGeneration(rollFixture(), [candidateFixture('a'), candidateFixture('b')], 'synthetic-alt', 0, false, 'round', false, false, 'secondary');
   expect(mocks.build.mock.calls.map(([input]) => input.apiKey)).toEqual(['synthetic-alt', 'synthetic-alt']);
   expect(mocks.begin).toHaveBeenCalledWith(expect.objectContaining({
-    isolatedKey: true, key: 'synthetic-alt', meta: { experimentId: 'synthetic-experiment', roundId: 'round', keyId: 'secondary' },
+    isolatedKey: true, key: 'synthetic-alt', meta: { experimentId: 'synthetic-experiment', roundId: 'round', candidateIds: ['a', 'b'], keyId: 'secondary' },
   }));
   expect(sessionStorage.getItem('nai_api_key')).toBe('synthetic-key');
 });

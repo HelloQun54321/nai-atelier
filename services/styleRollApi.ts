@@ -87,9 +87,10 @@ export async function loadRollHistory(experimentId: string): Promise<LocalGenIte
 
 export function rollCandidateImages(experiment: RollExperiment, history: LocalGenItem[]): Map<string, LocalGenItem> {
   const images = new Map<string, LocalGenItem>();
+  const byModule = new Map(experiment.candidates.map(candidate => [rollCandidateModuleId(candidate.id), candidate]));
   for (const item of [...history].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))) {
     if (item.sourceChainId !== rollSourceId(experiment.id) || item.edit) continue;
-    const candidate = experiment.candidates.find(candidate => item.modules?.some(module => module.id === rollCandidateModuleId(candidate.id)));
+    const candidate = item.modules?.map(module => byModule.get(module.id)).find(Boolean);
     if (!candidate || images.has(candidate.id)) continue;
     // 候选与图片由历史记录 modules 里的候选 ID 唯一关联（uuid），这就是最强归属依据：
     // 旧记录没有模板指纹，改过提示词也不能靠 prompt 比对把旧图丢掉；configKey 仅作来源信息保留。

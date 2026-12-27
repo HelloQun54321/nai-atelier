@@ -625,7 +625,7 @@ export function rollCandidateToChain(experiment: RollExperiment, candidate: Roll
   return {
     id: '', userId: '', name, description: 'Roll 串',
     type: 'style', basePrompt: rollPrompt(experiment.template, candidate.tags), negativePrompt: experiment.template.negativePrompt,
-    params: structuredClone(experiment.template.params), modules: [], variableValues: { subject: '' }, tags: [],
+    params: rollGenerationParams(experiment.template), modules: [], variableValues: { subject: '' }, tags: [],
     previewImage: imageUrl, createdAt: Date.now(), updatedAt: Date.now(),
   };
 }

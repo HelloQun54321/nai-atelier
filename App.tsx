@@ -402,7 +402,7 @@ const App = () => {
         if (isGenerationJobTerminal(session.state)) continue;
         if (isPlaygroundChainId(scope)) {
           next.add(makePlaygroundTabId(scope));
-        } else if (scope === 'roll' || scope.startsWith('roll:')) {
+        } else if (scope === 'roll' || scope.startsWith('roll:') || scope.startsWith('style-roll:')) {
           next.add(makeViewTabId('roll'));
         } else if (scope) {
           next.add(makeEditTabId(scope));

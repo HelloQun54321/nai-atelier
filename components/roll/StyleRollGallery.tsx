@@ -43,6 +43,7 @@ interface Props {
     /** 本轮下一张待生成候选：错误与费用确认显示在这一张。 */
     nextId?: string;
     running: boolean;
+    locked?: boolean;
     paused: boolean;
     awaiting: boolean;
     saving: boolean;
@@ -141,7 +142,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
 
       {!selecting && <div data-image-action-left className="absolute left-2.5 top-2.5 z-20 flex flex-col items-start gap-1.5">
         <div data-card-action="true" className="hover-reveal-md">
-          <button type="button" aria-label={t('删除候选 {0}', [index])} title={t('删除')} disabled={busy} onClick={event => { event.stopPropagation(); onArchive(candidate.id); }} className="nai-float-btn mobile-size-locked flex items-center justify-center rounded-full bg-black/50 text-white shadow-md transition-[transform,opacity,background-color,border-color] hover:scale-110 hover:bg-red-600 active:scale-95 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
+          <button type="button" aria-label={t('删除候选 {0}', [index])} title={t('删除')} disabled={busy || generationState?.locked} onClick={event => { event.stopPropagation(); onArchive(candidate.id); }} className="nai-float-btn mobile-size-locked flex items-center justify-center rounded-full bg-black/50 text-white shadow-md transition-[transform,opacity,background-color,border-color] hover:scale-110 hover:bg-red-600 active:scale-95 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white">
             <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -157,11 +158,15 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
             </span>
           </div>
             : <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 px-4 text-center">
-              {!historyReady ? (historyLoading ? <InlineSpinner label={t('加载中…')} className="text-xs" /> : <div className="text-xs font-medium">{t('历史暂不可用')}</div>) : (() => {
+              {selecting ? <span className="text-xs font-medium text-gray-500">{t('待生成')}</span> : !historyReady && !generationState?.running ? (historyLoading ? <InlineSpinner label={t('加载中…')} className="text-xs" /> : <div className="text-xs font-medium">{t('历史暂不可用')}</div>) : (() => {
                 const state = generationState, position = positions?.get(candidate.id);
                 const isNext = state?.nextId === candidate.id;
                 const isGenerating = state?.generatingId === candidate.id;
-                const error = isNext ? state?.error : null;
+                const error = isNext && !state?.running ? state?.error : null;
+                // 多个轮次可以同时有空卡，只有这次提交的候选才在排队。
+                if (state?.locked && (!state.running || (!isNext && !isGenerating && !position))) {
+                  return <span className="text-xs font-medium text-gray-500">{t('待生成')}</span>;
+                }
                 const positionLabel = position ? t('本批第 {0}/{1} 张', [position.index, position.total]) : '';
                 const canResumeBatch = Boolean(pendingBatchCount > 1 && onGeneratePending);
                 const fire = (action?: () => void) => (event: React.MouseEvent) => { event.stopPropagation(); action?.(); };

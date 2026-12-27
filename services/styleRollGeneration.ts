@@ -36,6 +36,6 @@ export async function beginRollGeneration(experiment: RollExperiment, candidate:
   return beginGenerationSeries({ scope: rollSourceId(experiment.id), key, count: candidates.length, agent: false,
     // 可恢复：刷新/重开页面后找回本轮任务，仍可暂停、继续或取消；服务重启后页面提供「继续生成剩余」。
     resumable: true, ...(keyId ? { isolatedKey: true } : {}),
-    meta: { experimentId: experiment.id, ...(roundId ? { roundId } : {}), ...(keyId ? { keyId } : {}) },
+    meta: { experimentId: experiment.id, candidateIds: candidates.map(item => item.id), ...(roundId ? { roundId } : {}), ...(keyId ? { keyId } : {}) },
     descriptor: descriptors.length === 1 ? descriptors[0] : { ...descriptors[0], sequence: descriptors } });
 }

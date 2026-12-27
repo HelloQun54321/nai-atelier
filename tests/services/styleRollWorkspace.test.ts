@@ -12,13 +12,13 @@ const view = { filter: 'all', roundId: '', query: '', sort: 'new' };
 
 it('全部如实展示成图与待生成，编号、画师与轮次筛选一致，并按新旧排序', () => {
   const { e, images } = fixture();
-  expect(rollWorkspaceCandidates(e, images, view).map(item => item.id)).toEqual(['pending', 'saved', 'old']);
+  expect(rollWorkspaceCandidates(e, images, view).map(item => item.id)).toEqual(['saved', 'pending', 'old']);
   expect(rollWorkspaceCandidates(e, images, { ...view, sort: 'old' }).map(item => item.id)).toEqual(['old', 'saved', 'pending']);
   // 归档是历史遗留状态，任何视图都不再展示它（丢弃已改为直接删除）。
   expect(rollWorkspaceCandidates(e, images, { ...view, query: 'OLD artist' }).map(item => item.id)).toEqual(['old']);
   expect(rollWorkspaceCandidates(e, images, { ...view, query: '#2' }).map(item => item.id)).toEqual(['saved']);
   expect(rollWorkspaceCandidates(e, images, { ...view, query: '2' }).map(item => item.id)).toEqual(['saved']);
-  expect(rollWorkspaceCandidates(e, images, { ...view, roundId: 'current' }).map(item => item.id)).toEqual(['pending', 'saved']);
+  expect(rollWorkspaceCandidates(e, images, { ...view, roundId: 'current' }).map(item => item.id)).toEqual(['saved', 'pending']);
   expect(rollWorkspaceCandidates(e, images, { ...view, roundId: 'missing' })).toEqual([]);
 });
 
@@ -73,4 +73,12 @@ it('已保存筛选只返回已关联风格串且未归档的候选', () => {
   e.candidates[3].savedChainId = 'archived-chain';
   expect(rollWorkspaceCandidates(e, images, { ...view, filter: 'saved' }).map(item => item.id)).toEqual(['saved']);
   expect(rollWorkspaceCandidates(e, images, { ...view, filter: 'saved', roundId: 'old-round' })).toEqual([]);
+});
+
+it('轮内按提交顺序浏览，历史重复补图不改变原来的轮次', () => {
+  const { e, images } = fixture();
+  e.rounds.push({ id: 'legacy-retry', candidateIds: ['old', 'pending'], createdAt: 8 });
+  expect(rollWorkspaceCandidates(e, images, view).map(item => item.id)).toEqual(['saved', 'pending', 'old']);
+  expect(rollWorkspaceCandidates(e, images, { ...view, roundId: 'legacy-retry' })).toEqual([]);
+  expect(rollPendingCandidates(e, images, ['pending', 'old', 'pending']).map(item => item.id)).toEqual(['pending', 'old']);
 });

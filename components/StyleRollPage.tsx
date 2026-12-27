@@ -2,7 +2,7 @@ import { confirmationCostScope } from '../services/dailyConfirmation';
 import { flushSync } from 'react-dom';
 import { copyTagText } from '../services/externalImageTags';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, Heart, HeartOff, Layers, Dice5, FlaskConical, ImagePlus, ListChecks, LoaderCircle, PanelLeft, Pin, Plus, Save, SlidersHorizontal, Trash2, Users, X } from 'lucide-react';
+import { Ban, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, Heart, HeartOff, Layers, Dice5, FlaskConical, ImagePlus, ListChecks, LoaderCircle, PanelLeft, Pin, Plus, Save, SlidersHorizontal, Square, Trash2, Users, X } from 'lucide-react';
 import type { LocalGenItem, PromptChain } from '../types';
 import { MobileBottomSheet, MobileOverflowMenu } from './MobileUI';
 import { getLanguage, t, useLanguage } from '../services/i18n';
@@ -10,7 +10,7 @@ import { formatGenerationDuration, readGenerationDurationMs } from '../services/
 import { collectPrunableRollCandidateIds, createDefaultRollTemplate, DEFAULT_NEW_ROLL_RULES, DEFAULT_ROLL_RULES, formatRollStyle, getRollArtistRange, getRollPinnedArtists, makePinnedRollRecordName, nextRollRecordName, normalizeRollAutoPruneKeepRounds, removeRollCandidates, ROLL_MAX_ARTISTS, rollCandidateToChain, rollExperimentSummary, rollSourceId, type RollAutoPruneKeepRounds, type RollChainArtistSource, type RollCandidate, type RollExperiment, type RollExperimentSummary, type RollRepeatCooldown, type RollRules, type RollSourceWeightMode } from '../services/styleRoll';
 import { beginRollRound, currentRollRound } from '../services/styleRollWorkflow';
 import { getRollSeries, nextRollSeriesStep, ROLL_SERIES_STOP_LABELS, rollSeriesWouldOverflow, startRollSeries, stopRollSeries, type RollSeriesStopReason } from '../services/styleRollSeries';
-import { rollFavoriteMatches, rollPendingCandidates, rollWorkspaceCandidates } from '../services/styleRollWorkspace';
+import { rollBatchView, rollFavoriteMatches, rollPendingCandidates, rollWorkspaceCandidates, type RollBatch } from '../services/styleRollWorkspace';
 import { ARTIST_SAMPLES_CHANGED, getArtistSampleLibrary, normalizeArtistSampleTag } from '../services/artistSamples';
 import { loadArtistSampleUrls } from '../services/artistSampleUrls';
 import { getSampledArtistTags } from '../services/artistSampleDrafts';
@@ -26,7 +26,7 @@ import { getPoolMaxOpusPercent, prepareGenerationWithPool, reportPoolKeyCooldown
 import { isActiveOpusSubscription, useNovelaiUsage } from '../services/naiUsage';
 import { useNaiRuntime } from '../services/naiRuntime';
 import { getRuntimeNaiModelInfo } from '../services/naiModels';
-import { approveGenerationSeries, getGenerationSeriesSession, restoreGenerationSeriesSessions, stopGenerationSeriesSession, subscribeGenerationSeries, type GenerationSeriesSession } from '../services/generationSeries';
+import { approveGenerationSeries, clearInterruptedGenerationSeries, getGenerationSeriesSession, listInterruptedGenerationSeries, restoreGenerationSeriesSessions, stopGenerationSeriesSession, subscribeGenerationSeries, type GenerationSeriesSession } from '../services/generationSeries';
 import { getGenerationQueue, setGenerationInterval, setGenerationQueuePaused } from '../services/generationTask';
 import { DEFAULT_GENERATION_INTERVAL_JITTER_PERCENT, DEFAULT_GENERATION_INTERVAL_SECONDS, validateGenerationInterval, validateGenerationIntervalJitter } from '../worker/generationTasks.mjs';
 import { localHistory } from '../services/localHistory';
@@ -199,6 +199,8 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const [setup, setSetup] = useState<RollExperiment | null>(null), [lightbox, setLightbox] = useState<LocalGenItem | null>(null);
   useEffect(() => { if (setup) setChainTarget(null); }, [setup]);
   const [session, setSession] = useState<GenerationSeriesSession | null>(null), [preparing, setPreparing] = useState(false);
+  const [batch, setBatch] = useState<RollBatch>();
+  const [restoring, setRestoring] = useState(true);
   // 生成间隔与随机浮动画按 Key 保存，和实验室生成条共用同一份队列偏好。
   const [queueInterval, setQueueInterval] = useState<{ seconds: number; jitterPercent: number } | null>(null);
   const [intervalPending, setIntervalPending] = useState(false);
@@ -242,7 +244,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const chineseNames = useMemo(() => new Map(libraryEntries.map(entry => [normalizeArtistSampleTag(entry.name), entry.chinese || ''])), [libraryEntries]);
   const roundNumbers = useMemo(() => {
     const map = new Map<string, number>();
-    experiment?.rounds.forEach((item, index) => item.candidateIds.forEach(id => map.set(id, index + 1)));
+    experiment?.rounds.forEach((item, index) => item.candidateIds.forEach(id => { if (!map.has(id)) map.set(id, index + 1); }));
     return map;
   }, [experiment]);
   const selected = experiment?.candidates.find(item => item.id === selectedId);
@@ -258,13 +260,18 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   useEffect(() => { if (active) void loadFavorites(); }, [active, loadFavorites]);
   const favoriteIds = useMemo(() => new Set([...images].filter(([, item]) => collectionTargetActive({ imageUrl: item.imageUrl, sourceType: 'history', sourceId: item.id })).map(([id]) => id)), [images, collectionVersion]);
   const round = experiment && currentRollRound(experiment);
-  // 本批排序：未出图卡片在自己的按钮/状态里标出「本批第 n/总数 张」。
-  const roundPositions = useMemo(() => {
-    const map = new Map<string, { index: number; total: number }>();
-    if (!round) return map;
-    round.candidateIds.forEach((id, index) => map.set(id, { index: index + 1, total: round.candidateIds.length }));
-    return map;
-  }, [round]);
+  const currentSession = session && experiment && session.scope === rollSourceId(experiment.id) ? session : null;
+  const batchView = useMemo(() => {
+    if (!experiment) return undefined;
+    const ids = currentSession?.meta?.candidateIds;
+    // 老会话只记录轮次，没有候选列表时仍可按原轮次继续。
+    const legacyRound = currentSession && experiment.rounds.find(item => item.id === currentSession.meta?.roundId);
+    const legacyIds = legacyRound?.candidateIds ?? round?.candidateIds ?? experiment.candidates.map(candidate => candidate.id);
+    const activeBatch = currentSession
+      ? { experimentId, candidateIds: Array.isArray(ids) ? ids : legacyIds, completed: Array.isArray(ids) ? currentSession.progress.current : 0 }
+      : batch;
+    return rollBatchView(experiment, images, activeBatch);
+  }, [experiment, experimentId, images, currentSession, round, batch]);
   const selectedImage = selected && images.get(selected.id);
   const historyReady = Boolean(experiment && historyReadyId === experiment.id);
   const cost = experiment ? estimateV45GenerationCost(experiment.template.params, isActiveOpusSubscription(subscription.info), subscription.info?.usage?.isNegative ?? true) : 0;
@@ -460,7 +467,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
         && prev.progress.total === next.progress.total
         && prev.progress.stopping === next.progress.stopping
         && prev.progress.position === next.progress.position
-        && prev.historyIds.length === next.historyIds.length
+        && prev.historyIds?.length === next.historyIds?.length
         && prev.cloudQueueTaskId === next.cloudQueueTaskId
         && prev.connectionError === next.connectionError
         && prev.accountingFailed === next.accountingFailed
@@ -471,12 +478,12 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
         && prev.awaiting?.requestedCount === next.awaiting?.requestedCount;
     };
     const update = () => {
-      const found = experiments.map(item => getGenerationSeriesSession(rollSourceId(item.id))).find(Boolean) ?? null;
+      const found = getGenerationSeriesSession(rollSourceId(experimentId)) ?? experiments.map(item => getGenerationSeriesSession(rollSourceId(item.id))).find(Boolean) ?? null;
       // 后台保活时只跟踪会话启停与状态，忽略流式预览帧；切回前台再同步完整快照。
       setSession(prev => (isSameSession(prev, found, active) ? prev : (found ? { ...found } : null)));
     };
     update(); return subscribeGenerationSeries(update);
-  }, [active, experiments]);
+  }, [active, experiments, experimentId]);
   const sessionKeyId = session?.meta?.keyId;
   const selectKey = keyControl.onSelectKeyId;
   useEffect(() => {
@@ -486,7 +493,23 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     ? task.meta.keyId === selectedKeyEntry?.id && task.key === manualKey
     : task.key === readRollApiKey();
   // 重新打开页面先接回可恢复会话：任务还在就恢复小框，服务已重启则留下中断记录。
-  useEffect(() => { if (active) void restoreGenerationSeriesSessions(); }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    let stale = false;
+    setRestoring(true);
+    void restoreGenerationSeriesSessions().finally(() => { if (!stale) setRestoring(false); });
+    return () => { stale = true; };
+  }, [active]);
+  useEffect(() => {
+    if (!active || restoring || !experimentId) return;
+    const interrupted = listInterruptedGenerationSeries().filter(item => item.scope === rollSourceId(experimentId)).at(-1);
+    const ids = interrupted?.meta?.candidateIds;
+    if (Array.isArray(ids) && ids.length) setBatch({ experimentId, candidateIds: ids });
+  }, [active, experimentId, restoring]);
+  useEffect(() => {
+    const ids = currentSession?.meta?.candidateIds;
+    if (currentSession && !generatingRef.current && Array.isArray(ids)) setBatch({ experimentId, candidateIds: ids, completed: currentSession.progress.current });
+  }, [experimentId, currentSession?.token, currentSession?.progress.current, currentSession?.meta?.candidateIds]);
 
   const store = async (next: RollExperiment, options: { updateDetail?: boolean } = {}) => {
     const saved = await saveRollExperiment({ ...next, rules: { ...next.rules, ...getRollArtistRange(next) }, drawPlan: undefined, pinnedArtists: getRollPinnedArtists(next) });
@@ -581,9 +604,11 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPinned?.token]);
   const generate = async (candidates: RollCandidate[] = selected ? [selected] : [], target = experiment, options: { skipConfirmation?: boolean } = {}): Promise<RollGenerateOutcome> => {
-    if (!target || target.archived || !candidates.length || candidates.some(candidate => candidate.archived || images.has(candidate.id)) || loadingRef.current || generatingRef.current || session || (target.id === experiment?.id && (historyLoading || !historyReady))) return { ok: false, reason: 'skipped' };
+    if (restoring || !target || target.archived || !candidates.length || candidates.some(candidate => candidate.archived || images.has(candidate.id)) || loadingRef.current || generatingRef.current || session || (target.id === experiment?.id && (historyLoading || !historyReady))) return { ok: false, reason: 'skipped' };
     if (!continuousGenerationEnabled && candidates.length > 1) { const message = t('连续生成已关闭，请开启后生成本轮'); reportGeneration(message); return { ok: false, reason: 'error', error: message }; }
-    generatingRef.current = true; setPreparing(true); setGenerationError(null);
+    const candidateIds = candidates.map(candidate => candidate.id);
+    const submitted = { experimentId: target.id, candidateIds };
+    generatingRef.current = true; setPreparing(true); setGenerationError(null); setBatch(submitted);
     const reportError = (message: string, tone: 'error' | 'warning' = 'error') => {
       const text = t(parseHttpError(message).message);
       if (!mounted.current) return text;
@@ -616,9 +641,19 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       const eachCost = perUseNaiChannel && !poolCheck.pooled ? 0 : estimateV45GenerationCost(effectiveRollParams, isActiveOpusSubscription(activeSub), activeSub?.usage?.isNegative ?? true), totalCost = eachCost * candidates.length;
       if (totalCost > 0 && !options.skipConfirmation && !await confirm({ rememberKey: 'roll.generate', rememberScope: confirmationCostScope(key, eachCost, candidates.length, budget.remaining, effectiveRollParams.model), title: budget.remaining <= 0 ? 'Anlas 预算已用尽' : '确认生成图片',
         message: t('本轮生成 {0} 张，预计共消耗 {1} Anlas。本地剩余预算：{2}。', [candidates.length, totalCost, budget.remaining]),
-        confirmLabel: t('消耗 {0} 点并生成', [totalCost]), ...(totalCost > budget.remaining ? { tone: 'danger' as const } : {}) })) return { ok: false, reason: 'declined' };
-      const started = await beginRollGeneration(target, candidates.length === 1 ? candidates[0] : candidates, key, eachCost, generationStreamPreview && getRuntimeNaiModelInfo(effectiveRollParams.model, runtime).supportsStreamedResponses, currentRollRound(target)?.id, forceEmptySeed, forceFreeResolution, selectedKeyEntry?.id);
+        confirmLabel: t('消耗 {0} 点并生成', [totalCost]), ...(totalCost > budget.remaining ? { tone: 'danger' as const } : {}) })) {
+        setBatch(batch);
+        return { ok: false, reason: 'declined' };
+      }
+      const sourceRound = target.rounds.find(item => candidateIds.every(id => item.candidateIds.includes(id)));
+      const started = await beginRollGeneration(target, candidates.length === 1 ? candidates[0] : candidates, key, eachCost, generationStreamPreview && getRuntimeNaiModelInfo(effectiveRollParams.model, runtime).supportsStreamedResponses, sourceRound?.id, forceEmptySeed, forceFreeResolution, selectedKeyEntry?.id);
       const receipt = await started.settle;
+      if (mounted.current) setBatch(receipt.success ? undefined : { ...submitted, completed: receipt.completedCount ?? started.session.progress?.current ?? 0 });
+      if (receipt.success) {
+        for (const interrupted of listInterruptedGenerationSeries()) {
+          if (interrupted.scope === rollSourceId(target.id) && interrupted.meta?.candidateIds?.every(id => candidateIds.includes(id) || images.has(id))) clearInterruptedGenerationSeries(interrupted.token);
+        }
+      }
       if (!receipt.success && receipt.outcome !== 'cancelled' && /429|502|503|限流|并发|超时/.test(String(receipt.error || ''))) {
         reportPoolKeyCooldown(key);
       }
@@ -641,7 +676,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   };
   const approve = () => void perform(async () => {
     if (!session?.awaiting) return;
-    const current = getGenerationSeriesSession(session.scope); if (!current?.awaiting) return;
+    const current = getGenerationSeriesSession(session.scope); if (!current?.awaiting || current.token !== session.token) return;
     const nextCost = current.awaiting.cost;
     const remaining = current.awaiting.requestedCount - current.awaiting.completedCount;
     if (!await confirm({ rememberKey: 'roll.cost-increase', rememberScope: confirmationCostScope(current.key, nextCost, remaining, budget.remaining), title: '后台任务费用已变化', message: t('本轮剩余 {0} 张，当前每张预计 {1} Anlas，共 {2} Anlas。本地剩余预算：{3}。', [remaining, nextCost, nextCost * remaining, budget.remaining]), confirmLabel: t('消耗 {0} 点并生成', [nextCost * remaining]), tone: 'danger' })) { stopGenerationSeriesSession(current); return; }
@@ -736,18 +771,20 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   }, []);
   const generatePending = (ids?: string[]) => void perform(async () => {
     if (!experiment || !historyReady || historyLoading || session || generatingRef.current) return;
-    let source = experiment;
     const pending = rollPendingCandidates(experiment, images, ids).slice(0, continuousGenerationEnabled ? 24 : 1);
     if (!pending.length) return;
-    if (ids || !round || round.closedAt) source = await store({ ...experiment, rounds: [...experiment.rounds.map(item => item.id === round?.id && !item.closedAt ? { ...item, closedAt: Date.now() } : item), { id: createUuid(), candidateIds: pending.map(candidate => candidate.id), createdAt: Date.now() }] });
-    setSelectedId(''); setSelecting(false); setSelectedIds(new Set()); void generate(pending, source);
+    setSelectedId(''); setSelecting(false); setSelectedIds(new Set()); void generate(pending, experiment);
   }, 'generation');
   const resume = () => void perform(async () => {
-    if (!session || session.state !== 'paused') return;
+    if (!session || session.state !== 'paused' || getGenerationSeriesSession(session.scope)?.token !== session.token) return;
     if (!matchesSessionKey(session)) throw new Error('NovelAI Key 已变化，请重新发起生成');
     await setGenerationQueuePaused(session.key, false);
   }, 'generation');
-  const cancelSession = () => { if (!session) return; const current = getGenerationSeriesSession(session.scope); if (current) stopGenerationSeriesSession(current); };
+  const cancelSession = () => {
+    if (!currentSession) return;
+    const current = getGenerationSeriesSession(currentSession.scope);
+    if (current && current.token === currentSession.token) stopGenerationSeriesSession(current);
+  };
   const intervalSeconds = queueInterval?.seconds ?? DEFAULT_GENERATION_INTERVAL_SECONDS;
   const intervalJitter = queueInterval?.jitterPercent ?? DEFAULT_GENERATION_INTERVAL_JITTER_PERCENT;
   // 每次切换密钥重读该账户的队列偏好，丢弃旧账户迟到的读取结果。
@@ -895,7 +932,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   saveChosenRef.current = saveChosen;
   /** 丢弃就是彻底删除：没有回收站，也没有还原，所以每次都要二次确认。 */
   const deleteCandidates = (ids: string[]) => void perform(async () => {
-    if (!experiment) return;
+    if (!experiment || generatingRef.current || getGenerationSeriesSession(rollSourceId(experiment.id))) return;
     const targets = experiment.candidates.filter(candidate => ids.includes(candidate.id));
     if (!targets.length) return;
     const label = targets.length === 1 ? `候选 ${experiment.candidates.indexOf(targets[0]) + 1}` : `${targets.length} 个候选`;
@@ -1071,7 +1108,12 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   };
   const openGenerationSetup = () => setSetup({ ...(experiment || makeExperiment()), drawPlan: undefined, artists: artistOverrides,
     pinnedArtists, chainArtistSource, rules: roundRules, sampledOnly });
-  const working = Boolean(session || preparing), frozen = busy || loading || detailLoading;
+  const working = Boolean(session || preparing || restoring), frozen = busy || loading || detailLoading;
+  const stopAction = currentSession && <ToolbarButton aria-label={t('停止生成')} title={t('停止生成')} tone="danger" disabled={currentSession.progress.stopping}
+    className="mobile-touch !px-2.5 tabular-nums md:!px-3" onClick={cancelSession}>
+    {currentSession.progress.stopping ? <LoaderCircle className="animate-spin" /> : <Square className="h-3.5 w-3.5 fill-current" />}
+    {Math.min(currentSession.progress.current + 1, currentSession.progress.total)}/{currentSession.progress.total}
+  </ToolbarButton>;
   const rollKeyControl = { ...keyControl, keySelectorDisabled: working || intervalPending || getRollSeries().running };
   const selectedSavedChain = selected?.savedChainId && chains.some(chain => chain.id === selected.savedChainId);
   const selectedRoundNo = selected ? roundNumbers.get(selected.id) : undefined;
@@ -1135,21 +1177,22 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       })}</div>
     </div>
     {!selectedImage && <div className="flex items-stretch gap-2">
-      <ToolbarButton tone="primary" className="!h-11 min-w-0 flex-1" disabled={busy || loading || preparing || Boolean(session) || historyLoading || !historyReady || selected.archived} onClick={() => void generate()}>
+      {currentSession && isMobile ? stopAction : <ToolbarButton tone="primary" className="!h-11 min-w-0 flex-1" disabled={busy || loading || working || historyLoading || !historyReady || selected.archived} onClick={() => void generate()}>
         {preparing ? <LoaderCircle className="animate-spin" /> : <ImagePlus />}{t('生成图片')} · {costLabel}
-      </ToolbarButton>
+      </ToolbarButton>}
       <GenerationOptionsButton label="提示词与生成设置" disabled={frozen || working} onClick={openGenerationSetup} />
     </div>}
     {!historyLoading && !historyReady && <p className="text-xs text-amber-600 dark:text-amber-400">{t('历史暂不可用，请重新加载后再生成。')}</p>}
   </div> : null;
 
   const roundPending = experiment ? rollPendingCandidates(experiment, images) : [];
-  // 流式预览跟随本轮第一张还没出图的候选；保存后自然移到下一张。
-  const previewCandidateId = round && !round.closedAt ? round.candidateIds.find(id => !images.has(id)) : undefined;
-  // 没有进行中的轮次时，错误与生成按钮仍要落在某张待生成候选上；都没有则退回计数行提示。
-  const nextPendingId = previewCandidateId ?? experiment?.candidates.find(candidate => !candidate.archived && !images.has(candidate.id))?.id;
-  const livePreview = (generationStreamPreview || session?.state === 'saving') && experiment && session && session.scope === rollSourceId(experiment.id) && session.preview?.image && previewCandidateId
-    ? { id: previewCandidateId, image: session.preview.image }
+  const pending = batchView?.pending ?? [];
+  const submittedIds = currentSession?.meta?.candidateIds;
+  const nextPendingId = currentSession && Array.isArray(submittedIds) ? submittedIds[currentSession.progress.current] : batchView?.nextId;
+  const previewCandidateId = currentSession && !currentSession.awaiting && currentSession.state !== 'paused'
+    ? nextPendingId : undefined;
+  const livePreview = (generationStreamPreview || currentSession?.state === 'saving') && currentSession?.preview?.image && previewCandidateId
+    ? { id: previewCandidateId, image: currentSession.preview.image }
     : null;
   const cloudQueue = useCloudQueueStatus();
   const activeCloudQueue = working && cloudQueue && isCloudQueueTaskActive(cloudQueue) && (!session?.cloudQueueTaskId || cloudQueue.taskId === session.cloudQueueTaskId) ? cloudQueue : null;
@@ -1163,7 +1206,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     cloudQueue: activeCloudQueue,
     paused: session?.state === 'paused',
   }) : null;
-  const generatingCandidateId = working && session?.state !== 'paused' && !session?.awaiting ? previewCandidateId : undefined;
+  const generatingCandidateId = previewCandidateId ?? (preparing && !session && batch?.experimentId === experimentId ? nextPendingId : undefined);
   // 0.1s 实时生成秒表下沉至当前生成中卡片的独立叶子组件，避免 10Hz 整页与全图库重渲染。
   const isGeneratingLive = Boolean(
     working && session && !session.awaiting && !session.progress?.stopping
@@ -1174,7 +1217,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const liveTimerResetKey = `${generatingCandidateId ?? ''}:${session?.progress.current ?? 0}`;
   const [bulkDownloadProgress, setBulkDownloadProgress] = useState<BatchDownloadProgress | null>(null);
   const bulkDownloadAbortRef = useRef<AbortController | null>(null);
-  const pendingBatchCount = continuousGenerationEnabled ? Math.min(24, roundPending.length) : Math.min(1, roundPending.length);
+  const pendingBatchCount = continuousGenerationEnabled ? Math.min(24, pending.length) : Math.min(1, pending.length);
   const selectedPending = experiment ? rollPendingCandidates(experiment, images, chosen.map(candidate => candidate.id)) : [];
   const saveable = chosen.filter(candidate => images.has(candidate.id) && !candidate.archived && !candidate.savedChainId);
   const downloadableCandidates = chosen.filter(candidate => images.has(candidate.id));
@@ -1301,7 +1344,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
                   ariaLabel: '删除所选',
                   icon: <Trash2 />,
                   tone: 'danger',
-                  disabled: frozen || Boolean(bulkDownloadProgress) || !chosen.length,
+                  disabled: frozen || working || Boolean(bulkDownloadProgress) || !chosen.length,
                   onClick: () => deleteCandidates(chosen.map(candidate => candidate.id)),
                 },
               ]}
@@ -1309,7 +1352,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           ) : (
             <ToolbarButton className="max-md:hidden xl:min-w-[92px]" aria-label={t('批量选择候选')} title={t('多选')} disabled={frozen || !experiment || !visible.length} onClick={() => { setSelectedId(''); setSelecting(true); setSelectedIds(new Set()); }}><ListChecks /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span></ToolbarButton>
           )}
-          <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={t('本轮将生成 {0} 张，点击后确认费用', [count])} tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>
+          {stopAction || <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={t('本轮将生成 {0} 张，点击后确认费用', [count])} tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>}
           <GenerationOptionsPopover label={isMobile ? 'Roll 串设置' : '设置'} compactButton disabled={frozen || working} width={360}
             anchorOverride={settingsAnchor === 'first-round' ? firstRoundRef : undefined}
             above="auto" open={settingsOpen} onOpenChange={open => {
@@ -1547,7 +1590,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     {(loading || detailLoading) && !experiment ? <PageSpinner className="workspace-scroll-viewport overflow-y-auto" /> : !experiment ? <EmptyState className="workspace-scroll-viewport flex-1 overflow-y-auto p-6" icon={<Dice5 className="h-8 w-8" />} title={t('Roll 出你的画风')} hint={libraryLoading ? t('正在读取画师词库…') : libraryError || undefined} action={firstRoundAction} />
       : <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${!isMobile && selected ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>
-        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} bookmarkedIds={bookmarkedCandidateIds} onToggleBookmark={handleToggleCandidateBookmark} columns={rollColumns} preview={livePreview} positions={roundPositions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveTimerActive: isGeneratingLive, liveTimerResetKey, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending()} onResume={resume} onCancel={cancelSession} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={id => { if (id) bookmarkTracker.recordExplicitAnchor(id); setSelectedId(id); }} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
+        <StyleRollGallery experiment={experiment} candidates={visible} images={images} favoriteIds={favoriteIds} bookmarkedIds={bookmarkedCandidateIds} onToggleBookmark={handleToggleCandidateBookmark} columns={rollColumns} preview={livePreview} positions={batchView?.positions} pendingBatchCount={pendingBatchCount} generationState={{ generatingId: generatingCandidateId, nextId: nextPendingId, running: Boolean(currentSession || generatingCandidateId), locked: working, paused: session?.state === 'paused', awaiting: Boolean(session?.awaiting), saving: session?.state === 'saving', stopping: Boolean(session?.progress?.stopping), status: activeStatus, liveTimerActive: isGeneratingLive, liveTimerResetKey, error: generationError && generationError.experimentId === experiment.id ? generationError : null }} onGenerate={id => { const candidate = experiment.candidates.find(item => item.id === id); if (candidate) void generate([candidate], experiment); }} onGeneratePending={() => generatePending(pending.map(candidate => candidate.id))} onResume={resume} onCancel={currentSession ? cancelSession : undefined} onApprove={approve} historyReady={historyReady} historyLoading={historyLoading} selectedId={selectedId} selectionFocusEnabled={selectionFocusEnabled} selecting={selecting} selectedIds={selectedIds} onSelect={id => { if (id) bookmarkTracker.recordExplicitAnchor(id); setSelectedId(id); }} onToggle={id => setSelectedIds(current => { const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id); return next; })} onSave={id => saveCandidate(id)} onArchive={id => deleteCandidates([id])} busy={frozen} savingCandidateId={savingCandidateId} emptyState={(() => {
           const hasAnyCandidates = experiment.candidates.some(candidate => !candidate.archived);
           if (!hasAnyCandidates) return { title: t('还没有 Roll 候选'), action: firstRoundAction };
           const hasQuery = Boolean(query.trim());

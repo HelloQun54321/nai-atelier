@@ -18,7 +18,7 @@ import { createUuid } from './id';
 export interface GenerationSeriesProgress { current: number; total: number; stopping: boolean; position?: number }
 
 /** 可恢复会话的来源标记：Roll 串用它定位中断后剩余的候选。 */
-export interface GenerationSeriesMeta { experimentId?: string; roundId?: string; keyId?: string }
+export interface GenerationSeriesMeta { experimentId?: string; roundId?: string; candidateIds?: string[]; keyId?: string }
 
 /** 已确认的有限后台任务的本地归属：只用于界面通知与归属，执行与保存由后端完成。 */
 export interface GenerationSeriesSession {

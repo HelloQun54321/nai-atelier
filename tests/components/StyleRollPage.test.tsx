@@ -653,7 +653,9 @@ it('完整轮次不显示伪补图入口，旧轮缺图可手选补齐', async (
   openSelectionMenu();
   fireEvent.click(screen.getByRole('button', { name: '生成所选 · 1' }));
   await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce()); expect(mocks.generate.mock.calls[0][1].id).toBe('a');
-  const saved = mocks.save.mock.calls[0][0]; expect(saved.rounds[1].closedAt).toBeGreaterThan(0); expect(saved.rounds[2].candidateIds).toEqual(['a']);
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.generate.mock.calls[0][0].rounds).toEqual(experiment.rounds);
+  expect(mocks.generate.mock.calls[0][5]).toBe('old');
 });
 
 it('记录可重命名与删除，删除后记录与候选一并离场且不触碰原图', async () => {
@@ -750,7 +752,8 @@ it.each([false, true])('多选补图显示实际提交张数，遵循连续生�
   fireEvent.click(screen.getByRole('button', { name: continuous ? '生成所选 · 24' : '生成所选 · 1' }));
   await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
   expect(continuous ? mocks.generate.mock.calls[0][1].length : 1).toBe(continuous ? 24 : 1);
-  expect(mocks.generate.mock.calls[0][0].rounds.at(-1).candidateIds).toHaveLength(continuous ? 24 : 1);
+  expect(mocks.generate.mock.calls[0][0].rounds).toEqual([]);
+  expect(mocks.save).not.toHaveBeenCalled();
 });
 
 
@@ -915,7 +918,7 @@ it('生成中卡片用单颗圆形停止按钮与绕边流光强调，不渲染�
   experiment.rounds = [{ id: 'first', candidateIds: ['a', 'b'], createdAt: 1 }];
   const doneImage = { ...rollImageFixture(experiment, experiment.candidates[1]), params: { ...experiment.template.params, _local_generation_duration_ms: 92400 } };
   mocks.history.mockResolvedValue([doneImage]);
-  mocks.session = { scope: `roll:${experiment.id}`, key: mocks.key, token: 't1', count: 2, steps: 28, state: 'generating', cloudQueueTaskId: 'q1', progress: { current: 1, total: 2, stopping: false } };
+  mocks.session = { scope: `style-roll:${experiment.id}`, key: mocks.key, token: 't1', count: 2, steps: 28, state: 'generating', cloudQueueTaskId: 'q1', progress: { current: 1, total: 2, stopping: false } };
   await setup();
   const generatingCard = screen.getByRole('button', { name: '查看候选 1' });
   const finishedCard = screen.getByRole('button', { name: '查看候选 2' });
@@ -1334,4 +1337,84 @@ it('左栏 Roll 列表支持原地批量清理，提供空记录、7 天前与�
   await waitFor(() => expect(mocks.remove).toHaveBeenCalledOnce());
   expect(mocks.remove).toHaveBeenCalledWith('rec-1', expect.any(Number));
   await waitFor(() => expect(within(navigation).queryByRole('button', { name: '打开画风记录：Roll 2' })).toBeNull());
+});
+
+const pendingFour = () => {
+  experiment.candidates = ['a', 'b', 'c', 'd'].map(id => candidateFixture(id));
+  experiment.rounds = [{ id: 'first', candidateIds: ['a', 'b', 'c', 'd'], createdAt: 1 }];
+  mocks.history.mockResolvedValue([]);
+};
+
+it('单独补第三张失败时只允许重试第三张，不能扩大到整轮', async () => {
+  pendingFour();
+  mocks.generate.mockResolvedValueOnce({ session: {}, settle: Promise.resolve({ success: false, outcome: 'failed', error: '合成补图失败' }) });
+  await setup();
+  const third = within(screen.getByRole('button', { name: '查看候选 3' }));
+  fireEvent.click(third.getByRole('button', { name: '仅生此张' }));
+  const retry = await third.findByRole('button', { name: '重试' });
+  expect(third.getByText('合成补图失败')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /重试并继续/ })).toBeNull();
+  fireEvent.click(retry);
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(2));
+  expect(mocks.generate.mock.calls.map(call => call[1].id)).toEqual(['c', 'c']);
+});
+
+it('多选时点卡片中央只勾选，补图半途失败后按提交顺序继续，既不补其他图也不新建抽取轮', async () => {
+  pendingFour();
+  mocks.generate.mockImplementationOnce(async () => {
+    mocks.history.mockResolvedValue([rows(experiment)[1]]);
+    return { session: {}, settle: Promise.resolve({ success: false, completedCount: 1, outcome: 'failed', error: '合成批量失败' }) };
+  });
+  await setup();
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
+  for (const n of [2, 3, 4]) {
+    const card = screen.getByRole('checkbox', { name: '选择候选 ' + n });
+    expect(within(card).queryByRole('button')).toBeNull();
+    fireEvent.click(within(card).getByText('待生成'));
+    expect(card.getAttribute('aria-checked')).toBe('true');
+  }
+  expect(mocks.generate).not.toHaveBeenCalled();
+  openSelectionMenu();
+  fireEvent.click(screen.getByRole('button', { name: '生成所选 · 3' }));
+  const third = within(await screen.findByRole('button', { name: '查看候选 3' }));
+  fireEvent.click(await third.findByRole('button', { name: '重试并继续（2 张）' }));
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(2));
+  expect(mocks.generate.mock.calls.map(call => call[1].map((item: { id: string }) => item.id))).toEqual([['b', 'c', 'd'], ['c', 'd']]);
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it('恢复中的补图按真实任务进度预览，即使历史未刷新、搜索隐藏卡片仍可从原位置停止', async () => {
+  pendingFour();
+  mocks.session = { scope: 'style-roll:synthetic-experiment', token: 'partial', key: mocks.key, state: 'generating',
+    meta: { candidateIds: ['b', 'c', 'd'] }, progress: { current: 1, total: 3 }, preview: { image: 'data:image/png;base64,YQ==' } };
+  await setup();
+  expect(within(screen.getByRole('button', { name: '查看候选 3' })).getByAltText('生成预览')).toBeTruthy();
+  expect(within(screen.getByRole('button', { name: '查看候选 1' })).getByText('待生成')).toBeTruthy();
+  expect(within(screen.getByRole('button', { name: '查看候选 4' })).getByText('排队中 · 第 3 位')).toBeTruthy();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '无匹配' } });
+  const stop = screen.getByRole('button', { name: '停止生成' });
+  expect(stop.textContent).toContain('2/3');
+  fireEvent.click(stop);
+  expect(mocks.stop).toHaveBeenCalledWith(mocks.session);
+  expect(mocks.generate).not.toHaveBeenCalled();
+});
+
+it('服务重启后保留原补图批次，按实际提交顺序继续且排除已有图', async () => {
+  pendingFour();
+  mocks.history.mockResolvedValue([rows(experiment)[1]]);
+  mocks.interrupted = [{ token: 'lost', scope: 'style-roll:synthetic-experiment', meta: { candidateIds: ['b', 'd', 'c'] } }];
+  await setup();
+  fireEvent.click(within(screen.getByRole('button', { name: '查看候选 4' })).getByRole('button', { name: '继续生成剩余 2 张' }));
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
+  expect(mocks.generate.mock.calls[0][1]).toEqual([experiment.candidates[3], experiment.candidates[2]]);
+  expect(mocks.clearInterrupted).toHaveBeenCalledWith('lost');
+});
+
+it('未出图的候选送往实验室使用与生成一致的独立角色参数', async () => {
+  experiment.template.characters = [{ id: 'role', prompt: 'cat', negativePrompt: 'dog', x: 0.25, y: 0.75 }];
+  mocks.history.mockResolvedValue([]);
+  await setup();
+  fireEvent.click(screen.getByRole('button', { name: '查看候选 1' }));
+  fireEvent.click(screen.getByRole('button', { name: '送往实验室' }));
+  expect(JSON.parse(sessionStorage.getItem('nai_pending_import')!).params.characters).toEqual(experiment.template.characters);
 });
