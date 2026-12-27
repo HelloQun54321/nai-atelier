@@ -96,6 +96,7 @@ NAI Atelier 是运行在个人电脑或 Android 手机上的 NovelAI 本地创�
 | :--- | :--- | :--- | :--- |
 | **EXE 安装版** | 日常桌面使用（推荐） | Windows 10/11 x64（免装 Node.js / Git） | 前往 [GitHub Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下载 `NAI-Atelier-Setup-*.exe` 安装 |
 | **源码本地部署** | 开发者 / 深度定制 | Node.js 22+（推荐 24.x）与 Git | 克隆仓库后执行下方启动命令 |
+| **Docker Compose** | NAS / Linux 服务器（从源码构建） | Docker Engine、Docker Compose v2 与 Git | 在源码仓库根目录构建并启动容器 |
 | **Android 独立 APK** | 手机离线独立管理资产 | Android 8.0+（ARM64） | 安装构建好的 APK，详见 [Android 独立版说明](./docs/ANDROID_STANDALONE.md) |
 
 ### 方式一：Windows EXE 安装版（推荐）
@@ -115,10 +116,30 @@ npm run dev:local
 
 依赖安装完成后会自动在 Windows 桌面创建 `NAI Atelier` 启动快捷方式；终端提示就绪后，浏览器打开 [http://localhost:3000](http://localhost:3000) 即可使用。
 
+### 方式三：Docker Compose（从源码构建）
+
+在包含 `Dockerfile` 和 `compose.yaml` 的源码仓库根目录执行：
+
+```bash
+mkdir -p local-data local-cache
+```
+
+默认 Tag 词库位于 `public/tag-data/`，不在这两个持久化目录内。全新部署如需持久化词库，可在首次启动前将 `local-data/storage-preferences.json` 初始化为 `{"resourceLayout":"unified"}`；已有用户请勿覆盖原配置。
+
+```bash
+docker compose up -d --build
+```
+
+启动后访问 `http://localhost:3000`（其他设备使用宿主机 IP）。镜像由本地 Git 工作区源码构建，宿主机无需安装 Node.js。
+
+- `local-data/` 与 `local-cache/` 通过目录挂载持久化；请确保宿主机目录对容器用户（默认 UID/GID 为 `1000:1000`）可写。
+- 如需自定义端口、构建参数或网络代理，可使用本地 `compose.override.yaml`（建议加入 `.git/info/exclude`，不要提交个人配置）。
+
 ### 更新工坊
 
 - **EXE 安装版**：在「全局设置 → 数据与维护 → 应用更新」检查并下载 GitHub Release 新版，点击「重启并安装」即可原位覆盖升级。
 - **源码本地部署**：关闭正在运行的服务窗口，Windows 双击根目录的 `更新 NAI Atelier.bat`（macOS / Linux 执行 `sh scripts/update-local.sh`），自动从官方 `main` 分支拉取最新源码并重新构建启动。
+- **Docker Compose**：先通过 Git 同步或切换到所需源码版本，再运行 `docker compose up -d --build` 重新构建并更新容器；持久化目录无需迁移。
 - **Android 独立版**：使用同一签名且构建号更高的新版 APK 直接覆盖安装，手机内资料原样保留。
 
 ### 🎨 生成第一张图（5 步上手）
