@@ -64,6 +64,8 @@ describe('节点摘要依据实际创作变化', () => {
     left.basePrompt = left.prompt = 'artist:a, tree, lake';
     right.basePrompt = right.prompt = left.prompt + ', best quality, detailed, highres';
     expect(summary(left, right)).toMatchObject({ label: '+3 个词', more: 0, kind: 'prompt' });
+    right.basePrompt = right.prompt = 'artist:a, tree, sea';
+    expect(summary(left, right)).toMatchObject({ label: '替换 1 个词', more: 0 });
     right.basePrompt = right.prompt = 'artist:a';
     expect(summary(left, right)).toMatchObject({ label: '−2 个词', more: 0 });
     right.basePrompt = right.prompt = '1.3::artist:a::, tree, lake';
@@ -71,6 +73,8 @@ describe('节点摘要依据实际创作变化', () => {
     right.basePrompt = right.prompt = left.prompt;
     right.negativePrompt = 'mist, fog';
     expect(summary(left, right)).toMatchObject({ label: '+2 个负面词', more: 0 });
+    left.negativePrompt = 'mist, smoke';
+    expect(summary(left, right)).toMatchObject({ label: '替换 1 个负面词', more: 0 });
   });
   it('角色用生效词比较，不显示内部信息，多项变化折叠计数', () => {
     const left = picture('1', 'a'), right = picture('2', 'b', '1');

@@ -263,7 +263,8 @@
 .trajectory-strip { display: flex; min-width: 0; align-items: center; flex: none; }
 .trajectory-strip .preview-filmstrip { min-width: 0; flex: 1; }
 @container trajectory (width < 540px) {
-  .trajectory-tools .trajectory-link span, .trajectory-locate span { display: none; }
+  .trajectory-tools .trajectory-link span { display: none; }
+  .trajectory-locate span { max-width: 65px; text-overflow: ellipsis; overflow: hidden; }
   .trajectory-editor-toggle span { display: none; }
   .trajectory-toolbar .trajectory-start span { max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
 }
@@ -274,13 +275,14 @@
 @container trajectory (width < 380px) {
   .trajectory-toolbar { left: 6px; right: 6px; top: 6px; }
   .trajectory-toolbar .trajectory-start span { max-width: 56px; }
+  .trajectory-locate span { max-width: 44px; }
   .trajectory-bottom .trajectory-tools { max-width: 100%; }
   .trajectory-primary { min-width: 0; overflow: hidden; }
   .trajectory-bottom .trajectory-tools button { padding-inline: 6px; }
   .trajectory-compare-top .trajectory-tools:first-child button:not([aria-pressed="true"]) span { display: none; }
 }
 @container trajectory (width < 340px) {
-  .trajectory-toolbar .trajectory-start span { display: none; }
+  .trajectory-toolbar .trajectory-start span, .trajectory-locate span { display: none; }
 }
 @container trajectory (width < 300px) {
   .trajectory-compare-top .trajectory-tools:first-child button span { display: none; }

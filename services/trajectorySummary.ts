@@ -27,7 +27,9 @@ function promptChanges(before: string, after: string, negative: boolean): Change
   const weighted = rows.filter(row => row.before && row.after);
   const kind = negative ? 'negative' : 'prompt';
   const result: Change[] = [];
-  if (additions || removals) {
+  if (additions > 0 && additions === removals) {
+    result.push({ kind, label: t(negative ? '替换 {0} 个负面词' : '替换 {0} 个词', [additions]) });
+  } else if (additions || removals) {
     const count = [additions && '+' + additions, removals && '−' + removals].filter(Boolean).join(' ');
     result.push({ kind, label: t(negative ? '{0} 个负面词' : '{0} 个词', [count]) });
   }

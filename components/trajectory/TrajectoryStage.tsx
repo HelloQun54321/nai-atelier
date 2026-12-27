@@ -283,7 +283,7 @@ export default function TrajectoryStage({ model, stream }: { model: TrajectoryVi
           </Tool>}
           {(origin || model.fresh) && <Tool label={newLabel} className="trajectory-start" aria-pressed={model.fresh}
             disabled={!origin && !model.canUndoStart} onClick={model.startNew}>
-            {model.canUndoStart ? <Undo2 /> : <CirclePlus />}<span>{newLabel}</span>
+            {model.canUndoStart ? <Undo2 /> : <CirclePlus />}<span>{model.canUndoStart ? t('撤销') : t('新起点')}</span>
           </Tool>}
         </div>
         {selected && <div className="trajectory-tools">
