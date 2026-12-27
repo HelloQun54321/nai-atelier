@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { builtinModules } from 'node:module';
 import { createWorkspace, removeWorkspace } from '../support/workspace.mjs';
-import { RUNTIME_FILES, DESKTOP_FILES, DESKTOP_SCRIPT_FILES, copyDesktopScripts, RUNTIME_DEPENDENCIES, createRuntimePackage, sameDependencies, isPrivateDistributionPath, isDistributionMetadata, pruneRuntimeMetadata } from '../../scripts/build-desktop.mjs';
+import { RUNTIME_FILES, DESKTOP_LOCALES, DESKTOP_FILES, DESKTOP_SCRIPT_FILES, copyDesktopScripts, resolveDesktopTarget, createRuntimePackage, sameDependencies, isPrivateDistributionPath, isDistributionMetadata, pruneRuntimeMetadata } from '../../scripts/build-desktop.mjs';
 import builder from '../../desktop/builder.config.mjs';
 
 test('分发边界识别数据、缓存、词库、环境变量与测试资料，公开运行文件均不落保护区', async () => {
@@ -51,35 +51,50 @@ test('桌面运行依赖锁文件单独维护，不带开发工具，版本跟�
     for (const name of imports.filter(name => !/^(?:[./]|node:)/.test(name))) {
       const dependency = name.startsWith('@') ? name.split('/').slice(0, 2).join('/') : name.split('/')[0];
       if (builtinModules.includes(dependency)) continue;
-      assert.ok(RUNTIME_DEPENDENCIES.includes(dependency), `${file} 缺少运行依赖 ${dependency}`);
+      assert.ok(Object.hasOwn(runtime.dependencies, dependency), `${file} 缺少运行依赖 ${dependency}`);
     }
   }
 });
 
-test('助手及提示词共用模块的相对依赖均进入安装包清单', async () => {
-  for (const file of ['scripts/prompt-agent.mjs', 'scripts/agent-directories.mjs', 'scripts/agent-prompt-library.mjs', 'services/promptPurposes.mjs', 'services/promptClassification.mjs', 'services/promptExtraction.mjs', 'services/agentPromptChanges.mjs']) {
-    const source = await readFile(new URL('../../' + file, import.meta.url), 'utf8');
-    for (const match of source.matchAll(/(?:^|[\s;{}()])(?:from|import\s*\()\s*['"](\.[^'"]*\.mjs)['"]/gm)) {
-      if (!match[1].startsWith('.') || !match[1].endsWith('.mjs')) continue;
-      const dependency = posix.normalize(posix.join(posix.dirname(file), match[1]));
-      assert.ok(RUNTIME_FILES.includes(dependency), `${file} 的依赖 ${dependency} 未进入安装包`);
+test('桌面后台与 Electron 主进程分别包含全部本地模块依赖', async () => {
+  const appFiles = [
+    ...DESKTOP_FILES.map(file => 'desktop/' + file),
+    ...DESKTOP_SCRIPT_FILES.map(file => 'scripts/' + file),
+    ...DESKTOP_LOCALES.map(file => 'locales/' + file),
+    'services/appReleases.mjs',
+  ];
+  // 酒馆扩展的浏览器脚本由酒馆宿主提供依赖，只核对工坊自己的 Node 模块。
+  for (const files of [RUNTIME_FILES, appFiles]) {
+    for (const file of files.filter(name => /\.[cm]js$/.test(name))) {
+      const source = await readFile(new URL('../../' + file, import.meta.url), 'utf8');
+      for (const [, specifier] of source.matchAll(/(?:\bfrom|import\s*\(?|require\()\s*['"](\.[^'"]+)['"]/g)) {
+        const dependency = posix.join(posix.dirname(file), specifier);
+        assert.ok(files.includes(dependency), file + ' 未打包依赖 ' + dependency);
+      }
     }
   }
 });
+
+test('安装包目标只接受支持的平台和本机架构', () => {
+  assert.equal(resolveDesktopTarget('darwin', 'arm64').node, 'darwin-arm64');
+  assert.equal(resolveDesktopTarget('darwin', 'x64').archive, 'tar.gz');
+  assert.equal(resolveDesktopTarget('win32', 'x64').node, 'win-x64');
+  assert.throws(() => resolveDesktopTarget('linux', 'arm64'), /构建环境/);
+  assert.deepEqual(builder.mac.target.map(item => item.target), ['dmg', 'zip']);
+  assert.equal(builder.mac.identity, '-');
+});
+
 test('Electron 主进程的脚本依赖同时放入 app 包，迁移后台使用公开 runtime 脚本', async () => {
   const root = createWorkspace('desktop-storage-package-');
   try {
     await copyDesktopScripts(root);
     assert.deepEqual(DESKTOP_SCRIPT_FILES, ['desktop-runtime.mjs', 'storage-locations.mjs', 'export-locations.mjs']);
-    for (const name of DESKTOP_SCRIPT_FILES) assert.ok((await readFile(join(root, 'scripts', name), 'utf8')).length > 0);
     const source = await readFile(new URL('../../desktop/main.mjs', import.meta.url), 'utf8');
+    for (const name of DESKTOP_SCRIPT_FILES) assert.ok((await readFile(join(root, 'scripts', name), 'utf8')).length > 0);
+    // 复制到 app 目录还不够，打包白名单漏列会让 app.asar 缺模块、主进程无法启动。
+    for (const name of DESKTOP_SCRIPT_FILES) assert.ok(builder.files.includes(`scripts/${name}`), `打包清单缺少 scripts/${name}`);
+    for (const [, name] of source.matchAll(/from '\.\.\/scripts\/([^']+)'/g)) assert.ok(DESKTOP_SCRIPT_FILES.includes(name), `主进程导入的 ${name} 未进入 app 包`);
     assert.match(source, /join\(runtimeRoot, 'scripts', 'storage-locations\.mjs'\)/);
-    const importedScripts = [...source.matchAll(/from\s*['"]\.\.\/scripts\/([^'"]+)['"]/g)].map(match => match[1]);
-    assert.ok(importedScripts.length > 0, '主进程应具有可检查的静态 scripts 导入');
-    for (const name of importedScripts) {
-      assert.ok(DESKTOP_SCRIPT_FILES.includes(name), `主进程导入的 scripts/${name} 不在复制清单中`);
-      assert.ok(builder.files.includes(`scripts/${name}`), `主进程导入的 scripts/${name} 不在 Electron files 白名单中`);
-    }
   } finally { removeWorkspace(root); }
 });
 

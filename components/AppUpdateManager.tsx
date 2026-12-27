@@ -98,9 +98,11 @@ export const AppUpdateManager: React.FC = () => {
               : '';
 
   const channelLabel = CHANNEL_LABELS[bridge ? 'exe' : notice.channel];
-  const updateGuidance = notice.channel === 'apk'
-    ? '请前往下载页获取最新 Android APK 安装包并覆盖安装，本地创作数据保留。'
-    : '请在电脑更新工坊：安装版使用应用内入口；源码版退出服务后，双击项目中的「更新 NAI Atelier.bat」。';
+  const updateGuidance = notice.channel.startsWith('mac-')
+    ? 'macOS 版从下载页获取新版本，拖入「应用程序」覆盖旧版即可；个人数据保留。'
+    : notice.channel === 'apk'
+      ? '请前往下载页获取最新 Android APK 安装包并覆盖安装，本地创作数据保留。'
+      : '请在电脑更新工坊：安装版使用应用内入口；源码版退出服务后，双击项目中的「更新 NAI Atelier.bat」。';
 
   const publishedDateLabel = (() => {
     if (!notice.publishedAt) return '';
@@ -131,7 +133,7 @@ export const AppUpdateManager: React.FC = () => {
             {!bridge && notice.channel === 'apk' && notice.downloadUrl && hasAvailableUpdate && (
               <a href={notice.downloadUrl} target="_blank" rel="noreferrer" data-appearance="control" data-tone="primary" className={button}><Download className="h-3.5 w-3.5" />{t('下载 APK')}</a>
             )}
-            <a href={RELEASE_PAGE} target="_blank" rel="noreferrer" data-appearance="control" data-tone="neutral" className={SETTINGS_BTN_NEUTRAL}><ExternalLink className="h-3.5 w-3.5" />{t('下载页')}</a>
+            <a href={notice.channel.startsWith('mac-') && hasAvailableUpdate ? `${RELEASE_PAGE}/tag/v${notice.latestVersion}` : RELEASE_PAGE} target="_blank" rel="noreferrer" data-appearance="control" data-tone="neutral" className={SETTINGS_BTN_NEUTRAL}><ExternalLink className="h-3.5 w-3.5" />{t('下载页')}</a>
           </>
         }
       />

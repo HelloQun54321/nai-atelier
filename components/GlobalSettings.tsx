@@ -16,6 +16,7 @@ import { beginExportTarget } from '../services/exportLocation';
 import { DesktopLauncherManager } from './DesktopLauncherManager';
 import { AndroidStorageManager } from './AndroidStorageManager';
 import { isAndroidApp } from '../services/platform';
+import { isMacDesktop } from '../services/desktopShell';
 import { AppUpdateManager } from './AppUpdateManager';
 import { markAppUpdateSeen, useAppUpdateNotice } from '../services/appUpdateNotifier';
 import { ProjectNotice } from './ProjectNotice';
@@ -1946,7 +1947,7 @@ export const GlobalSettings: React.FC<GlobalSettingsProps> = ({ open, onClose, i
           <section id="settings-about" className={`settings-section-pane ${activeSection !== 'about' ? 'hidden' : 'space-y-4'}`}>
             {activeSection === 'about' && <>
               <SettingsCard><AppUpdateManager /></SettingsCard>
-              {!android && <SettingsCard><DesktopLauncherManager notify={notify} /></SettingsCard>}
+              {!android && !isMacDesktop() && <SettingsCard><DesktopLauncherManager notify={notify} /></SettingsCard>}
               <SettingsCard><ProjectNotice notify={notify} /></SettingsCard>
             </>}
           </section>

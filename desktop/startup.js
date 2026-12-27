@@ -1,3 +1,5 @@
+if (window.atelierShell?.platform === 'darwin') document.documentElement.classList.add('mac-titlebar');
+
 const renderStatus = status => {
   document.documentElement.lang = status.language || 'zh-CN';
   for (const action of ['retry', 'logs', 'quit']) if (status.labels?.[action]) document.getElementById(action).textContent = status.labels[action];

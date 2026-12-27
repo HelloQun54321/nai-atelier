@@ -46,6 +46,7 @@ import {
   type WorkspaceTab,
   type WorkspaceTabsState,
 } from './services/workspaceTabs';
+import { desktopShell } from './services/desktopShell';
 import { useCollectorAppearance } from './services/collectorAppearance';
 import { createBlankLabCharacter, LAB_DEFAULT_PARAMS, mergePromptSections, resolvePromptSections } from './services/labWorkspace';
 import { deleteLabWorkspaceSession, getLabWorkspaceSessionKey, markEditorSessionDiscarded } from './services/labWorkspace';
@@ -798,6 +799,9 @@ const App = () => {
     applyAppearancePreferences({ ...appearancePreferences, galleryPointerTilt: false }, isDark);
     saveAppearancePreferences(appearancePreferences);
   }, [appearancePreferences, isDark]);
+
+  // 桌面版原生控件（文件面板、菜单、滚动条）跟随应用内明暗选择，而不只是系统设置。
+  useEffect(() => { void desktopShell()?.setTheme?.(themeMode).catch(() => {}); }, [themeMode]);
 
   useEffect(() => {
     const onTheme = (event: Event) => setThemeMode((event as CustomEvent<'light' | 'dark' | 'system'>).detail);

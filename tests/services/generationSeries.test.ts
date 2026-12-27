@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { naiKeyVault } from '../../services/naiKeyVault';
 import type { LocalGenItem } from '../../types';
 import {
-    approveGenerationSeries, beginGenerationSeries, getActiveGenerationKeys, getGenerationSeriesSession, getQueuedGenerationSeries,
+    approveGenerationSeries, beginGenerationSeries, getActiveGenerationKeys, getActiveGenerationProgress, getGenerationSeriesSession, getQueuedGenerationSeries,
     listInterruptedGenerationSeries, restoreGenerationSeriesSessions, stopGenerationSeriesForKey, stopGenerationSeriesSession, subscribeGenerationSeries,
 } from '../../services/generationSeries';
 import type { GenerationJobDescriptor, GenerationJobSnapshot } from '../../services/generationJob';
@@ -226,6 +226,21 @@ it.each(['succeeded', 'cancelled', 'failed'] as const)('后台 %s 时仍在等�
     const { settle } = beginGenerationSeries({ scope: nextScope(), key: 'synthetic-key', count: 1, agent: false, descriptor: descriptor() });
     await vi.advanceTimersByTimeAsync(1000); await settle;
     expect(getCurrentCloudQueueStatus()).toMatchObject({ phase: state === 'succeeded' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'error', cancelable: false });
+});
+
+it('程序坞汇总各工作区和密钥的在途张数，结束后清除且不额外提交', async () => {
+    expect(getActiveGenerationProgress()).toBeNull();
+    const first = beginGenerationSeries({ scope: nextScope(), key: 'synthetic-a', count: 3, agent: false, descriptor: descriptor() });
+    const second = beginGenerationSeries({ scope: nextScope(), key: 'synthetic-b', count: 3, agent: false, descriptor: descriptor() });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getActiveGenerationProgress()).toEqual({ current: 0, total: 6 });
+    job.get.mockResolvedValueOnce(snapshot({ state: 'generating', completedCount: 1, historyIds: ['h1'] }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(getActiveGenerationProgress()).toEqual({ current: 1, total: 3 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    await Promise.all([first.settle, second.settle]);
+    expect(getActiveGenerationProgress()).toBeNull();
+    expect(job.start).toHaveBeenCalledTimes(2);
 });
 
 it('一次 POST 后只轮询观察：进度、预览与已保存项透传，终态退出并给出成功回执', async () => {

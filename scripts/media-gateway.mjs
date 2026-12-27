@@ -1383,6 +1383,9 @@ export const createSseEventObserver = onEvent => {
   };
 };
 
+/** 本机文件管理（存储位置、画师图包）需要系统文件选择器：Windows、macOS，或由桌面安装版主窗口提供。 */
+export const localFileManagementPlatform = (platform = process.platform, packaged = process.env.NAI_PACKAGED === '1') => packaged || ['win32', 'darwin'].includes(platform);
+
 export const fetchNovelAiSubscription = async (authorization, signal = AbortSignal.timeout(30_000), requestRemote = fetch, gatewayUrl = '') => {
   if (gatewayUrl) return requestRemote(`${gatewayUrl}/user/subscription`, {
     method: 'GET',
@@ -4435,11 +4438,13 @@ export const proxyRequest = (req, res, workerPort, extraHeaders = {}, { headerTi
       sendJson(res, status, { error: status === 504 ? 'Local service timeout' : `Local service unavailable: ${error.message}` });
     } else res.destroy(error);
   });
+  // 中断的半截上传不可能再写完，立即收回上游连接。已完整提交的写入仍须等 Worker 回执，不能提前解除更新保护。
+  const closeIncomplete = () => {
+    if (!res.writableFinished && (!req.complete || isReadMethod || reqPath === '/api/danbooru/covers')) upstream.destroy();
+  };
+  if (res.destroyed) closeIncomplete();
+  else res.once('close', closeIncomplete);
   req.pipe(upstream);
-  // 幂等读请求（以及流式封面批次检索）在客户端提前断连时立即回收上游连接，防止占满本地回环连接槽或浪费 Worker 检索。
-  if (isReadMethod || reqPath === '/api/danbooru/covers') res.once('close', () => {
-    if (!res.writableFinished) upstream.destroy();
-  });
 });
 
 export async function handleImageTaggerRequest(req, res, url, lanSecret, imageTagger, configFile = LAN_CONFIG_FILE) {
@@ -5143,7 +5148,7 @@ const serveDistFile = async (req, res, url) => {
     }
     if (url.pathname.startsWith('/api/artist-samples/')) {
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
-      const canManage = process.platform === 'win32' && collectorLocalRequest(req);
+      const canManage = localFileManagementPlatform() && collectorLocalRequest(req);
       try {
         if (req.method === 'GET' && url.pathname === '/api/artist-samples/status') return sendJson(res, 200, await artistSamples.status(canManage));
         if (req.method === 'GET' && url.pathname === '/api/artist-samples/catalog') return sendJson(res, 200, await artistSamples.catalog(url.searchParams.get('pack')));
@@ -5157,7 +5162,7 @@ const serveDistFile = async (req, res, url) => {
           res.writeHead(200, { 'Content-Type': image.headers['content-type'], 'Content-Length': image.buffer.length, 'Cache-Control': 'private, max-age=3600' }); return res.end(image.buffer);
         }
         if (url.pathname === '/api/artist-samples/control') {
-          if (req.method !== 'POST' || !canManage || req.headers['x-nai-local-control'] !== 'true') return sendJson(res, 403, { error: '画师图包管理只允许 Windows 电脑本机页面操作' });
+          if (req.method !== 'POST' || !canManage || req.headers['x-nai-local-control'] !== 'true') return sendJson(res, 403, { error: '画师图包管理只允许工坊电脑本机页面操作' });
           const body = await readJsonBody(req, 4096), result = await artistSamples.control(body.action, body.pack, body.file);
           return sendJson(res, 200, { ...result, status: await artistSamples.status(canManage) });
         }
@@ -5170,12 +5175,12 @@ const serveDistFile = async (req, res, url) => {
     }
     if (url.pathname === '/api/local-maintenance/storage') {
       if (!hasValidLanCookie(req, lanSecret)) return sendJson(res, 401, { error: '需要局域网访问密码', code: 'LAN_ACCESS_REQUIRED' });
-      const canManage = process.platform === 'win32' && collectorLocalRequest(req);
+      const canManage = localFileManagementPlatform() && collectorLocalRequest(req);
       const mode = process.env.NAI_PACKAGED === '1' ? 'desktop' : 'source';
       const workspace = process.cwd(), dataDir = process.env.NAI_STORAGE_DATA_ROOT || workspace;
       const anchor = process.env.NAI_STORAGE_ANCHOR || workspace;
       if (req.method === 'GET') return sendJson(res, 200, await storageLocationStatus({ anchor, dataDir, workspace, mode, canManage }));
-      if (!canManage || req.method !== 'POST' || req.headers['x-nai-local-control'] !== 'true') return sendJson(res, 403, { error: '存储管理只允许 Windows 电脑本机页面操作' });
+      if (!canManage || req.method !== 'POST' || req.headers['x-nai-local-control'] !== 'true') return sendJson(res, 403, { error: '存储管理只允许工坊电脑本机页面操作' });
       const body = await readJsonBody(req, 8192);
       if (body.action === 'pickDirectory') return sendJson(res, 200, await pickDirectory(typeof body.initialPath === 'string' ? body.initialPath : ''));
       if (body.action === 'openDirectory') { await openInExplorer(body.path); return sendJson(res, 200, { success: true }); }

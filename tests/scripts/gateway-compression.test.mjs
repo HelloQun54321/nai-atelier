@@ -7,6 +7,39 @@ import { createMediaGateway, matchesIfNoneMatch, proxyRequest } from '../../scri
 
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
+test('中断半截上传会结束代理，完整写入断连后仍等待本地服务回执', { timeout: 5000 }, async () => {
+  for (const complete of [false, true]) {
+    const received = Promise.withResolvers();
+    const finished = Promise.withResolvers();
+    const upstream = http.createServer((req, res) => {
+      req.once(complete ? 'end' : 'data', () => received.resolve(res));
+      req.resume();
+    });
+    const proxy = http.createServer((req, res) => {
+      void proxyRequest(req, res, upstream.address().port).then(finished.resolve, finished.reject);
+    });
+    try {
+      await new Promise(done => upstream.listen(0, '127.0.0.1', done));
+      await new Promise(done => proxy.listen(0, '127.0.0.1', done));
+      const client = http.request({ host: '127.0.0.1', port: proxy.address().port, path: '/api/local-history', method: 'POST', headers: { 'Content-Length': 2 } });
+      client.on('error', () => {});
+      if (complete) client.end('{}'); else client.write('{');
+      const response = await received.promise;
+      const disconnected = new Promise(done => client.once('close', done));
+      client.destroy();
+      await disconnected;
+      if (complete) {
+        await new Promise(done => setTimeout(done, 50));
+        assert.equal(response.destroyed, false);
+        response.end('ok');
+      }
+      await finished.promise;
+    } finally {
+      for (const server of [proxy, upstream]) { server.closeAllConnections(); server.close(); }
+    }
+  }
+});
+
 test('proxyRequest 自动对大 JSON GET 响应启用 gzip 压缩并保留非 JSON 透传', async () => {
   const bigJson = JSON.stringify({ items: Array.from({ length: 200 }, (_, i) => ({ id: `c-${i}`, name: `风格串 ${i}`, prompt: 'masterpiece, best quality, ultra detailed' })) });
   const smallJson = JSON.stringify({ ok: true });

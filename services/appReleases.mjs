@@ -61,6 +61,13 @@ const matchesChannelRelease = (item, channel = 'exe') => {
   if (channel === 'apk') {
     return Boolean(channelReleaseVersion(item.tag_name, 'apk') && findApkAsset(item));
   }
+  if (channel === 'mac-arm64' || channel === 'mac-x64') {
+    const version = normalizeReleaseTagVersion(item.tag_name, channel);
+    if (!version || !Array.isArray(item.assets)) return false;
+    const prefix = `NAI-Atelier-${version}-${channel}`;
+    return item.assets.some(asset => (asset?.name === prefix + '.dmg' || asset?.name === prefix + '.zip')
+      && isOfficialAssetUrl(item.tag_name, asset));
+  }
   if (channel === 'source') {
     if (!releaseVersion(item.tag_name)) return false;
     const assets = Array.isArray(item.assets) ? item.assets : [];
@@ -74,6 +81,7 @@ const matchesChannelRelease = (item, channel = 'exe') => {
 /**
  * 按渠道筛选最新已发布版本：
  * - `exe`（默认，保持桌面安装包契约）：仅认包含 `NAI-Atelier-Setup-<ver>-x64.exe` 附件的 Release；
+ * - `mac-arm64` 与 `mac-x64` 仅提示附有对应架构 DMG 或 ZIP 的正式项目发布；
  * - `source`（源码版）：接受纯文本 Release 或含桌面资源的标准 `vX.Y.Z` Release（排除仅 APK 与 `android-v*`）；
  * - `apk`（Android 独立版）：仅认附带官方 `.apk` 附件的 `android-vX.Y.Z` 或 `vX.Y.Z` Release。
  */

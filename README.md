@@ -95,6 +95,7 @@ NAI Atelier 是运行在个人电脑或 Android 手机上的 NovelAI 本地创�
 | 使用方式 | 适用人群 | 环境要求 | 启动入口 |
 | :--- | :--- | :--- | :--- |
 | **EXE 安装版** | 日常桌面使用（推荐） | Windows 10/11 x64（免装 Node.js / Git） | 前往 [GitHub Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下载 `NAI-Atelier-Setup-*.exe` 安装 |
+| **macOS 测试版** | Mac 用户试用 | Apple Silicon（M 系列） | [构建、安装与验证](./docs/MACOS_DESKTOP.md)，使用临时签名 |
 | **源码本地部署** | 开发者 / 深度定制 | Node.js 22+（推荐 24.x）与 Git | 克隆仓库后执行下方启动命令 |
 | **Docker Compose** | NAS / Linux 服务器（从源码构建） | Docker Engine、Docker Compose v2 与 Git | 在源码仓库根目录构建并启动容器 |
 | **Android 独立 APK** | 手机离线独立管理资产 | Android 8.0+（ARM64） | 安装构建好的 APK，详见 [Android 独立版说明](./docs/ANDROID_STANDALONE.md) |
@@ -134,6 +135,7 @@ docker compose up -d --build
 ### 更新工坊
 
 - **EXE 安装版**：在「全局设置 → 数据与维护 → 应用更新」检查并下载 GitHub Release 新版，点击「重启并安装」即可原位覆盖升级。
+- **macOS 测试版** 使用 `⌘Q` 退出工坊，将新版本拖入「应用程序」替换旧版。更新前建议先备份。
 - **源码本地部署**：关闭正在运行的服务窗口，Windows 双击根目录的 `更新 NAI Atelier.bat`（macOS / Linux 执行 `sh scripts/update-local.sh`），自动从官方 `main` 分支拉取最新源码并重新构建启动。
 - **Docker Compose**：通过 Git 更新源码后，执行 `docker compose up -d --build` 重新构建并更新容器。
 - **Android 独立版**：使用同一签名且构建号更高的新版 APK 直接覆盖安装，手机内资料原样保留。
@@ -327,6 +329,7 @@ flowchart TD
 | 运行方式 | 数据存储路径 | 推荐备份方式 |
 | :--- | :--- | :--- |
 | **EXE 安装版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 在「全局设置 → 数据与维护 → 重要数据备份」一键完整备份；或托盘「退出工坊」后完整复制 `local-data` |
+| **macOS 测试版** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | 在设置中一键备份，或按 `⌘Q` 退出后复制 `local-data` |
 | **源码本地部署** | `<项目根目录>/local-data/` | 使用设置页一键完整备份；或停止服务后完整复制 `local-data/` |
 | **Docker Compose** | 宿主机的 `./local-data/` | 一键备份默认写入宿主机的 `./backups/`，重建容器后保留。建议另存一份到其他磁盘。 |
 | **独立 Android** | 手机应用私有目录（与电脑独立） | **卸载 APK 会清除私有数据**，换机或卸载前务必在「数据与维护」设密码导出 `.naiatelier` 加密备份 |

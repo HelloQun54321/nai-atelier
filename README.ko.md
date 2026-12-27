@@ -14,7 +14,7 @@
 
 ## 프로젝트 소개
 
-NAI Atelier는 개인 PC(Windows) 또는 Android 스마트폰에서 실행되는 NovelAI 로컬 창작 공방으로, **레퍼런스 탐색 → 프롬프트 조합 → 실시간 미리보기 생성 → 인페인트/아웃페인트 다듬기 → 재사용 가능한 개인 자산으로 보관**하는 일상 작업 흐름을 하나로 연결합니다.
+NAI Atelier는 Windows PC, Mac(테스트 버전) 또는 Android 스마트폰에서 실행되는 NovelAI 로컬 창작 공방으로, **레퍼런스 탐색 → 프롬프트 조합 → 실시간 미리보기 생성 → 인페인트/아웃페인트 다듬기 → 재사용 가능한 개인 자산으로 보관**하는 일상 작업 흐름을 하나로 연결합니다.
 
 스타일 체인, 캐릭터, 프롬프트 조각, 영구 Vibe 인코딩, 컬렉션, 무손실 생성 이력 원본 이미지는 모두 사용자의 기기에 로컬로 저장됩니다. 기본 탐색은 **Opus** 무료 해상도·스텝 범위에 맞춰져 있으며, **Anlas**가 소모되는 작업은 사전에 예상 비용을 표시하고 확인을 받습니다. [kirafishy/NaiPromptManager](https://github.com/kirafishy/NaiPromptManager)를 기반으로 독립 개발·유지보수하고 있습니다.
 
@@ -34,6 +34,7 @@ NAI Atelier는 개인 PC(Windows) 또는 Android 스마트폰에서 실행되는
 | 사용 방식 | 요구 사항 | 시작 방법 |
 | --- | --- | --- |
 | **Windows 설치판** (권장) | Windows 10/11 x64 (Node.js / Git 불필요) | [Releases](https://github.com/HelloQun54321/nai-atelier/releases)에서 `NAI-Atelier-Setup-*.exe` 다운로드 후 설치 |
+| **macOS 테스트 버전** | Apple Silicon(M 시리즈) | [빌드 및 설치 안내(중국어)](./docs/MACOS_DESKTOP.md) · 임시 서명 사용 |
 | **소스 직접 실행** | Node.js 22+ (24.x 권장), Git | 저장소 클론 후 아래 명령 실행 |
 | **Docker Compose** | Docker Engine, Docker Compose v2, Git | 소스에서 컨테이너 빌드 및 실행 |
 | **독립 Android APK** | Android 8.0+ (ARM64) | 빌드된 APK 설치 ([Android 안내 문서](./docs/ANDROID_STANDALONE.md) 참고) |
@@ -88,6 +89,7 @@ docker compose up -d --build
 | 실행 방식 | 데이터 경로 | 백업 방법 |
 | --- | --- | --- |
 | **Windows 설치판** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 설정의 **중요 데이터 백업** 실행, 또는 트레이에서 공방 종료 후 `local-data` 전체 복사 |
+| **macOS 테스트 버전** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | 설정에서 백업하거나 `⌘Q`로 종료한 후 `local-data` 복사 |
 | **소스 직접 실행** | `<프로젝트 루트>/local-data/` | 설정에서 원클릭 백업, 또는 서버 중지 후 `local-data/` 복사 |
 | **Docker Compose** | 호스트의 `./local-data/` | 원클릭 백업은 기본적으로 호스트의 `./backups/`에 저장되어 컨테이너를 다시 만들어도 유지됩니다. 다른 디스크에도 사본을 보관하세요. |
 | **독립 Android** | 앱 전용 비공개 저장소 (PC와 별도) | **앱 삭제 시 내부 데이터가 모두 지워집니다** — 삭제·기기 변경 전 비밀번호가 설정된 `.naiatelier` 암호화 백업을 내보내세요 |

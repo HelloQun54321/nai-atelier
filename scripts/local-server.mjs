@@ -8,7 +8,7 @@ import { resolve as resolvePath, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { resolveStorageDataRoot, getStoragePreferences, storageResourcePaths, launchStorageSwitch, assertStorageNotSwitching, requestDesktopStorageDirectory } from './storage-locations.mjs';
 import { requestDesktopArtistSampleFile } from './artist-samples.mjs';
-import { getLanUrls, LOCAL_LAUNCHER_PORT, prepareLocalServerLaunch } from './local-server-runtime.mjs';
+import { getLanUrls, LOCAL_LAUNCHER_PORT, prepareLocalServerLaunch, readMacSystemProxy } from './local-server-runtime.mjs';
 import { createLauncherTui, loadLauncherTheme, saveLauncherTheme, shouldEnableLauncherTui } from './launcher-tui.mjs';
 import { enhanceLegacyConsoleWindow, ensureWindowsTerminalFragment } from './launcher-shell.mjs';
 
@@ -116,6 +116,7 @@ function normalizeProxyUrl(value) {
 async function getOutboundProxyUrlAsync() {
   const environmentProxy = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
   if (environmentProxy) return normalizeProxyUrl(environmentProxy);
+  if (platform() === 'darwin') return readMacSystemProxy();
   if (!IS_WINDOWS) return '';
   try {
     const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';

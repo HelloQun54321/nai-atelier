@@ -100,7 +100,13 @@ export const useLanguage = () => {
   useSyncExternalStore(subscribe, getSnapshot, () => 'zh-CN:0');
   return language;
 };
-export const t = (message: string | number | null | undefined, values: readonly unknown[] = []) => translateBrowser(language, message, values);
+// Apple 键盘以 ⌘ 为主修饰键；快捷键处理已同时接受 metaKey，这里只统一界面提示文案。
+const APPLE_KEYBOARD = typeof navigator !== 'undefined' && /Mac|iPad/.test(navigator.platform || navigator.userAgent || '');
+export const platformShortcutText = (text: string, apple = APPLE_KEYBOARD) => apple ? text.replace(/\bCtrl\s*\+\s*(?=[A-Za-z0-9])/g, '⌘').replace(/\bCtrl\b/g, '⌘') : text;
+export const t = (message: string | number | null | undefined, values: readonly unknown[] = []) => {
+  const translated = translateBrowser(language, message, values);
+  return APPLE_KEYBOARD && typeof message === 'string' && message.includes('Ctrl') ? platformShortcutText(translated) : translated;
+};
 if (typeof window !== 'undefined') {
   restoreLanguage();
   window.addEventListener('storage', event => { if (event.key === STORAGE_KEY || event.key === null) restoreLanguage(); });

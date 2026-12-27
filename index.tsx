@@ -11,6 +11,7 @@ import { initThemeLight } from './services/themeDetails';
 import { initScrollActivity } from './services/scrollActivity';
 import { restoreUpdateDrafts } from './services/appUpdate';
 import { installVitePreloadErrorRecovery } from './services/chunkReload';
+import { installDesktopShell } from './services/desktopShell';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -25,6 +26,7 @@ initScrollActivity();
 restoreUpdateDrafts();
 // 系统明暗变化由 App.tsx 中的监听器统一管理并负责卸载清理，避免双监听重复覆盖。
 restoreRememberedNaiKey();
+installDesktopShell();
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>

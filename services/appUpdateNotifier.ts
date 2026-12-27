@@ -11,7 +11,7 @@ import {
 } from './appReleases.mjs';
 import { isAndroidApp } from './platform';
 
-export type AppDistributionChannel = 'exe' | 'source' | 'apk';
+export type AppDistributionChannel = 'exe' | 'source' | 'apk' | 'mac-arm64' | 'mac-x64';
 
 export interface AppUpdateNoticeSnapshot {
   channel: AppDistributionChannel;
@@ -51,10 +51,15 @@ export const CHANNEL_LABELS: Record<AppDistributionChannel, string> = {
   exe: '桌面安装版',
   source: '源码版',
   apk: 'Android 版',
+  'mac-arm64': 'macOS (Apple Silicon)',
+  'mac-x64': 'macOS (Intel)',
 };
 
 export const detectAppDistributionChannel = (): AppDistributionChannel => {
   if (typeof window !== 'undefined' && desktopUpdateBridge()) return 'exe';
+  if (typeof window !== 'undefined' && window.atelierShell?.platform === 'darwin') {
+    return window.atelierShell.arch === 'x64' ? 'mac-x64' : 'mac-arm64';
+  }
   if (isAndroidApp()) return 'apk';
   return 'source';
 };

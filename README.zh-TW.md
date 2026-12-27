@@ -34,6 +34,7 @@ NAI Atelier 是執行於個人電腦或 Android 手機上的 NovelAI 本地創�
 | 使用方式 | 環境需求 | 開始方式 |
 | --- | --- | --- |
 | **Windows 安裝版**（推薦） | Windows 10/11 x64，免裝 Node.js / Git | 前往 [Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下載 `NAI-Atelier-Setup-*.exe` 安裝 |
+| **macOS 測試版** | Apple Silicon（M 系列） | [建置與安裝說明](./docs/MACOS_DESKTOP.md)，採用臨時簽章 |
 | **原始碼部署** | Node.js 22+（建議 24.x）、Git | 複製儲存庫並執行下方啟動命令 |
 | **Docker Compose** | Docker Engine、Docker Compose v2、Git | 從原始碼建構並啟動容器 |
 | **獨立 Android APK** | Android 8.0+（ARM64） | 安裝建構好的 APK，詳見 [Android 說明](./docs/ANDROID_STANDALONE.md) |
@@ -88,6 +89,7 @@ docker compose up -d --build
 | 執行方式 | 資料目錄 | 備份方式 |
 | --- | --- | --- |
 | **Windows 安裝版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 設定頁「重要資料備份」一鍵備份，或完全退出工坊後複製 `local-data` |
+| **macOS 測試版** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | 在設定中一鍵備份，或按 `⌘Q` 結束後複製 `local-data` |
 | **原始碼部署** | `<專案根目錄>/local-data/` | 設定頁一鍵備份，或停止服務後複製 `local-data/` |
 | **Docker Compose** | 主機的 `./local-data/` | 一鍵備份預設寫入主機的 `./backups/`，重建容器後仍會保留。建議另存一份至其他磁碟。 |
 | **獨立 Android** | 手機應用私有目錄（與電腦獨立） | **解除安裝會清除私有資料**，請先於「資料與維護」設密碼匯出 `.naiatelier` 加密備份 |

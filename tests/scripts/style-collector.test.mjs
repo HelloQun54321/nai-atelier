@@ -8,9 +8,11 @@ import { createWorkspace, removeWorkspace } from '../support/workspace.mjs';
 import sharp from 'sharp';
 import { imageLink, publicIp, validateDownloadTarget, downloadCollectorImage, resolveCollectorPublicDns, collectorErrorReason } from '../../scripts/collector-download.mjs';
 import { createServer } from 'node:http';
-import { StyleCollector, collectorLocalRequest, windowsCollector } from '../../scripts/style-collector.mjs';
+import { StyleCollector, collectorLocalRequest, windowsCollector, macCollector, MAC_CLIPBOARD_WATCHER } from '../../scripts/style-collector.mjs';
 import { codexOriginalCandidates, resolveCodexShareCover } from '../../scripts/codex-collector-resolve.mjs';
 import { extractPngMetadata, hasCollectibleNaiMetadata, isWebpWithAlpha } from '../../services/pngMetadata.mjs';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 
 const generation = { prompt: 'artist:synthetic, scenery', uc: 'lowres', steps: 23, sampler: 'k_euler_ancestral', seed: 42, Source: 'NovelAI' };
 const plain = () => Buffer.from(encode({ width: 64, height: 64, channels: 4, data: new Uint8Array(64 * 64 * 4).fill(255) }));
@@ -714,4 +716,34 @@ test('clipboard image with HTML sourceUrl downloads upgraded original in style m
   assert.equal(h.actions.at(-1), 'collection');
   assert.equal(h.imports.at(-1).image, plain().toString('base64'));
   assert.equal(h.imports.at(-1).sourceUrl, 'https://example.com/private/protected.png');
+});
+
+test('macOS 监听只转交图片直链，暂停期间忽略，关闭清除程序坞角标；平台状态区分置顶窗', async () => {
+  let child, spawned;
+  const spawnProcess = (command, args, options) => {
+    spawned = { command, args, options };
+    child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), killed: false, kill() { this.killed = true; } });
+    setImmediate(() => child.stdout.write(JSON.stringify({ type: 'ready' }) + '\n'));
+    return child;
+  };
+  const events = [], badges = [];
+  const native = await macCollector({ onEvent: event => events.push(event), spawnProcess, badge: text => badges.push(text) });
+  assert.equal(spawned.command, '/usr/bin/osascript');
+  assert.deepEqual(spawned.args.slice(0, 3), ['-l', 'JavaScript', '-e']);
+  assert.equal(spawned.args[3], MAC_CLIPBOARD_WATCHER);
+  assert.match(MAC_CLIPBOARD_WATCHER, /changeCount/); assert.match(MAC_CLIPBOARD_WATCHER, /file-url/);
+  const send = value => child.stdout.write(JSON.stringify(value) + '\n');
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  send({ type: 'text', text: '普通复制的文字不会进入收集' });
+  send({ type: 'text', text: 'https://example.com/a.png' });
+  await settle();
+  await native.command('pause'); send({ type: 'text', text: 'https://example.com/paused.png' }); await settle();
+  await native.command('resume'); send({ type: 'text', text: 'https://cdn.discordapp.com/attachments/1/2/b' }); await settle();
+  assert.deepEqual(events, [{ type: 'listening' }, { type: 'link', url: 'https://example.com/a.png' }, { type: 'link', url: 'https://cdn.discordapp.com/attachments/1/2/b' }]);
+  native.update({ enabled: true, saved: 3 }); native.update({ enabled: true, saved: 0 }); native.close();
+  assert.deepEqual(badges, ['3', '', '']); assert.equal(child.killed, true);
+  assert.equal(new StyleCollector({ platform: 'darwin', worker: async () => ({}) }).state().statusWindow, false);
+  assert.equal(new StyleCollector({ platform: 'darwin', worker: async () => ({}) }).state().available, true);
+  assert.equal(new StyleCollector({ platform: 'win32', worker: async () => ({}) }).state().statusWindow, true);
+  assert.equal(new StyleCollector({ platform: 'linux', worker: async () => ({}) }).state().available, false);
 });

@@ -1,0 +1,70 @@
+name: macOS desktop
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['wt/macos-*']
+
+permissions:
+  contents: read
+
+jobs:
+  apple-silicon:
+    name: Apple Silicon 打包与安装验证
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      CI: 'true'
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.19.0'
+          package-manager-cache: false
+      - name: 检查架构并安装锁定依赖
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(node -p process.arch)" = arm64
+          npm ci --no-audit --no-fund
+      - name: 检查桌面接口与 Mac 平台行为
+        run: |
+          npm run test:node -- tests/scripts/desktop-build.test.mjs tests/scripts/desktop-runtime.test.mjs tests/scripts/app-update.test.mjs
+          npm run test:node -- --test-name-pattern=macOS tests/scripts/local-server-runtime.test.mjs tests/scripts/storage-locations.test.mjs tests/scripts/artist-samples.test.mjs tests/scripts/pixiv-web-login.test.mjs tests/scripts/style-collector.test.mjs tests/scripts/storage-gateway.test.mjs
+          npm test -- tests/services/desktopShell.test.ts tests/services/appUpdateNotifier.test.ts tests/services/generationSeries.test.ts tests/components/AppUpdateManager.test.tsx tests/components/DesktopLauncherManager.test.ts tests/worker/routes/generationProxy.test.ts
+      - name: 构建临时签名的 DMG 与 ZIP
+        run: npm run build:desktop
+      - name: 从磁盘映像复制应用并检查签名和架构
+        run: |
+          cd release
+          version="$(node -p 'require("../package.json").version')"
+          artifact="NAI-Atelier-$version-mac-arm64"
+          shasum -a 256 -c "$artifact.dmg.sha256" "$artifact.zip.sha256"
+          unzip -tq "$artifact.zip"
+          mount="$RUNNER_TEMP/atelier-dmg"
+          mkdir -p "$mount"
+          hdiutil attach "$artifact.dmg" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$RUNNER_TEMP/NAI Atelier.app"
+          ditto "$mount/NAI Atelier.app" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          runtime="$app/Contents/Resources/runtime"
+          for file in "$app/Contents/MacOS/NAI Atelier" "$runtime/node" "$runtime/node_modules/@cloudflare/workerd-darwin-arm64/bin/workerd" "$runtime/node_modules/onnxruntime-node/bin/napi-v3/darwin/arm64/onnxruntime_binding.node"; do
+            lipo -verify_arch arm64 "$file"
+          done
+          echo "NAI_DESKTOP_TEST_EXE=$app/Contents/MacOS/NAI Atelier" >> "$GITHUB_ENV"
+      - name: 验证首屏、窄窗口设置、备份与重启后的数据
+        run: npm run test:node -- tests/integration/desktop-package.test.mjs
+      - name: 保存通过验证的测试包
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: NAI-Atelier-mac-arm64
+          path: |
+            release/NAI-Atelier-*-mac-arm64.dmg
+            release/NAI-Atelier-*-mac-arm64.zip
+            release/NAI-Atelier-*-mac-arm64.*.sha256
+          retention-days: 7
+          if-no-files-found: error
+          compression-level: 0

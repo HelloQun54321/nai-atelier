@@ -187,6 +187,16 @@ export const stopGenerationSeriesForKey = (apiKey: string) => {
 };
 /** 助手读取所有正在监督的生成会话；不返回 Key，只给状态与真实进度。 */
 export const listGenerationSeriesSessions = () => [...groups].flatMap(([scope, entries]) => entries.map(entry => ({ scope, session: entry.session })));
+/** 所有 Key 未结束任务的合计进度（程序坞／任务栏进度条用）；没有进行中的任务时为 null。 */
+export const getActiveGenerationProgress = () => {
+    let current = 0, total = 0;
+    for (const list of groups.values()) for (const { session } of list) {
+        if (isGenerationJobTerminal(session.state)) continue;
+        current += Math.max(0, session.progress.current);
+        total += Math.max(session.progress.total, session.progress.current, 1);
+    }
+    return total ? { current, total } : null;
+};
 export const subscribeGenerationSeries = (listener: () => void) => {
     listeners.add(listener);
     return () => { listeners.delete(listener); };

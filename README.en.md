@@ -14,7 +14,7 @@
 
 ## Overview
 
-NAI Atelier is a local-first NovelAI creative workshop running on your Windows PC or Android phone, connecting the entire daily workflow: **discover references → compose prompts → generate with live preview → refine with inpaint/outpaint → save as reusable personal assets**.
+NAI Atelier is a local-first NovelAI creative workshop running on Windows, macOS (beta), or Android, connecting the entire daily workflow: **discover references → compose prompts → generate with live preview → refine with inpaint/outpaint → save as reusable personal assets**.
 
 Style chains, characters, prompt snippets, persistent Vibe encodings, collections, and lossless original history images stay on your own device. Everyday exploration defaults to **Opus** free-tier dimensions and step ranges, with clear up-front cost estimates and confirmation whenever **Anlas** would be spent. Built upon and independently maintained from [kirafishy/NaiPromptManager](https://github.com/kirafishy/NaiPromptManager).
 
@@ -34,6 +34,7 @@ Style chains, characters, prompt snippets, persistent Vibe encodings, collection
 | Edition | Requirements | How to start |
 | --- | --- | --- |
 | **Windows Installer** (Recommended) | Windows 10/11 x64 (no Node.js or Git needed) | Download `NAI-Atelier-Setup-*.exe` from [Releases](https://github.com/HelloQun54321/nai-atelier/releases) |
+| **macOS beta** | Apple Silicon (M series) | [Build and install](./docs/MACOS_DESKTOP.md) the ad hoc signed app (guide in Chinese) |
 | **Source Deployment** | Node.js 22+ (24.x recommended), Git | Clone the repository and run the commands below |
 | **Docker Compose** | Docker Engine, Docker Compose v2, Git | Build and start the container from source |
 | **Standalone Android APK** | Android 8.0+ (ARM64) | Install the APK; see the [Android guide (Chinese)](./docs/ANDROID_STANDALONE.md) |
@@ -88,6 +89,7 @@ To update, sync the source code with Git and run `docker compose up -d --build`.
 | Edition | Data Directory | Backup Method |
 | --- | --- | --- |
 | **Windows Installer** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | One-click backup in **Data & Maintenance**, or quit from tray and copy `local-data` |
+| **macOS beta** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | Use the backup option in Settings or quit with `⌘Q` before copying `local-data` |
 | **Source Deployment** | `<repo-root>/local-data/` | One-click backup in settings, or stop the server and copy `local-data/` |
 | **Docker Compose** | `./local-data/` on the host | One-click backups default to `./backups/` on the host and survive container recreation. Keep an extra copy on another drive. |
 | **Standalone Android** | Private app storage (separate from PC) | **Uninstalling deletes private app data** — export a password-encrypted `.naiatelier` backup first |

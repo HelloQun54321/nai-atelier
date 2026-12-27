@@ -56,7 +56,27 @@ describe('appUpdateNotifier', () => {
 
   afterEach(() => {
     delete window.atelierUpdate;
+    delete window.atelierShell;
     vi.unstubAllGlobals();
+  });
+
+  it.each(['arm64', 'x64'])('macOS %s 仅提示有同架构安装包的官方发布', async arch => {
+    window.atelierShell = { platform: 'darwin', arch, setProgress: vi.fn(), onCommand: vi.fn() };
+    resetAppUpdateNoticeForTest();
+    const other = arch === 'arm64' ? 'x64' : 'arm64';
+    const releases = [
+      makeRelease('v1.280.0', [{ name: 'NAI-Atelier-Setup-1.280.0-x64.exe' }]),
+      makeRelease('v1.279.0', [{ name: `NAI-Atelier-1.279.0-mac-${other}.dmg` }]),
+      makeRelease('v1.278.0', [{ name: `NAI-Atelier-1.278.0-mac-${arch}.zip.sha256` }]),
+      makeRelease('v1.277.0', [], { assets: [{ name: `NAI-Atelier-1.277.0-mac-${arch}.dmg`, browser_download_url: 'https://example.org/other.dmg' }] }),
+      makeRelease('v1.276.0', [{ name: `NAI-Atelier-1.276.0-mac-${arch}.${arch === 'arm64' ? 'dmg' : 'zip'}` }]),
+    ];
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => releases });
+    const next = await checkAppUpdate({ fetchImpl });
+    expect(next.channel).toBe('mac-' + arch);
+    expect(next.latestVersion).toBe('1.276.0');
+    expect(next.releaseUrl).toBe(RELEASE_PAGE + '/tag/v1.276.0');
+    expect(next.downloadUrl).toBe('');
   });
 
   it('lights unread NEW notice on newer source release, clears on seen, and supports 304 ETag cache', async () => {
