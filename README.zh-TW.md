@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [原始碼版本](./package.json) · [下載安裝包](https://github.com/HelloQun54321/nai-atelier/releases) · [更新紀錄](./CHANGELOG.md) · [AGPL-3.0 授權](./LICENSE)
+  **[從原始碼啟動](#快速上手)** · [原始碼版本](./package.json) · [更新紀錄](./CHANGELOG.md) · [AGPL-3.0 授權](./LICENSE)
 </div>
 
 ---
@@ -31,27 +31,42 @@ NAI Atelier 是執行於個人電腦或 Android 手機上的 NovelAI 本地創�
 
 ## 快速上手
 
-| 使用方式 | 環境需求 | 開始方式 |
-| --- | --- | --- |
-| **Windows 安裝版**（推薦） | Windows 10/11 x64，免裝 Node.js / Git | 前往 [Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下載 `NAI-Atelier-Setup-*.exe` 安裝 |
-| **macOS 測試版** | Apple Silicon（M 系列） | [建置與安裝說明](./docs/MACOS_DESKTOP.md)，採用臨時簽章 |
-| **原始碼部署** | Node.js 22+（建議 24.x）、Git | 複製儲存庫並執行下方啟動命令 |
-| **Docker Compose** | Docker Engine、Docker Compose v2、Git | 從原始碼建構並啟動容器 |
-| **獨立 Android APK** | Android 8.0+（ARM64） | 安裝建構好的 APK，詳見 [Android 說明](./docs/ANDROID_STANDALONE.md) |
+### 直接執行原始碼（推薦）
 
-### Windows 安裝版與更新
-1. 執行安裝程式並選擇安裝目錄（若缺少 Microsoft VC++ x64 執行階段，精靈會引導前往官網安裝）。
-2. 從桌面捷徑開啟 **NAI Atelier**，於「**全局設定 → NovelAI 與 Anlas**」新增官方 `pst-` Key（或拼車成員閘道／按次渠道 Key），並於「**資料與維護 → Tag 補全詞庫**」點擊「更新詞庫」。
-3. 關閉主視窗會收進系統匣以維持區域網路服務；欲完全停止背景服務請在系統匣選單點擊「**退出工坊**」。後續可在「資料與維護 → 應用更新」直接檢查並下載新版覆蓋升級。
+Windows、macOS 和 Linux 使用者都可以直接執行原始碼。新功能和修正會先合併到 `main`，等版本穩定後再更新桌面安裝程式。
 
-### 原始碼部署
+首次使用請先安裝 Git 和 Node.js（建議 24.x），然後在終端機依序執行以下指令。
+
 ```bash
 git clone https://github.com/HelloQun54321/nai-atelier.git
 cd nai-atelier
 npm ci
 npm run dev:local
 ```
-終端機顯示就緒後開啟 [http://localhost:3000](http://localhost:3000)。更新時關閉服務視窗並執行根目錄的 `更新 NAI Atelier.bat`（macOS / Linux 執行 `sh scripts/update-local.sh`）。
+
+終端機顯示就緒後，在瀏覽器開啟 [http://localhost:3000](http://localhost:3000)。之後只需在 `nai-atelier` 目錄執行 `npm run dev:local`。Windows 使用者也可以按兩下桌面的 `NAI Atelier` 捷徑。
+
+更新前請先停止服務。Windows 使用者在專案根目錄按兩下 `更新 NAI Atelier.bat`，macOS 和 Linux 使用者則在同一目錄執行 `sh scripts/update-local.sh`。
+
+原始碼版預設將作品與設定存放在專案目錄下的 `local-data/`，與安裝版分開。切換版本前請先備份。
+
+### 其他使用方式
+
+| 使用方式 | 環境需求 | 開始方式 |
+| --- | --- | --- |
+| **Windows 安裝版（舊版）** | Windows 10/11 x64，免裝 Node.js / Git | 前往 [Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下載 `NAI-Atelier-Setup-*.exe` 安裝 |
+| **macOS 桌面版（測試中）** | Apple Silicon（M 系列） | [桌面版建置與驗證](./docs/MACOS_DESKTOP.md) |
+| **Docker Compose** | Docker Engine、Docker Compose v2、Git | 從原始碼建構並啟動容器 |
+| **獨立 Android APK** | Android 8.0+（ARM64） | 安裝建構好的 APK，詳見 [Android 說明](./docs/ANDROID_STANDALONE.md) |
+
+<details>
+<summary>Windows 安裝版與更新</summary>
+
+1. 執行安裝程式並選擇安裝目錄（若缺少 Microsoft VC++ x64 執行階段，精靈會引導前往官網安裝）。
+2. 從桌面捷徑開啟 **NAI Atelier**，於「**全局設定 → NovelAI 與 Anlas**」新增官方 `pst-` Key（或拼車成員閘道／按次渠道 Key），並於「**資料與維護 → Tag 補全詞庫**」點擊「更新詞庫」。
+3. 關閉視窗後，工坊會留在系統匣並繼續提供區域網路服務。要完全結束，請在系統匣選取「**退出工坊**」。可在「應用更新」查看已發佈的版本。
+
+</details>
 
 ### Docker Compose（從原始碼建構）
 
@@ -88,9 +103,9 @@ docker compose up -d --build
 
 | 執行方式 | 資料目錄 | 備份方式 |
 | --- | --- | --- |
+| **原始碼版** | `<專案根目錄>/local-data/` | 設定頁一鍵備份，或停止服務後複製 `local-data/` |
 | **Windows 安裝版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 設定頁「重要資料備份」一鍵備份，或完全退出工坊後複製 `local-data` |
 | **macOS 測試版** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | 在設定中一鍵備份，或按 `⌘Q` 結束後複製 `local-data` |
-| **原始碼部署** | `<專案根目錄>/local-data/` | 設定頁一鍵備份，或停止服務後複製 `local-data/` |
 | **Docker Compose** | 主機的 `./local-data/` | 一鍵備份預設寫入主機的 `./backups/`，重建容器後仍會保留。建議另存一份至其他磁碟。 |
 | **獨立 Android** | 手機應用私有目錄（與電腦獨立） | **解除安裝會清除私有資料**，請先於「資料與維護」設密碼匯出 `.naiatelier` 加密備份 |
 

@@ -7,13 +7,13 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [![Version](https://img.shields.io/badge/version-1.291.0-6366f1?style=flat-square)](./CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-1.291.1-6366f1?style=flat-square)](./CHANGELOG.md)
   [![NovelAI](https://img.shields.io/badge/NovelAI-V4%20%7C%20V4.5%20%7C%20V5-8b5cf6?style=flat-square)](https://novelai.net/)
   [![Local First](https://img.shields.io/badge/data-local--first-10b981?style=flat-square)](#-本地数据主权与备份)
   [![Mobile](https://img.shields.io/badge/mobile-LAN%20optimized-0ea5e9?style=flat-square)](#-手机局域网创作体验)
   [![License](https://img.shields.io/badge/license-AGPL--3.0-f59e0b?style=flat-square)](./LICENSE)
 
-  [项目定位](#-项目定位) · [界面预览](#-界面预览) · [快速上手](#-快速上手) · [语言](#-界面与助手语言) · [手机创作](#-手机局域网创作体验) · [核心工作流](#-核心创作工作流) · [资源资料库](#-tag-与资源资料库) · [费用与隐私](#-费用密钥与安全守卫) · [数据主权](#-本地数据主权与备份) · [生态互通](#-生态互通与扩展st-chatu8-联动) · [技术架构](#-技术架构) · [更新日志](./CHANGELOG.md)
+  **[源码版快速上手](#-快速上手)** · [项目定位](#-项目定位) · [界面预览](#-界面预览) · [语言](#-界面与助手语言) · [手机创作](#-手机局域网创作体验) · [核心工作流](#-核心创作工作流) · [资源资料库](#-tag-与资源资料库) · [费用与隐私](#-费用密钥与安全守卫) · [数据主权](#-本地数据主权与备份) · [生态互通](#-生态互通与扩展st-chatu8-联动) · [技术架构](#-技术架构) · [更新日志](./CHANGELOG.md)
 
   > 基于 [kirafishy/NaiPromptManager](https://github.com/kirafishy/NaiPromptManager) 二次开发并独立维护，专注本地单人创作体验。
 </div>
@@ -92,21 +92,11 @@ NAI Atelier 是运行在个人电脑或 Android 手机上的 NovelAI 本地创�
 
 ## 🚀 快速上手
 
-| 使用方式 | 适用人群 | 环境要求 | 启动入口 |
-| :--- | :--- | :--- | :--- |
-| **EXE 安装版** | 日常桌面使用（推荐） | Windows 10/11 x64（免装 Node.js / Git） | 前往 [GitHub Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下载 `NAI-Atelier-Setup-*.exe` 安装 |
-| **macOS 测试版** | Mac 用户试用 | Apple Silicon（M 系列） | [构建、安装与验证](./docs/MACOS_DESKTOP.md)，使用临时签名 |
-| **源码本地部署** | 开发者 / 深度定制 | Node.js 22+（推荐 24.x）与 Git | 克隆仓库后执行下方启动命令 |
-| **Docker Compose** | NAS / Linux 服务器（从源码构建） | Docker Engine、Docker Compose v2 与 Git | 在源码仓库根目录构建并启动容器 |
-| **Android 独立 APK** | 手机离线独立管理资产 | Android 8.0+（ARM64） | 安装构建好的 APK，详见 [Android 独立版说明](./docs/ANDROID_STANDALONE.md) |
+### 直接运行源码版（推荐）
 
-### 方式一：Windows EXE 安装版（推荐）
+新功能和修复会先合入 `main`，等版本稳定后再更新桌面安装包。Windows、macOS 和 Linux 都可以用下面的命令启动。
 
-1. 在 **[GitHub Releases](https://github.com/HelloQun54321/nai-atelier/releases)** 下载最新发布的 `NAI-Atelier-Setup-*.exe`；
-2. 双击运行安装向导并选择安装目录（若系统缺少微软 VC++ x64 运行库，向导会提示前往官网安装）；
-3. 从桌面快捷方式打开 **NAI Atelier**。个人数据独立存放在 `%LOCALAPPDATA%\NAI Atelier\workspace\local-data`（可在设置中迁移到其他盘），卸载或重装程序均默认保留数据。详见 [Windows 安装版文档](./docs/WINDOWS_DESKTOP.md)。
-
-### 方式二：源码本地部署
+**首次使用**时，先安装 Git 和 Node.js（推荐 24.x），然后打开终端。
 
 ```bash
 git clone https://github.com/HelloQun54321/nai-atelier.git
@@ -115,9 +105,22 @@ npm ci
 npm run dev:local
 ```
 
-依赖安装完成后会自动在 Windows 桌面创建 `NAI Atelier` 启动快捷方式；终端提示就绪后，浏览器打开 [http://localhost:3000](http://localhost:3000) 即可使用。
+终端提示就绪后，在浏览器打开 [http://localhost:3000](http://localhost:3000)。
 
-### 方式三：Docker Compose（从源码构建）
+**下次启动**时，只需在 `nai-atelier` 目录运行 `npm run dev:local`，Windows 用户也可以双击桌面的 `NAI Atelier` 快捷方式。获取新版请看[更新工坊](#更新工坊)。
+
+源码版默认将作品和设置保存在项目目录下的 `local-data/`，与安装版的数据目录分开。切换版本前请先备份。
+
+### 其他使用方式
+
+| 使用方式 | 环境要求 | 说明 |
+| :--- | :--- | :--- |
+| **Windows EXE 安装版（旧版）** | Windows 10/11 x64，免装 Node.js 和 Git | [历史版本](https://github.com/HelloQun54321/nai-atelier/releases) · [安装、更新与卸载](./docs/WINDOWS_DESKTOP.md) |
+| **macOS 桌面版（测试中）** | Apple Silicon（M 系列） | [桌面版构建与验证](./docs/MACOS_DESKTOP.md) |
+| **Docker Compose** | Docker Engine、Docker Compose v2 和 Git | 在 NAS 或 Linux 服务器上从源码构建，见下方命令 |
+| **Android 独立 APK** | Android 8.0+（ARM64） | [Android 独立版说明](./docs/ANDROID_STANDALONE.md) |
+
+### Docker Compose（从源码构建）
 
 适用于 NAS 或 Linux 服务器，宿主机无需安装 Node.js。在仓库根目录执行以下命令。初次部署和旧版升级都需要这三个目录。
 
@@ -134,9 +137,9 @@ docker compose up -d --build
 
 ### 更新工坊
 
-- **EXE 安装版**：在「全局设置 → 数据与维护 → 应用更新」检查并下载 GitHub Release 新版，点击「重启并安装」即可原位覆盖升级。
+- 更新**源码版**前先停止服务。Windows 用户双击项目根目录的 `更新 NAI Atelier.bat`，macOS 和 Linux 用户在项目根目录运行 `sh scripts/update-local.sh`，即可从官方 `main` 分支获取更新。
+- **Windows EXE 安装版** 通过「应用更新」获取已发布的版本。
 - **macOS 测试版** 使用 `⌘Q` 退出工坊，将新版本拖入「应用程序」替换旧版。更新前建议先备份。
-- **源码本地部署**：关闭正在运行的服务窗口，Windows 双击根目录的 `更新 NAI Atelier.bat`（macOS / Linux 执行 `sh scripts/update-local.sh`），自动从官方 `main` 分支拉取最新源码并重新构建启动。
 - **Docker Compose**：通过 Git 更新源码后，执行 `docker compose up -d --build` 重新构建并更新容器。
 - **Android 独立版**：使用同一签名且构建号更高的新版 APK 直接覆盖安装，手机内资料原样保留。
 
@@ -328,9 +331,9 @@ flowchart TD
 
 | 运行方式 | 数据存储路径 | 推荐备份方式 |
 | :--- | :--- | :--- |
-| **EXE 安装版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 在「全局设置 → 数据与维护 → 重要数据备份」一键完整备份；或托盘「退出工坊」后完整复制 `local-data` |
+| **源码版** | `<项目根目录>/local-data/` | 在设置中一键备份，或停止服务后完整复制 `local-data/` |
+| **Windows EXE 安装版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 在「全局设置 → 数据与维护 → 重要数据备份」一键完整备份，或在托盘选择「退出工坊」后完整复制 `local-data` |
 | **macOS 测试版** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | 在设置中一键备份，或按 `⌘Q` 退出后复制 `local-data` |
-| **源码本地部署** | `<项目根目录>/local-data/` | 使用设置页一键完整备份；或停止服务后完整复制 `local-data/` |
 | **Docker Compose** | 宿主机的 `./local-data/` | 一键备份默认写入宿主机的 `./backups/`，重建容器后保留。建议另存一份到其他磁盘。 |
 | **独立 Android** | 手机应用私有目录（与电脑独立） | **卸载 APK 会清除私有数据**，换机或卸载前务必在「数据与维护」设密码导出 `.naiatelier` 加密备份 |
 

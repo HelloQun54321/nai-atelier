@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [소스 버전](./package.json) · [설치판 다운로드](https://github.com/HelloQun54321/nai-atelier/releases) · [변경 기록](./CHANGELOG.md) · [AGPL-3.0 라이선스](./LICENSE)
+  **[소스에서 실행](#빠른-시작)** · [소스 버전](./package.json) · [변경 기록](./CHANGELOG.md) · [AGPL-3.0 라이선스](./LICENSE)
 </div>
 
 ---
@@ -31,27 +31,42 @@ NAI Atelier는 Windows PC, Mac(테스트 버전) 또는 Android 스마트폰에�
 
 ## 빠른 시작
 
-| 사용 방식 | 요구 사항 | 시작 방법 |
-| --- | --- | --- |
-| **Windows 설치판** (권장) | Windows 10/11 x64 (Node.js / Git 불필요) | [Releases](https://github.com/HelloQun54321/nai-atelier/releases)에서 `NAI-Atelier-Setup-*.exe` 다운로드 후 설치 |
-| **macOS 테스트 버전** | Apple Silicon(M 시리즈) | [빌드 및 설치 안내(중국어)](./docs/MACOS_DESKTOP.md) · 임시 서명 사용 |
-| **소스 직접 실행** | Node.js 22+ (24.x 권장), Git | 저장소 클론 후 아래 명령 실행 |
-| **Docker Compose** | Docker Engine, Docker Compose v2, Git | 소스에서 컨테이너 빌드 및 실행 |
-| **독립 Android APK** | Android 8.0+ (ARM64) | 빌드된 APK 설치 ([Android 안내 문서](./docs/ANDROID_STANDALONE.md) 참고) |
+### 소스에서 직접 실행하기 (권장)
 
-### Windows 설치판 및 업데이트
-1. 설치 마법사를 실행해 설치 폴더를 지정합니다(Microsoft VC++ x64 런타임이 없으면 안내에 따라 설치).
-2. **NAI Atelier**를 열고 **전체 설정 → NovelAI 및 Anlas**에서 공식 `pst-` Key(또는 공유 게이트웨이 / 건당 과금 Key)를 등록한 뒤, **데이터 및 유지보수 → Tag 자동완성 사전**에서 사전을 업데이트합니다.
-3. 창을 닫으면 트레이로 최소화되어 모바일 LAN 접속이 유지되며, 완전히 종료하려면 트레이 메뉴에서 **공방 종료**를 선택하세요. **데이터 및 유지보수 → 앱 업데이트**에서 새 버전을 확인하고 바로 덮어쓰기 업데이트할 수 있습니다.
+Windows, macOS, Linux에서는 `main` 브랜치의 소스에서 바로 실행할 수 있습니다. 새 기능과 수정 사항은 `main`에 먼저 반영하고, 버전이 안정되면 데스크톱 설치 파일을 업데이트합니다.
 
-### 소스 직접 실행
+처음에는 Git과 Node.js(24.x 권장)를 설치한 뒤 터미널에서 다음 명령을 순서대로 실행하세요.
+
 ```bash
 git clone https://github.com/HelloQun54321/nai-atelier.git
 cd nai-atelier
 npm ci
 npm run dev:local
 ```
-준비가 완료되면 브라우저에서 [http://localhost:3000](http://localhost:3000)을 엽니다. 업데이트할 때는 서버를 종료한 뒤 `更新 NAI Atelier.bat`(macOS / Linux는 `sh scripts/update-local.sh`)를 실행하세요.
+
+서버가 준비되면 브라우저에서 [http://localhost:3000](http://localhost:3000)을 여세요. 다음부터는 `nai-atelier` 폴더에서 `npm run dev:local`만 실행하면 됩니다. Windows에서는 바탕 화면의 `NAI Atelier` 바로 가기도 사용할 수 있습니다.
+
+업데이트하려면 먼저 서버를 종료하세요. 프로젝트 루트 폴더에서 Windows는 `更新 NAI Atelier.bat`를 더블 클릭하고, macOS와 Linux는 `sh scripts/update-local.sh`를 실행하세요.
+
+소스에서 실행하면 작품과 설정이 기본적으로 프로젝트 내 `local-data/`에 저장됩니다. 설치판과 저장 위치가 다르므로 전환하기 전에 백업하세요.
+
+### 다른 실행 방법
+
+| 사용 방식 | 요구 사항 | 시작 방법 |
+| --- | --- | --- |
+| **Windows 설치판 (이전 버전)** | Windows 10/11 x64 (Node.js / Git 불필요) | [Releases](https://github.com/HelloQun54321/nai-atelier/releases)에서 `NAI-Atelier-Setup-*.exe` 다운로드 후 설치 |
+| **macOS 데스크톱 앱 (테스트 중)** | Apple Silicon(M 시리즈) | [데스크톱 앱 빌드 및 테스트 안내(중국어)](./docs/MACOS_DESKTOP.md) |
+| **Docker Compose** | Docker Engine, Docker Compose v2, Git | 소스에서 컨테이너 빌드 및 실행 |
+| **독립 Android APK** | Android 8.0+ (ARM64) | 빌드된 APK 설치 ([Android 안내 문서](./docs/ANDROID_STANDALONE.md) 참고) |
+
+<details>
+<summary>Windows 설치 및 업데이트</summary>
+
+1. 설치 마법사를 실행해 설치 폴더를 지정합니다(Microsoft VC++ x64 런타임이 없으면 안내에 따라 설치).
+2. **NAI Atelier**를 열고 **전체 설정 → NovelAI 및 Anlas**에서 공식 `pst-` Key(또는 공유 게이트웨이 / 건당 과금 Key)를 등록한 뒤, **데이터 및 유지보수 → Tag 자동완성 사전**에서 사전을 업데이트합니다.
+3. 창을 닫아도 시스템 트레이에서 계속 실행되어 LAN 접속이 유지됩니다. 완전히 종료하려면 트레이 메뉴에서 **공방 종료**를 선택하세요. **앱 업데이트**에서 배포된 버전을 확인할 수 있습니다.
+
+</details>
 
 ### Docker Compose (소스에서 빌드)
 
@@ -88,9 +103,9 @@ docker compose up -d --build
 
 | 실행 방식 | 데이터 경로 | 백업 방법 |
 | --- | --- | --- |
+| **소스 직접 실행** | `<프로젝트 루트>/local-data/` | 설정에서 원클릭 백업, 또는 서버 중지 후 `local-data/` 복사 |
 | **Windows 설치판** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 설정의 **중요 데이터 백업** 실행, 또는 트레이에서 공방 종료 후 `local-data` 전체 복사 |
 | **macOS 테스트 버전** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | 설정에서 백업하거나 `⌘Q`로 종료한 후 `local-data` 복사 |
-| **소스 직접 실행** | `<프로젝트 루트>/local-data/` | 설정에서 원클릭 백업, 또는 서버 중지 후 `local-data/` 복사 |
 | **Docker Compose** | 호스트의 `./local-data/` | 원클릭 백업은 기본적으로 호스트의 `./backups/`에 저장되어 컨테이너를 다시 만들어도 유지됩니다. 다른 디스크에도 사본을 보관하세요. |
 | **독립 Android** | 앱 전용 비공개 저장소 (PC와 별도) | **앱 삭제 시 내부 데이터가 모두 지워집니다** — 삭제·기기 변경 전 비밀번호가 설정된 `.naiatelier` 암호화 백업을 내보내세요 |
 

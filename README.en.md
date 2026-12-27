@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [Source version](./package.json) · [Releases](https://github.com/HelloQun54321/nai-atelier/releases) · [Changelog](./CHANGELOG.md) · [AGPL-3.0 License](./LICENSE)
+  **[Run from source](#quick-start)** · [Source version](./package.json) · [Changelog](./CHANGELOG.md) · [AGPL-3.0 License](./LICENSE)
 </div>
 
 ---
@@ -31,27 +31,42 @@ Style chains, characters, prompt snippets, persistent Vibe encodings, collection
 
 ## Quick Start
 
-| Edition | Requirements | How to start |
-| --- | --- | --- |
-| **Windows Installer** (Recommended) | Windows 10/11 x64 (no Node.js or Git needed) | Download `NAI-Atelier-Setup-*.exe` from [Releases](https://github.com/HelloQun54321/nai-atelier/releases) |
-| **macOS beta** | Apple Silicon (M series) | [Build and install](./docs/MACOS_DESKTOP.md) the ad hoc signed app (guide in Chinese) |
-| **Source Deployment** | Node.js 22+ (24.x recommended), Git | Clone the repository and run the commands below |
-| **Docker Compose** | Docker Engine, Docker Compose v2, Git | Build and start the container from source |
-| **Standalone Android APK** | Android 8.0+ (ARM64) | Install the APK; see the [Android guide (Chinese)](./docs/ANDROID_STANDALONE.md) |
+### Run from source (recommended)
 
-### Windows Installer & Updates
-1. Run the setup wizard and choose an installation folder (it checks for the Microsoft VC++ x64 runtime if missing).
-2. Open **NAI Atelier**, add your NovelAI `pst-` key (or shared-gateway / pay-per-call key) under **Global Settings → NovelAI & Anlas**, and click **Update dictionary** under **Data & Maintenance → Tag completion dictionary**.
-3. Closing the main window minimizes the app to the system tray so LAN access stays active; choose **Quit Atelier** from the tray menu to stop the backend completely. Check for and install updates anytime under **Data & Maintenance → App Updates**.
+On Windows, macOS, and Linux, run Atelier directly from the `main` branch to get new features and fixes as they land. We update desktop installers once the version is stable.
 
-### Source Deployment
+For the first run, install Git and Node.js (24.x recommended), then run these commands in a terminal.
+
 ```bash
 git clone https://github.com/HelloQun54321/nai-atelier.git
 cd nai-atelier
 npm ci
 npm run dev:local
 ```
-Once ready, open [http://localhost:3000](http://localhost:3000). To update a source checkout, stop the server and run `更新 NAI Atelier.bat` on Windows (or `sh scripts/update-local.sh` on macOS/Linux).
+
+When the server is ready, open [http://localhost:3000](http://localhost:3000) in your browser. For later sessions, run `npm run dev:local` from the `nai-atelier` folder. On Windows, you can also use the `NAI Atelier` desktop shortcut.
+
+To update, stop the server. From the project folder, double-click `更新 NAI Atelier.bat` on Windows or run `sh scripts/update-local.sh` on macOS or Linux.
+
+The source version saves your work and settings in the project’s `local-data/` folder by default. The desktop app uses a separate folder. Back up your data before switching.
+
+### Other ways to run Atelier
+
+| Edition | Requirements | How to start |
+| --- | --- | --- |
+| **Windows installer (older release)** | Windows 10/11 x64 (no Node.js or Git needed) | Download `NAI-Atelier-Setup-*.exe` from [Releases](https://github.com/HelloQun54321/nai-atelier/releases) |
+| **macOS desktop app (beta)** | Apple Silicon (M series) | [Build and test the desktop app](./docs/MACOS_DESKTOP.md) (in Chinese) |
+| **Docker Compose** | Docker Engine, Docker Compose v2, Git | Build and start the container from source |
+| **Standalone Android APK** | Android 8.0+ (ARM64) | Install the APK; see the [Android guide (Chinese)](./docs/ANDROID_STANDALONE.md) |
+
+<details>
+<summary>Windows installation and updates</summary>
+
+1. Run the setup wizard and choose an installation folder (it checks for the Microsoft VC++ x64 runtime if missing).
+2. Open **NAI Atelier**, add your NovelAI `pst-` key (or shared-gateway / pay-per-call key) under **Global Settings → NovelAI & Anlas**, and click **Update dictionary** under **Data & Maintenance → Tag completion dictionary**.
+3. Closing the window keeps Atelier running in the system tray for LAN access. To stop it, choose **Quit Atelier** from the tray menu. **App Updates** shows published versions.
+
+</details>
 
 ### Docker Compose (Build from Source)
 
@@ -88,9 +103,9 @@ To update, sync the source code with Git and run `docker compose up -d --build`.
 
 | Edition | Data Directory | Backup Method |
 | --- | --- | --- |
+| **From source** | `<repo-root>/local-data/` | One-click backup in settings, or stop the server and copy `local-data/` |
 | **Windows Installer** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | One-click backup in **Data & Maintenance**, or quit from tray and copy `local-data` |
 | **macOS beta** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | Use the backup option in Settings or quit with `⌘Q` before copying `local-data` |
-| **Source Deployment** | `<repo-root>/local-data/` | One-click backup in settings, or stop the server and copy `local-data/` |
 | **Docker Compose** | `./local-data/` on the host | One-click backups default to `./backups/` on the host and survive container recreation. Keep an extra copy on another drive. |
 | **Standalone Android** | Private app storage (separate from PC) | **Uninstalling deletes private app data** — export a password-encrypted `.naiatelier` backup first |
 

@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [ソースバージョン](./package.json) · [ダウンロード](https://github.com/HelloQun54321/nai-atelier/releases) · [更新履歴](./CHANGELOG.md) · [AGPL-3.0 ライセンス](./LICENSE)
+  **[ソースから起動](#クイックスタート)** · [ソースバージョン](./package.json) · [更新履歴](./CHANGELOG.md) · [AGPL-3.0 ライセンス](./LICENSE)
 </div>
 
 ---
@@ -31,27 +31,42 @@ NAI Atelier は Windows、macOS（テスト版）、Android スマートフォ�
 
 ## クイックスタート
 
-| 利用形態 | 動作要件 | 始め方 |
-| --- | --- | --- |
-| **Windows インストーラー版**（推奨） | Windows 10/11 x64（Node.js / Git 不要） | [Releases](https://github.com/HelloQun54321/nai-atelier/releases) から `NAI-Atelier-Setup-*.exe` をダウンロードして実行 |
-| **macOS テスト版** | Apple Silicon（M シリーズ） | [ビルドとインストール手順（中国語）](./docs/MACOS_DESKTOP.md)。アドホック署名を使用 |
-| **ソースコード実行** | Node.js 22+（24.x 推奨）、Git | リポジトリをクローンして下記コマンドを実行 |
-| **Docker Compose** | Docker Engine、Docker Compose v2、Git | ソースからコンテナをビルドして起動 |
-| **独立 Android APK** | Android 8.0+（ARM64） | ビルド済み APK をインストール（詳細は [Android ガイド](./docs/ANDROID_STANDALONE.md)） |
+### ソースから起動する（推奨）
 
-### Windows インストーラー版と更新
-1. インストーラーを実行して保存先を選択します（Microsoft VC++ x64 ランタイムが未導入の場合は案内が表示されます）。
-2. **NAI Atelier** を起動し、「**全体設定 → NovelAI と Anlas**」で公式 `pst-` Key（または共有ゲートウェイ／従量課金 Key）を追加し、「**データとメンテナンス → Tag 補完辞書**」で辞書を更新します。
-3. ウィンドウを閉じるとシステムトレイに格納され LAN 接続が維持されます。完全に終了するにはトレイメニューの「**工房を終了**」を選択してください。「データとメンテナンス → アプリの更新」から新バージョンの確認・上書き更新が可能です。
+Windows、macOS、Linux では、`main` ブランチのソースから直接起動できます。新機能や修正はまず `main` に反映し、動作が安定してからデスクトップ版のインストーラーを更新します。
 
-### ソースコード実行
+初回は Git と Node.js（24.x 推奨）をインストールし、ターミナルで次のコマンドを順に実行します。
+
 ```bash
 git clone https://github.com/HelloQun54321/nai-atelier.git
 cd nai-atelier
 npm ci
 npm run dev:local
 ```
-起動完了後、[http://localhost:3000](http://localhost:3000) を開きます。更新時はサーバーを停止し、`更新 NAI Atelier.bat`（macOS / Linux は `sh scripts/update-local.sh`）を実行してください。
+
+起動が完了したら、ブラウザーで [http://localhost:3000](http://localhost:3000) を開きます。次回からは `nai-atelier` フォルダーで `npm run dev:local` を実行するだけです。Windows ではデスクトップの `NAI Atelier` ショートカットも使えます。
+
+更新するにはサーバーを停止します。プロジェクトのルートで、Windows では `更新 NAI Atelier.bat` をダブルクリックし、macOS と Linux では `sh scripts/update-local.sh` を実行します。
+
+ソースから起動すると、作品と設定は既定でプロジェクト内の `local-data/` に保存されます。インストーラー版とは保存先が異なるため、切り替える前にバックアップしてください。
+
+### その他の利用方法
+
+| 利用形態 | 動作要件 | 始め方 |
+| --- | --- | --- |
+| **Windows インストーラー版（旧版）** | Windows 10/11 x64（Node.js / Git 不要） | [Releases](https://github.com/HelloQun54321/nai-atelier/releases) から `NAI-Atelier-Setup-*.exe` をダウンロードして実行 |
+| **macOS デスクトップ版（テスト中）** | Apple Silicon（M シリーズ） | [ビルドと動作確認の手順（中国語）](./docs/MACOS_DESKTOP.md) |
+| **Docker Compose** | Docker Engine、Docker Compose v2、Git | ソースからコンテナをビルドして起動 |
+| **独立 Android APK** | Android 8.0+（ARM64） | ビルド済み APK をインストール（詳細は [Android ガイド](./docs/ANDROID_STANDALONE.md)） |
+
+<details>
+<summary>Windows 版のインストールと更新</summary>
+
+1. インストーラーを実行して保存先を選択します（Microsoft VC++ x64 ランタイムが未導入の場合は案内が表示されます）。
+2. **NAI Atelier** を起動し、「**全体設定 → NovelAI と Anlas**」で公式 `pst-` Key（または共有ゲートウェイ／従量課金 Key）を追加し、「**データとメンテナンス → Tag 補完辞書**」で辞書を更新します。
+3. ウィンドウを閉じてもシステムトレイに常駐し、LAN 接続を維持します。完全に終了するにはトレイメニューで「**工房を終了**」を選択します。「アプリの更新」で公開済みのバージョンを確認できます。
+
+</details>
 
 ### Docker Compose（ソースからビルド）
 
@@ -88,9 +103,9 @@ docker compose up -d --build
 
 | 利用形態 | データ保存先 | バックアップ方法 |
 | --- | --- | --- |
+| **ソースから起動** | `<プロジェクトルート>/local-data/` | 設定画面の一括バックアップ、またはサーバー停止後に `local-data/` をコピー |
 | **Windows インストーラー版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 設定画面の「重要データのバックアップ」、またはトレイから終了後に `local-data` を丸ごとコピー |
 | **macOS テスト版** | `~/Library/Application Support/NAI Atelier/workspace/local-data` | 設定からバックアップするか、`⌘Q` で終了してから `local-data` をコピー |
-| **ソースコード実行** | `<プロジェクトルート>/local-data/` | 設定画面の一括バックアップ、またはサーバー停止後に `local-data/` をコピー |
 | **Docker Compose** | ホストの `./local-data/` | 一括バックアップは既定でホストの `./backups/` に保存され、コンテナの再作成後も残ります。別のドライブにもコピーを保管してください。 |
 | **独立 Android** | アプリ専用領域（PC とは独立） | **アンインストールすると専用データが消去されます**。事前に設定画面からパスワード付き `.naiatelier` バックアップを書き出してください |
 
