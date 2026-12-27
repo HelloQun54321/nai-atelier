@@ -3019,7 +3019,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     };
 
     /** 提交一次有限后台任务：POST 一次后只观察后端状态与结果，本页不再逐张请求或落库。 */
-    const runBackgroundJob = async (descriptor: GenerationJobDescriptor, count: number, lane: ReturnType<typeof trajectory.capture>,
+    const runBackgroundJob = async (descriptor: GenerationJobDescriptor, count: number, lane: ReturnType<typeof trajectory.capture> | undefined,
         options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; onCompleted?: (item: LocalGenItem) => void | Promise<void>; keyOverride?: string; isolatedKey?: boolean }): Promise<PromptAgentGenerationResult> => {
         const submitKey = options?.keyOverride || effectiveApiKey;
         // 描述符构建与批准回调都是异步的：提交前必须确认 Key 仍是本轮开始时的 Key，不能把旧任务投给新 Key。
@@ -3042,7 +3042,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             assertSubmitKey();
             // 确认或准备期间关闭偏好后，不再投递尚未提交的多张/排队任务。
             assertGenerationPreference(count, options?.placement);
-            const tracked = isPlayground && !artistSampleTarget
+            const tracked = isPlayground && !artistSampleTarget && lane
                 ? await lane.prepare(descriptor, Boolean(options?.agent)) : undefined;
             assertSubmitKey();
             assertGenerationPreference(count, options?.placement);
@@ -3059,7 +3059,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             const sampleTargetId = !descriptor.history.edit ? artistSampleTarget?.id : undefined;
             if (sampleTargetId) artistSampleJobsRef.current.set(session.token, sampleTargetId);
             if (!options?.placement) generationSeriesRef.current = session;
-            const result = await settle.finally(() => lane.finish(session.token));
+            const result = await settle.finally(() => lane?.finish(session.token));
             if (!result.success && result.outcome !== 'cancelled' && /429|502|503|限流|并发|超时/.test(String(result.error || ''))) {
                 reportPoolKeyCooldown(submitKey);
             }
@@ -3111,10 +3111,9 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     };
 
     const submitTextToImageJob = async (draft: { basePrompt: string; subjectPrompt: string; negativePrompt: string; modules: PromptModule[]; params: NAIParams }, count: number, approvedCost: number,
-        options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; keyOverride?: string; isolatedKey?: boolean }): Promise<PromptAgentGenerationResult> => {
+        lane: ReturnType<typeof trajectory.capture> | undefined, options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; keyOverride?: string; isolatedKey?: boolean }): Promise<PromptAgentGenerationResult> => {
         generationInFlightRef.current = true;
         try {
-            const lane = trajectory.capture('text-to-image');
             const streamSupported = getRuntimeNaiModelInfo(applyNaiModelSettings(draft.params, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).model, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).supportsStreamedResponses;
             const descriptor = await startTextToImageJob(draft, generationStreamPreview && streamSupported, approvedCost);
             return await runBackgroundJob(descriptor, count, lane, options);
@@ -3135,6 +3134,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             return false;
         }
         if (!placement && (generationSeriesRef.current || generationInFlightRef.current || isGenerating || externalGenerationBusy)) return false;
+        // 起点和配方同时取快照。独立的词库样张不会改动这份实验室草稿。
+        const lane = sampleDraft ? undefined : trajectory.capture('text-to-image');
         const rawDraft = structuredClone(sampleDraft ?? { basePrompt, subjectPrompt, negativePrompt,
             modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })), params });
         const draft = {
@@ -3211,7 +3212,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             confirmLabel: `消耗 ${cost} 点并生成`,
         })) return false;
         try {
-            return (await submitTextToImageJob(draft, count, cost, {
+            return (await submitTextToImageJob(draft, count, cost, lane, {
                 placement,
                 keyOverride: manualKey || (poolCheck.pooled ? submitKey : undefined),
                 isolatedKey: Boolean(manualKey || (poolCheck.pooled && submitKey !== apiKey)),
@@ -3869,6 +3870,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             validateGenerationPlacement(placement);
             assertGenerationPreference(count, placement);
             const target = agentTargetRef.current;
+            const lane = trajectory.capture(activeGenerationMode);
             if (draft.target && (draft.target.chainId !== target?.chainId || draft.target.mode !== target?.mode || draft.target.fingerprint !== target?.fingerprint)) throw agentOperationError('创作目标已变化，请先读取当前状态，再重新请求生成', 'target_changed');
             const approve = async () => {
                 const current = agentTargetRef.current;
@@ -3943,7 +3945,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 message: `${reason ? `${reason}\n\n` : ''}预计本次${formatGenerationCostLabel(cost, draft.params.model, effectivePerUse)}。确认后才会提交给 NovelAI。${cost > anlasBudget.remaining ? `\n\n⚠ 剩余预算 ${anlasBudget.remaining} 点不足以覆盖本次消耗。` : ''}`,
                 confirmLabel: `消耗 ${cost} 点并生成`,
             })) throw agentOperationError('用户取消了生图请求', 'user_cancelled', 'cancelled');
-            return await submitTextToImageJob(structuredClone(draft), count, cost, {
+            return await submitTextToImageJob(structuredClone(draft), count, cost, lane, {
                 agent: true,
                 autoApproveCost: fullAccess,
                 placement,

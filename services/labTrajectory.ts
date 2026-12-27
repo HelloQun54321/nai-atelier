@@ -1,6 +1,8 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 import { compileCharacterContent, getEditableGlobalNegative, hasCharacterSections } from './agentLabSync.mjs';
+import { DEFAULT_NAI_MODEL, getNaiModelFixedSettings } from './naiModels';
+import { resolvePresetId } from './naiPresetIds';
 import { normalizeNoiseSchedule } from './naiNoiseSchedule.mjs';
 import type { LabTrajectoryLink, LocalGenItem } from '../types';
 import type { GenerationJobDescriptor } from '../worker/generationJobs.mjs';
@@ -12,11 +14,13 @@ export function readTrajectoryLink(value: unknown): LabTrajectoryLink | undefine
   if (!value || typeof value !== 'object') return;
   const link = value as Partial<LabTrajectoryLink>;
   if (!validTrajectoryId(link.groupId)) return;
+  const size = link.recipeSize;
   const mark = (id: unknown) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
   return {
     groupId: link.groupId,
     ...(validTrajectoryId(link.parentId) ? { parentId: link.parentId } : {}),
     ...(link.detached === true ? { detached: true } : {}),
+    ...(Array.isArray(size) && size.length === 2 && size.every(n => Number.isSafeInteger(n) && n > 0) ? { recipeSize: size } : {}),
     ...(link.assistant === true ? { assistant: true } : {}),
     ...(mark(link.baseMark) ? { baseMark: link.baseMark } : {}),
     ...(mark(link.maskMark) ? { maskMark: link.maskMark } : {}),
@@ -55,23 +59,25 @@ type Recipe = GenerationJobDescriptor['history'];
 /** 取实际参与生成的内容。分栏、角色名、锁、未启用素材和耗时不应拆开同一组抽卡。 */
 export function trajectoryRecipe(item: Recipe) {
   const { params: p, edit } = item;
+  const fixed = getNaiModelFixedSettings(p.model);
+  const [width, height] = item.trajectory?.recipeSize ?? [p.width, p.height];
   const characters = (Array.isArray(p.characters) ? p.characters : [])
     .filter(c => c.enabled !== false && (c.prompt?.trim() || hasCharacterSections(c)))
     .map(c => {
       const role = compileCharacterContent(c, (p as { _characterSectionsNegatives?: Record<string, unknown> })._characterSectionsNegatives);
-      return { prompt: role.prompt, negative: role.negativePrompt || '', ...(p.useCoords ? { x: c.x, y: c.y } : {}) };
+      return { prompt: role.prompt, negative: fixed ? '' : role.negativePrompt || '', ...(p.useCoords ? { x: c.x, y: c.y } : {}) };
     });
-  const vibes = p.vibes?.enabled && p.vibes.slots?.length
+  const vibes = (!edit || edit.operation === 'image-to-image') && p.vibes?.enabled && p.vibes.slots?.length
     ? p.vibes.slots.map(slot => [slot.encodingId, slot.informationExtracted, slot.effectiveStrength ?? slot.strength]) : undefined;
   const references = p.characterReferences?.enabled && p.characterReferences.slots?.length
     ? p.characterReferences.slots.map(slot => [slot.assetId, slot.type, slot.strength, slot.fidelity, !!slot.preferSameOutfit, slot.informationExtracted]) : undefined;
   return {
     prompt: item.prompt,
-    negative: getEditableGlobalNegative(item.negativePrompt || '', p._promptSections),
+    negative: fixed ? '' : getEditableGlobalNegative(item.negativePrompt || '', p._promptSections),
     characters, useCoords: !!characters.length && !!p.useCoords, vibes, references,
-    model: p.model, width: p.width, height: p.height, steps: p.steps, scale: p.scale, sampler: p.sampler,
+    model: p.model?.trim() || DEFAULT_NAI_MODEL, width, height, steps: p.steps, scale: p.scale, sampler: p.sampler,
     noiseSchedule: normalizeNoiseSchedule(p.noiseSchedule), variety: !!p.variety, cfgRescale: p.cfgRescale ?? 0,
-    quality: p.qualityPresetId ?? p.qualityToggle ?? true, uc: p.ucPresetId ?? p.ucPreset ?? 4,
+    quality: resolvePresetId(p, 'quality'), uc: fixed?.ucPresetId ?? resolvePresetId(p, 'uc'),
     transparent: p.transparent ? [p.transparentWeight ?? 1, p.alphaMode ?? 'straight'] : undefined,
     edit: edit && {
       operation: edit.operation, base: edit.parentHistoryId, strength: edit.strength, noise: edit.noise, colorCorrect: !!edit.colorCorrect,
@@ -95,7 +101,7 @@ async function imageMark(data?: string) {
 
 export function sameTrajectoryRecipe(a: Recipe, b: Recipe) {
   if (a.edit && !a.edit.parentHistoryId && !a.trajectory?.baseMark) return false;
-  if (a.edit?.maskAvailable && !a.trajectory?.maskMark) return false;
+  if ((a.edit?.maskAvailable && !a.trajectory?.maskMark) || (b.edit?.maskAvailable && !b.trajectory?.maskMark)) return false;
   return a.trajectory?.baseMark === b.trajectory?.baseMark && a.trajectory?.maskMark === b.trajectory?.maskMark
     && JSON.stringify(trajectoryRecipe(a)) === JSON.stringify(trajectoryRecipe(b));
 }

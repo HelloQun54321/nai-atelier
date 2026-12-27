@@ -139,15 +139,21 @@
 .trajectory-tools .trajectory-start[aria-pressed="true"]:disabled { opacity: 1; }
 .trajectory-locate { font-variant-numeric: tabular-nums; }
 .trajectory-caption {
-  align-self: center;
-  padding-inline: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  padding-inline: 2px;
   color: var(--tr-muted);
   font-size: 11px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.trajectory-node:has(.trajectory-stack) .trajectory-caption { padding-right: 44px; }
+.trajectory-caption > span { text-overflow: ellipsis; overflow: hidden; }
+.trajectory-stage .trajectory-caption svg { width: 13px; height: 13px; }
+.trajectory-caption b { color: var(--tr-accent); font-weight: 600; font-variant-numeric: tabular-nums; }
 .trajectory-photo {
   width: 100%;
   height: 100%;
@@ -165,7 +171,18 @@
   border-radius: 8px;
   font-size: 12px;
 }
-.trajectory-stage .trajectory-stack { position: absolute; right: 7px; bottom: 1px; min-width: 36px; min-height: 26px; height: 26px; color: var(--tr-accent); }
+.trajectory-stage .trajectory-stack {
+  position: absolute;
+  right: 9px;
+  bottom: 32px;
+  min-width: 36px;
+  height: 25px;
+  padding-inline: 6px;
+  color: var(--tr-accent);
+  background: color-mix(in srgb, var(--tr-paper) 94%, transparent);
+  box-shadow: 0 1px 5px #0002;
+  font-variant-numeric: tabular-nums;
+}
 .trajectory-collapse {
   position: absolute;
   top: 50%;

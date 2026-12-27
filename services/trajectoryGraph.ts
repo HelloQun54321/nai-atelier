@@ -74,21 +74,6 @@ export function layoutTrajectory(history: LocalGenItem[], collapsed: ReadonlySet
   return { byImage, visible, width, height: Math.max(0, cursor - row + CARD_HEIGHT) };
 }
 
-export function trajectoryLabel(node: TrajectoryNode) {
-  const current = node.items[0];
-  const parent = node.parent?.items.find(item => item.id === trajectoryRow(current).parentId);
-  if (current.edit) return ({ inpaint: '局部重绘', outpaint: '扩图', 'image-to-image': '图生图' })[current.edit.operation] || '改图';
-  if (!parent) return trajectoryRow(current).parentId ? '来源未载入' : '起点';
-  if (current.params.model !== parent.params.model) return '更换模型';
-  if (current.basePrompt !== parent.basePrompt) return '修改画风';
-  if (current.subjectPrompt !== parent.subjectPrompt || current.prompt !== parent.prompt) return '修改提示词';
-  if (current.negativePrompt !== parent.negativePrompt) return '修改负面词';
-  if (JSON.stringify(current.params.characters) !== JSON.stringify(parent.params.characters)) return '调整角色';
-  if (JSON.stringify([current.params.vibes, current.params.characterReferences])
-    !== JSON.stringify([parent.params.vibes, parent.params.characterReferences])) return '调整参考';
-  return '调整参数';
-}
-
 export type GraphView = { x: number; y: number; scale: number };
 
 export function zoomAt(view: GraphView, point: { x: number; y: number }, scale: number): GraphView {

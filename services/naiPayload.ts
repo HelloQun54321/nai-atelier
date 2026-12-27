@@ -5,6 +5,7 @@ import { DEFAULT_NAI_RUNTIME, getNaiRuntimeModelCapability, NaiRuntimeConfig } f
 import { compileCharacterContent, withGenerationCharacters } from './characterPrompts';
 import { getGlobalPromptSectionKeys } from './promptUtils';
 import { joinNaiTextPrompt, splitNaiTextPrompt, withTransparentPromptTags } from './transparentBackground.mjs';
+import { resolvePresetId } from './naiPresetIds';
 import { normalizeNoiseSchedule } from './naiNoiseSchedule.mjs';
 export { withTransparentPromptTags } from './transparentBackground.mjs';
 
@@ -31,9 +32,6 @@ export interface NaiImageEditPayloadOptions {
   runtimeStreamSupported?: boolean;
 }
 
-const LEGACY_QUALITY_DEFAULT = 'standard';
-const LEGACY_UC_IDS = ['heavy', 'light', 'furryFocus', 'humanFocus', 'none'];
-
 const appendPromptPart = (prompt: string, part: string | undefined, position: 'prefix' | 'suffix') => {
   const value = String(part || '').trim();
   if (!value) return prompt;
@@ -42,16 +40,6 @@ const appendPromptPart = (prompt: string, part: string | undefined, position: 'p
   if (position === 'prefix') return `${value}, ${source}`;
   const { description, text } = splitNaiTextPrompt(source);
   return joinNaiTextPrompt(description ? `${description}, ${value}` : value, text);
-};
-
-const resolvePresetId = (params: NAIParams, field: 'quality' | 'uc') => {
-  if (field === 'quality') {
-    if (typeof params.qualityPresetId === 'string' && params.qualityPresetId.trim()) return params.qualityPresetId.trim();
-    return params.qualityToggle === false ? 'none' : LEGACY_QUALITY_DEFAULT;
-  }
-  if (typeof params.ucPresetId === 'string' && params.ucPresetId.trim()) return params.ucPresetId.trim();
-  const legacyId = Number.isInteger(params.ucPreset) ? LEGACY_UC_IDS[Math.max(0, Math.min(4, params.ucPreset as number))] : undefined;
-  return legacyId || 'heavy';
 };
 
 export const resolveNaiPromptPresets = (params: NAIParams, runtime: NaiRuntimeConfig = DEFAULT_NAI_RUNTIME) => {

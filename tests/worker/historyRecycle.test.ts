@@ -1,4 +1,6 @@
 import { encode } from 'fast-png';
+import { withTrajectory } from '../../services/labTrajectory';
+import type { LocalGenItem } from '../../types';
 import { deleteR2File } from '../../worker/routes/settingsRoutes';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -336,4 +338,42 @@ it('显式批量选择超过 500 张也可正常预览与移入回收站，同�
  const moveRes=await f.invoke('/api/local-history/recycle-bin/move','POST',{previewToken:preview.previewToken});
  expect(moveRes.status).toBe(200);
  expect(await moveRes.json()).toMatchObject({movedCount:519,skippedCount:1});
+});
+
+it('实验室的保存回执可直接用于下一张，抽卡、分支、断开和继续抽卡经过完整入库后仍一致', async () => {
+  const f = fixture();
+  const png = encode({ width: 2, height: 2, channels: 4, data: new Uint8Array(16).fill(255) });
+  const imageUrl = 'data:image/png;base64,' + Buffer.from(png).toString('base64');
+  const save = async (id: string, prompt: string, previous?: LocalGenItem) => {
+    const job = await withTrajectory({
+      payload: { model: 'nai-diffusion-5-full', action: 'generate', parameters: { n_samples: 1 } },
+      history: { prompt, basePrompt: prompt, subjectPrompt: '', modules: [], sourceChainId: 'playground',
+        params: { model: 'nai-diffusion-5-full', width: 832, height: 1216, scale: 5, steps: 23, sampler: 'k_euler' } },
+      randomSeed: true, stream: false, approvedCost: 0,
+    }, previous, 'group-' + id, false);
+    const response = await f.invoke('/api/local-history', 'POST', {
+      ...job.history, id, imageUrl, params: { ...job.history.params, seed: Number(id), _local_generation_duration_ms: Number(id) * 10 },
+    });
+    expect(response.status).toBe(200);
+    const item = (await response.json()).item as LocalGenItem;
+    expect(item.params).not.toHaveProperty('_local_trajectory');
+    expect(item.params).toMatchObject({ width: 2, height: 2 });
+    expect(item.trajectory).toEqual({ ...job.history.trajectory, recipeSize: [832, 1216] });
+    return item;
+  };
+  const first = await save('101', 'lake');
+  const repeat = await save('102', 'lake', first);
+  const edited = await save('103', 'lake, clouds', repeat);
+  expect(repeat.trajectory?.groupId).toBe(first.trajectory?.groupId);
+  expect(edited.trajectory?.parentId).toBe('102');
+  const branch = async (detached: boolean) => f.invoke('/api/local-history/trajectory', 'POST', { id: edited.id, detached });
+  const ids = async () => ((await (await f.invoke('/api/local-history?trajectoryId=103', 'GET')).json()).ids as string[]).sort();
+  expect(await ids()).toEqual(['101', '102', '103']);
+  expect((await branch(true)).status).toBe(200);
+  const detached = (await (await f.invoke('/api/local-history/103', 'GET')).json()).item as LocalGenItem;
+  const continued = await save('104', 'lake, clouds', detached);
+  expect(continued.trajectory?.detached).toBe(true);
+  expect(await ids()).toEqual(['103', '104']);
+  expect((await branch(false)).status).toBe(200);
+  expect(await ids()).toEqual(['101', '102', '103', '104']);
 });

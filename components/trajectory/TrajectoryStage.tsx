@@ -1,11 +1,13 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronLeft, ChevronRight, CirclePlus, Crosshair, Expand, Eye, GitBranch, History, Link2, Undo2, Unlink2,
-  ImagePlus, Images, Maximize2, Minus, PanelLeft, Plus, Scan, Sparkles, X,
+  Box, Frame, ImagePlus, Images, Maximize2, Minus, Paintbrush, Palette, PanelLeft, Plus, Scan, SlidersHorizontal,
+  Sparkles, Tag, Tags, UserRound, X,
 } from 'lucide-react';
 import type { LocalGenItem } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
-import { CARD_HEIGHT, CARD_WIDTH, trajectoryLabel, zoomAt, type GraphView, type TrajectoryNode } from '../../services/trajectoryGraph';
+import { trajectorySummary } from '../../services/trajectorySummary';
+import { CARD_HEIGHT, CARD_WIDTH, zoomAt, type GraphView, type TrajectoryNode } from '../../services/trajectoryGraph';
 import { SmartImage } from '../SmartImage';
 import { ImageLightbox } from '../ImageLightbox';
 import { HistoryImagePicker } from '../HistoryImagePicker';
@@ -16,6 +18,23 @@ import './trajectory.css';
 const TrajectoryCompare = React.lazy(() => import('./TrajectoryCompare'));
 
 type Point = { x: number; y: number };
+
+const summaryIcons = {
+  start: ImagePlus, edit: Paintbrush, model: Box, character: UserRound, prompt: Tags, negative: Tag, artist: Palette,
+  settings: SlidersHorizontal, size: Frame, reference: Images, mask: Scan, detached: Unlink2,
+};
+
+// 手势每帧都更新画布，提示词比较只在节点内容或语言变化后重算。
+function createSummaries() {
+  const cache = new WeakMap<TrajectoryNode, ReturnType<typeof trajectorySummary>>();
+  return (node: TrajectoryNode) => {
+    const cached = cache.get(node);
+    if (cached) return cached;
+    const summary = trajectorySummary(node);
+    cache.set(node, summary);
+    return summary;
+  };
+}
 
 function Tool({ label, children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return <button type="button" title={label} aria-label={label} {...props}>{children}</button>;
@@ -155,7 +174,8 @@ function useViewport(model: TrajectoryView) {
 }
 
 export default function TrajectoryStage({ model, stream }: { model: TrajectoryView; stream?: string | null }) {
-  useLanguage();
+  const language = useLanguage();
+  const summarize = React.useMemo(createSummaries, [language, t('生成起点')]);
   const { selected, graph, active, origin, busy, viewItem, collapsed, setCollapsed, compare } = model;
   const { host, view, gestures, panning, size, fit, moveTo, zoom } = useViewport(model);
   const [picker, setPicker] = useState(false);
@@ -221,9 +241,13 @@ export default function TrajectoryStage({ model, stream }: { model: TrajectoryVi
             const item = active === node && selected ? selected : originNode === node && origin ? origin : node.items[node.items.length - 1];
             const label = 'V' + node.version;
             const isPin = compare[0]?.id === item.id;
+            const summary = summarize(node);
+            const Icon = summaryIcons[summary.kind];
+            const status = origin?.id === item.id ? t('生成起点') : active === node ? t('浏览') : '';
             return <article key={node.id} className="trajectory-node" data-origin={originNode === node} data-active={active === node}
               style={{ left: node.x, top: node.y, width: CARD_WIDTH, height: CARD_HEIGHT }}>
-              <button type="button" className="trajectory-node-main" aria-label={label + ' · ' + t(trajectoryLabel(node))}
+              <button type="button" className="trajectory-node-main" aria-label={[label, status, summary.detail].filter(Boolean).join(' · ')}
+                title={summary.detail}
                 aria-pressed={active === node} onClick={() => viewItem(item)} onDoubleClick={() => setLarge(item)}>
                 <span className="trajectory-node-top"><b>{label}</b>
                   {isPin && <strong>A</strong>}
@@ -233,7 +257,9 @@ export default function TrajectoryStage({ model, stream }: { model: TrajectoryVi
                     : active === node && <span className="trajectory-badge"><Eye />{t('浏览')}</span>}
                 </span>
                 <SmartImage src={item.imageUrl} thumbnailVariant="thumb-960" alt="" className="trajectory-photo" />
-                <span className="trajectory-caption">{t(trajectoryLabel(node))}</span>
+                <span className="trajectory-caption"><Icon aria-hidden="true" /><span>{summary.label}</span>
+                  {summary.more > 0 && <b>+{summary.more}</b>}
+                </span>
               </button>
               {node.items.length > 1 && <button type="button" className="trajectory-stack" aria-label={t('查看 {0} 的 {1} 张图', [label, node.items.length])}
                 onClick={() => { viewItem(item); model.setFilter(node.id); }}><Images />{node.items.length}</button>}

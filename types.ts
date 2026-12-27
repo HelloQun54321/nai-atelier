@@ -452,6 +452,8 @@ export interface LabTrajectoryLink {
   groupId: string;
   /** 断开时保留原父图供重新连接，底图引用始终独立。 */
   detached?: boolean;
+  /** 仅当成图实际大小与生成配置不同，另记本次选择的宽高。 */
+  recipeSize?: [number, number];
   parentId?: string;
   assistant?: boolean;
   /** 区分无历史来源的上传底图和不同蒙版，不含图片原文。 */

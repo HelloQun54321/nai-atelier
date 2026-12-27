@@ -1098,6 +1098,11 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
       const rawParams = body.params && typeof body.params === 'object' && !Array.isArray(body.params) ? body.params : {};
       const { _local_edit: rawLegacyEdit, _local_trajectory: storedLink, ...restRawParams } = rawParams;
       const trajectory = readTrajectoryLink(body.trajectory ?? storedLink);
+      // 历史展示成图尺寸。上游对齐尺寸或编辑结果回贴时，抽卡仍按用户提交的原始配置分组。
+      if (trajectory && !trajectory.recipeSize && Number.isSafeInteger(rawParams.width) && rawParams.width > 0
+        && Number.isSafeInteger(rawParams.height) && rawParams.height > 0 && (width !== rawParams.width || height !== rawParams.height)) {
+        trajectory.recipeSize = [rawParams.width, rawParams.height];
+      }
       const normalizedEdit = sanitizeLocalHistoryEdit(body.edit)
         ?? (importing ? sanitizeLocalHistoryEdit(rawLegacyEdit) : undefined);
       const editWithAvailability = normalizedEdit

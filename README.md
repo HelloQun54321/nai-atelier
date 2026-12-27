@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [![Version](https://img.shields.io/badge/version-1.290.3-6366f1?style=flat-square)](./CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-1.290.4-6366f1?style=flat-square)](./CHANGELOG.md)
   [![NovelAI](https://img.shields.io/badge/NovelAI-V4%20%7C%20V4.5%20%7C%20V5-8b5cf6?style=flat-square)](https://novelai.net/)
   [![Local First](https://img.shields.io/badge/data-local--first-10b981?style=flat-square)](#-本地数据主权与备份)
   [![Mobile](https://img.shields.io/badge/mobile-LAN%20optimized-0ea5e9?style=flat-square)](#-手机局域网创作体验)
@@ -180,7 +180,7 @@ flowchart LR
 
 实验室将 **文生图、图生图、局部重绘、扩图** 整合在同一工作台，各模式独立保存草稿，自由实验室支持跨重启按需记忆文字与参数：
 
-- **创作轨迹**　从实验室顶栏打开「轨迹」，在点阵画布上查看版本和分支。只换随机种子的结果归在同一节点，点图数就能在下方逐张查看。选中图片可与另一张并排、滑动或按住切换，核对提示词权重、角色和参数变化。浏览时保留当前草稿，选「从这里继续」才把这一版带回编辑区。
+- **创作轨迹**　在实验室里直接改词、换角色、调参数，每次生成后自动记录变化。随时从顶栏打开「轨迹」，在点阵画布查看分支。同配方抽卡归在一张卡片，点图数可逐张查看。选两张图可并排、滑动或按住切换，核对提示词权重、角色和参数。浏览不改草稿，「从这里继续」载入选中的版本。「新起点」保留当前内容，下次生成另起一条路线。连错的分支可以断开，也能接回原处。
 - **四大模式各司其职**：
   1. **文生图**：支持多角色独立提示词与画布构图定位（V4/V4.5 5×5 格点，V5 自由坐标）、V5 透明背景生成与 High／Medium 档位切换；
   2. **图生图**：上传、粘贴或一键取用「文生图最新」作底图（单纯换底图不覆盖当前提示词），输出尺寸可选原尺寸、等比缩至免费像素范围或自定义；

@@ -64,6 +64,14 @@ describe('抽卡实际配方', () => {
       { ...base, edit: { ...edit, keyHash: 'old', actualCost: 1 } }, 'next', false);
     expect(next.history.trajectory?.groupId).toBe('lake-group');
   });
+  it('新旧预设字段等价、固定档不生效的负面与关闭的参考不另分组', async () => {
+    const old = { ...base, params: { ...base.params, qualityToggle: true, ucPreset: 4 } };
+    const next = draft({ params: { ...base.params, qualityPresetId: 'standard', ucPresetId: 'none', model: 'nai-diffusion-4-5-full' } });
+    expect((await withTrajectory(next, old, 'new', false)).history.trajectory?.groupId).toBe('lake-group');
+    const medium = { ...base, params: { ...base.params, model: 'nai-diffusion-5-full-medium' } };
+    const changed = draft({ params: { ...medium.params, _promptSections: { scene: 'lake', sectionNegatives: { scene: 'ignored' } } } });
+    expect((await withTrajectory(changed, medium, 'new', false)).history.trajectory?.groupId).toBe('lake-group');
+  });
   it('改角色、正负词、分栏负面、模型、CFG、尺寸、参考图都接在上一张之后', async () => {
     for (const params of [
       { characters: [{ ...role, prompt: 'pink hair' }] }, { model: 'nai-diffusion-5' }, { scale: 6 }, { width: 1024 },
