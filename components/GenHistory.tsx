@@ -1878,14 +1878,14 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                 {canReuseEditMask && <label className="flex items-center gap-2 text-sm">
                                     <input type="checkbox" checked={reuseEditMask} disabled={isPreparingImport} onChange={event => setReuseEditMask(event.target.checked)} />
                                     {t("复用原蒙版")}</label>}
-                                <div className="flex items-stretch gap-2">
-                                    <ToolbarButton tone="primary" className="min-w-0 flex-1" onClick={handleImportToLab} disabled={isPreparingImport}>
-                                        <FlaskConical />
-                                        {isPreparingImport ? t("正在读取元数据...") : t("导入到实验室")}
+                                <div className="@container grid grid-flow-col grid-cols-1 auto-cols-max gap-2">
+                                    <ToolbarButton tone="primary" className="min-w-0" onClick={handleImportToLab} disabled={isPreparingImport} aria-busy={isPreparingImport}>
+                                        {isPreparingImport ? <LoaderCircle className="animate-spin" /> : <FlaskConical />}
+                                        <span className="truncate">{isPreparingImport ? t("导入中…") : t("导入到实验室")}</span>
                                     </ToolbarButton>
-                                    {onViewTrajectory && <ToolbarButton aria-label={t('创作轨迹')} title={t('创作轨迹')} disabled={isPreparingImport}
+                                    {onViewTrajectory && <ToolbarButton className="min-w-[44px]" aria-label={t('创作轨迹')} title={t('创作轨迹')} disabled={isPreparingImport}
                                         onClick={() => { trajectoryTarget.current = lightbox; closeLightbox(); }}>
-                                        <GitFork />{t('轨迹')}
+                                        <GitFork /><span className="hidden @[17rem]:inline">{t('轨迹')}</span>
                                     </ToolbarButton>}
                                 </div>
                                 <ToolbarButton className="w-full" onClick={() => void handleUpscale(lightbox)} disabled={isPreparingImport || Boolean(upscalingId) || !upscaleSupported(lightbox.params?.width, lightbox.params?.height)} aria-busy={upscalingId === lightbox.id}
@@ -1904,7 +1904,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                                     >
                                         <Layers className="h-4 w-4" />
                                         {lightbox.sourceChainType === 'style' && lightbox.sourceChainName
-                                            ? t('添加到风格串 · 当前：{0}', [lightbox.sourceChainName])
+                                            ? <span className="truncate" title={lightbox.sourceChainName}>{t('添加到风格串 · 当前：{0}', [lightbox.sourceChainName])}</span>
                                             : t('添加到风格串')}
                                     </ToolbarButton>
                                 )}
