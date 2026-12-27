@@ -36,6 +36,7 @@ type JobScriptSnapshot = Omit<GenerationJobSnapshot, 'token'>;
 // 后台任务由 services/generationJob 唯一持有：本文件只脚本化它的 snapshot，不再驱动逐张生成。
 const state = vi.hoisted(() => ({
   agent: null as React.ComponentProps<typeof import('../../components/chain/PresetSourceBadges').PromptAgentOverlayController> | null,
+  lookup: vi.fn(async (_ids: string[]): Promise<LocalGenItem[]> => []),
   history: vi.fn(async (_id: string): Promise<LocalGenItem[]> => []),
   addHistory: vi.fn(async () => { throw new Error('后台任务不得再逐张写入历史'); }),
   notifySaved: vi.fn(),
@@ -93,7 +94,7 @@ vi.mock('../../services/anlasBudget', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/anlasBudget')>(),
   useAnlasBudget: () => ({ remaining: state.budget, loading: false }),
 }));
-vi.mock('../../services/localHistory', () => ({ localHistory: { getBySourceChain: state.history, add: state.addHistory, unlinkFromSourceChain: state.unlinkHistory, unlinkAllFromSourceChain: state.unlinkHistory, notifyBackgroundSaved: state.notifySaved, getEditMask: state.getEditMask } }));
+vi.mock('../../services/localHistory', () => ({ localHistory: { getBySourceChain: state.history, getItemsByIds: state.lookup, add: state.addHistory, unlinkFromSourceChain: state.unlinkHistory, unlinkAllFromSourceChain: state.unlinkHistory, notifyBackgroundSaved: state.notifySaved, getEditMask: state.getEditMask } }));
 vi.mock('../../services/labWorkspace', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/labWorkspace')>(),
   cleanupLabWorkspaceAssets: async () => {},
@@ -716,6 +717,7 @@ beforeEach(() => {
   state.confirm.mockReset(); state.confirm.mockResolvedValue(true);
   state.agentConfig.mockReset(); state.agentConfig.mockResolvedValue({ permissionMode: 'standard' });
   state.budget = 1666;
+  state.lookup.mockReset().mockResolvedValue([]);
   state.history.mockReset(); state.history.mockResolvedValue([]);
   state.addHistory.mockClear();
   state.notifySaved.mockReset(); state.unlinkHistory.mockClear();
@@ -1561,6 +1563,32 @@ describe('自由实验室图片只保留本次打开', () => {
     vi.stubGlobal('fetch', vi.fn(async () => syntheticImageResponse()));
     vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 832, height: 1216, close: vi.fn() })));
   };
+
+  it('从未打开轨迹，历史导入、局部加词、生成和重开仍接在确切的图片上', async () => {
+    allowSyntheticGeneration();
+    const original = savedItem('earlier', { prompt: 'snow', trajectory: { groupId: 'original' } });
+    const result = savedItem('latest', { prompt: 'snow, clouds', trajectory: { groupId: 'later', parentId: original.id } });
+    state.lookup.mockImplementation(async ids => [original, result].filter(item => ids.includes(item.id)));
+    scriptJobs([backgroundResult('latest', 1, { lastSavedItem: result })], [backgroundResult('latest-2')]);
+    const view = setup(lab);
+    await waitFor(() => expect(textPrompt().value).toBe('saved style, subject'));
+    sessionStorage.setItem('nai_pending_import', JSON.stringify({ targetMode: 'text-to-image', parentHistoryId: original.id,
+      prompt: original.prompt, negativePrompt: '', params: chain.params }));
+    view.rerender(<ChainEditor {...view.props} externalImportToken={1} />);
+    await waitFor(() => expect(textPrompt().value).toBe('snow'));
+    sessionStorage.setItem('nai_pending_import', JSON.stringify({ mode: 'prompt-fragments', prompt: 'clouds', replace: false }));
+    view.rerender(<ChainEditor {...view.props} externalImportToken={2} />);
+    await waitFor(() => expect(textPrompt().value).toContain('clouds'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成文生图' })));
+    await waitFor(() => expect(loadLabWorkspaceSession(lab.id, fallback()).trajectoryOrigins?.['text-to-image']).toBe(result.id));
+    expect(state.started[0].descriptor.history.trajectory?.parentId).toBe(original.id);
+    view.unmount();
+    setup(lab);
+    await waitFor(() => expect(state.lookup).toHaveBeenCalledWith([result.id]));
+    fireEvent.change(textPrompt(), { target: { value: 'green hills' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成文生图' })));
+    await waitFor(() => expect(state.started[1]?.descriptor.history.trajectory?.parentId).toBe(result.id));
+  });
 
   it('合成网络图片使用与 FileReader 同一环境的 Blob，结果可真实恢复', async () => {
     allowSyntheticGeneration();

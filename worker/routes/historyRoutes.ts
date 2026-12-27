@@ -965,8 +965,9 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
         if (trajectoryId.length > 200) return error('Invalid history ID', 400);
         const result = await db.prepare(`
           SELECT id, json_extract(params, '$._local_trajectory.groupId') AS groupId,
-            COALESCE(json_extract(params, '$._local_trajectory.parentId'),
-                     json_extract(params, '$._local_edit.parentHistoryId')) AS parentId
+            CASE WHEN json_extract(params, '$._local_trajectory.detached') = 1 THEN NULL
+                 ELSE COALESCE(json_extract(params, '$._local_trajectory.parentId'),
+                               json_extract(params, '$._local_edit.parentHistoryId')) END AS parentId
           FROM local_generation_history
           WHERE user_id = ? AND json_valid(params)
         `).bind(currentUser.id).all<TrajectoryRow>();

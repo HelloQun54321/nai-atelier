@@ -9,7 +9,7 @@ import { applyAgentPromptChange, pickPromptVersionContent, restorePromptVersion 
 import { promptAgentService, type AgentPromptApplied, type AgentPromptBeforeApply, type AgentPromptCheckpoint } from '../services/promptAgent';
 import { useAgentCommand } from '../services/agentCommands';
 import { agentOperationError, agentGenerationFailure, normalizeAgentGenerationResult, validateGenerationCount, validateGenerationPlacement } from '../services/agentOperation.mjs';
-import { approveGenerationSeries, beginGenerationSeries, getActiveGenerationKeys, getGenerationSeriesSession, getQueuedGenerationSeries, stopGenerationSeriesSession, subscribeGenerationSeries, type GenerationSeriesSession } from '../services/generationSeries';
+import { approveGenerationSeries, beginGenerationSeries, getActiveGenerationKeys, getGenerationSeriesSession, getGenerationSeriesSessions, getQueuedGenerationSeries, stopGenerationSeriesSession, subscribeGenerationSeries, type GenerationSeriesSession } from '../services/generationSeries';
 import { cancelGenerationJob, type GenerationJobDescriptor, type GenerationJobStage, type GenerationJobState } from '../services/generationJob';
 import { getGenerationQueue, setGenerationQueuePaused, setGenerationInterval, type GenerationPlacement, type GenerationQueueSnapshot } from '../services/generationTask';
 
@@ -543,7 +543,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     };
 
     const sourceChainId = chain.id;
-    const trajectory = useTrajectoryOrigins(sourceChainId);
+    const trajectory = useTrajectoryOrigins(setWorkspaceSession);
     const trajectoryOpenRef = useRef(false);
     const activeGenerationMode = workspaceSession.activeMode;
     const sectionedActive = sectionedPrompt && activeGenerationMode === 'text-to-image';
@@ -983,6 +983,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         workspaceInitializedKeyRef.current = workspaceKey;
         workspaceSyncBlockedRef.current = true;
         setWorkspaceSession(storedWorkspace);
+        trajectory.restore(isPlayground ? storedWorkspace.trajectoryOrigins : undefined);
         setBasePrompt(storedWorkspace.textToImage.basePrompt);
         setNegativePrompt(storedWorkspace.textToImage.negativePrompt);
         setModules((chain.modules || []).map(m => ({
@@ -1113,6 +1114,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
 
     // --- sessionStorage 侦听：接收来自历史/灵感页面的一键导入数据 ---
     useEffect(() => {
+        if (!labActive) return;
         const raw = sessionStorage.getItem(IMPORT_SESSION_KEY);
         if (!raw) return;
 
@@ -1126,7 +1128,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             console.error('解析 pending import 数据失败', e);
             sessionStorage.removeItem(IMPORT_SESSION_KEY);
         }
-    }, [chain.id, externalImportToken]); // Also consume when a kept-alive playground receives a fresh external import.
+    }, [chain.id, externalImportToken, labActive]); // Also consume when a kept-alive playground receives a fresh external import.
 
     useEffect(() => {
         const syncApiKey = (event: Event) => {
@@ -1408,6 +1410,18 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         connectionNoticeRef.current = '';
         const sync = () => {
             const session = getGenerationSeriesSession(chain.id);
+            for (const running of getGenerationSeriesSessions(chain.id)) {
+                const saved = running.lastSavedItem;
+                if (!saved || sessionGeneratedIdsRef.current.has(saved.id)) continue;
+                sessionGeneratedIdsRef.current.add(saved.id);
+                trajectory.record(running.token, saved);
+                if (running !== session) setPreviewHistory(previous => [saved, ...previous.filter(entry => entry.id !== saved.id)]);
+                // 页面冻结或短暂掉线可能一次收到同批多张回执，按真实历史补齐跳过的图片。
+                if (running.historyIds.some(id => !sessionGeneratedIdsRef.current.has(id))) {
+                    for (const id of running.historyIds) sessionGeneratedIdsRef.current.add(id);
+                    void reloadPreviewHistoryRef.current(chain.id);
+                }
+            }
             generationSeriesRef.current = session;
             setGenerationSeries(session?.progress || null);
             setQueuedGenerations(getQueuedGenerationSeries(chain.id));
@@ -1453,8 +1467,6 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     ? { ...current, historyIds: [...new Set([...current.historyIds, ...session.historyIds])] } : current);
             if (!item || lastSeriesPreviewRef.current === item.id) return;
             lastSeriesPreviewRef.current = item.id;
-            sessionGeneratedIdsRef.current.add(item.id);
-            trajectory.record(session.token, item);
             previewSelectionRevisionRef.current += 1;
             setPreviewHistory(previous => [item, ...previous.filter(saved => saved.id !== item.id)]);
             if (item.edit && !keepPreview) setImageEditPreviewImage(item.imageUrl);
@@ -1561,7 +1573,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             await deleteLabWorkspaceAsset(previousDraft.resultImageRef).catch(error => console.warn('删除编辑结果资产失败:', error));
         }
         updateWorkspace(previous => ({ ...previous, activeMode: operation, edits: { ...previous.edits, [operation]: draft } }));
-        trajectory.choose(operation, parentHistoryId ? previewHistory.find(item => item.id === parentHistoryId) : undefined);
+        trajectory.choose(operation, previewHistory.find(item => item.id === parentHistoryId) ?? parentHistoryId);
         setImageEditMaskData(restoredMask);
         return merged?.preserved;
     };
@@ -2461,6 +2473,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             setSubjectPrompt(merged.next.subjectPrompt);
             setNegativePrompt(merged.next.negativePrompt);
             setParams(merged.next.params);
+            if (fragment.fullMetadata && !fragment.partialMetadata) trajectory.choose('text-to-image');
             if (fragment.fullMetadata && !textToImageLocks.positive) {
                 setModules(merged.next.modules);
                 setActiveModules(merged.next.activeModules);
@@ -2562,7 +2575,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         setActiveModules(merged.next.activeModules);
         setNegativePrompt(merged.next.negativePrompt);
         setParams(merged.next.params);
-        trajectory.choose('text-to-image', origin);
+        trajectory.choose('text-to-image', origin ?? previewHistory.find(item => item.id === data.parentHistoryId) ?? data.parentHistoryId);
         clearPresetSources();
         markChange();
         if (origin) {
@@ -3000,7 +3013,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     };
 
     /** 提交一次有限后台任务：POST 一次后只观察后端状态与结果，本页不再逐张请求或落库。 */
-    const runBackgroundJob = async (descriptor: GenerationJobDescriptor, count: number,
+    const runBackgroundJob = async (descriptor: GenerationJobDescriptor, count: number, lane: ReturnType<typeof trajectory.capture>,
         options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; onCompleted?: (item: LocalGenItem) => void | Promise<void>; keyOverride?: string; isolatedKey?: boolean }): Promise<PromptAgentGenerationResult> => {
         const submitKey = options?.keyOverride || effectiveApiKey;
         // 描述符构建与批准回调都是异步的：提交前必须确认 Key 仍是本轮开始时的 Key，不能把旧任务投给新 Key。
@@ -3024,7 +3037,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             // 确认或准备期间关闭偏好后，不再投递尚未提交的多张/排队任务。
             assertGenerationPreference(count, options?.placement);
             const tracked = isPlayground && !artistSampleTarget
-                ? await trajectory.prepare(descriptor, Boolean(options?.agent)) : undefined;
+                ? await lane.prepare(descriptor, Boolean(options?.agent)) : undefined;
             assertSubmitKey();
             assertGenerationPreference(count, options?.placement);
             const { session, settle } = beginGenerationSeries({
@@ -3040,7 +3053,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             const sampleTargetId = !descriptor.history.edit ? artistSampleTarget?.id : undefined;
             if (sampleTargetId) artistSampleJobsRef.current.set(session.token, sampleTargetId);
             if (!options?.placement) generationSeriesRef.current = session;
-            const result = await settle.finally(() => trajectory.finish(session.token));
+            const result = await settle.finally(() => lane.finish(session.token));
             if (!result.success && result.outcome !== 'cancelled' && /429|502|503|限流|并发|超时/.test(String(result.error || ''))) {
                 reportPoolKeyCooldown(submitKey);
             }
@@ -3095,9 +3108,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         options?: { agent?: boolean; autoApproveCost?: boolean; onApproved?: () => Promise<void>; placement?: GenerationPlacement; keyOverride?: string; isolatedKey?: boolean }): Promise<PromptAgentGenerationResult> => {
         generationInFlightRef.current = true;
         try {
+            const lane = trajectory.capture('text-to-image');
             const streamSupported = getRuntimeNaiModelInfo(applyNaiModelSettings(draft.params, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).model, naiRuntimeConfig || DEFAULT_NAI_RUNTIME).supportsStreamedResponses;
             const descriptor = await startTextToImageJob(draft, generationStreamPreview && streamSupported, approvedCost);
-            return await runBackgroundJob(descriptor, count, options);
+            return await runBackgroundJob(descriptor, count, lane, options);
         } finally {
             generationInFlightRef.current = false;
         }
@@ -3224,6 +3238,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
 
     const handleImageEditGenerate = async (request: ImageEditRequest, options?: { params?: NAIParams; onApproved?: () => Promise<void>; agent?: boolean; count?: number; placement?: GenerationPlacement }): Promise<PromptAgentGenerationResult> => {
         setErrorMsg(null);
+        const lane = trajectory.capture(request.operation);
         const count = validateGenerationCount(options?.agent ? options.count : effectiveGenerationCount);
         // 未提交的任务同样回完整回执：请求数与已保存数为 0，历史 ID 为空。
         const stop = (message: string, code: string, outcome: 'blocked' | 'failed' | 'cancelled' = 'blocked'): PromptAgentGenerationResult => {
@@ -3357,7 +3372,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     minimumContextArea: request.minimumContextArea, expansion: request.expansion,
                 },
             }, preparedEdit).finally(() => maskSave);
-            const result = await runBackgroundJob(job, count, {
+            const result = await runBackgroundJob(job, count, lane, {
                 agent: options?.agent, autoApproveCost: fullAccess, placement: options?.placement, onApproved: options?.onApproved,
                 onCompleted: persistEditResultAsset,
                 keyOverride: manualKey || (poolCheck.pooled ? submitKey : undefined),
@@ -3403,6 +3418,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             currentDraft?.resultImageRef ? deleteLabWorkspaceAsset(currentDraft.resultImageRef).catch(() => undefined) : Promise.resolve(),
         ]);
         if (!mountedRef.current) return;
+        trajectory.choose(operation);
         updateEditDraft(operation, {
             baseImageRef: undefined,
             baseImageSource: undefined,
@@ -3472,6 +3488,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 },
             }));
             if (previousResultRef) void deleteLabWorkspaceAsset(previousResultRef).catch(() => undefined);
+            trajectory.choose('inpaint');
             setImageEditBaseImage(imageDataUrl);
             setImageEditBaseVersion(previous => previous + 1);
             setImageEditMaskData(undefined);
@@ -3547,7 +3564,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             if (previousResultRef) {
                 void deleteLabWorkspaceAsset(previousResultRef).catch(() => undefined);
             }
-            trajectory.choose('image-to-image', previewHistory.find(item => item.id === parentHistoryId));
+            trajectory.choose('image-to-image', source === 'history' || source === 'generated' ? previewHistory.find(item => item.id === parentHistoryId) ?? parentHistoryId : undefined);
             setImageEditBaseImage(dataUrl);
             setImageEditBaseVersion(previous => previous + 1);
             setImageEditMaskData(undefined);
@@ -5000,7 +5017,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     }
                     setImageEditBaseImage(dataUrl);
                     setImageEditBaseVersion(previous => previous + 1);
-                    trajectory.choose(activeEditOperation, previewHistory.find(item => item.id === parentHistoryId));
+                    trajectory.choose(activeEditOperation, source === 'history' || source === 'generated' ? previewHistory.find(item => item.id === parentHistoryId) ?? parentHistoryId : undefined);
                     // 换底图后右侧等待新结果；底图在左侧展示
                     setImageEditPreviewImage(null);
                     setImageEditMaskData(undefined);

@@ -1,17 +1,22 @@
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
+import { compileCharacterContent, getEditableGlobalNegative, hasCharacterSections } from './agentLabSync.mjs';
+import { normalizeNoiseSchedule } from './naiNoiseSchedule.mjs';
 import type { LabTrajectoryLink, LocalGenItem } from '../types';
 import type { GenerationJobDescriptor } from '../worker/generationJobs.mjs';
 
-const validId = (id: unknown): id is string =>
+export const validTrajectoryId = (id: unknown): id is string =>
   typeof id === 'string' && id.length > 0 && id.length <= 200 && !/[\s\u0000-\u001f]/u.test(id) && !id.startsWith('__');
 
 export function readTrajectoryLink(value: unknown): LabTrajectoryLink | undefined {
   if (!value || typeof value !== 'object') return;
   const link = value as Partial<LabTrajectoryLink>;
-  if (!validId(link.groupId)) return;
+  if (!validTrajectoryId(link.groupId)) return;
   const mark = (id: unknown) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id);
   return {
     groupId: link.groupId,
-    ...(validId(link.parentId) ? { parentId: link.parentId } : {}),
+    ...(validTrajectoryId(link.parentId) ? { parentId: link.parentId } : {}),
+    ...(link.detached === true ? { detached: true } : {}),
     ...(link.assistant === true ? { assistant: true } : {}),
     ...(mark(link.baseMark) ? { baseMark: link.baseMark } : {}),
     ...(mark(link.maskMark) ? { maskMark: link.maskMark } : {}),
@@ -21,7 +26,7 @@ export function readTrajectoryLink(value: unknown): LabTrajectoryLink | undefine
 export interface TrajectoryRow { id: string; parentId?: string; groupId?: string }
 
 export function trajectoryRow(item: LocalGenItem): TrajectoryRow {
-  return { id: item.id, parentId: item.trajectory?.parentId ?? item.edit?.parentHistoryId, groupId: item.trajectory?.groupId };
+  return { id: item.id, parentId: item.trajectory?.detached ? undefined : item.trajectory?.parentId ?? item.edit?.parentHistoryId, groupId: item.trajectory?.groupId };
 }
 
 /** 只沿确切的父图和同组关系走。缺失的父图不补造，也不连接两张恰好连续生成的旧图。 */
@@ -47,48 +52,80 @@ export function relatedHistoryIds(rows: TrajectoryRow[], id: string): string[] {
 
 type Recipe = GenerationJobDescriptor['history'];
 
-// 顺序无关的对象属性不产生分支。图片种子、计费和耗时始终按图保留，不决定分组。
-function recipeKey(item: Recipe) {
-  const { seed: _seed, _local_generation_duration_ms: _duration, ...params } = item.params;
-  const { estimatedCost: _cost, actualCost: _actual, keyHash: _key, settlementStatus: _status,
-    maskData: _data, maskAvailable: _maskAvailable, promptSource: _source, baseImageSource: _base, ...edit } = item.edit ?? {};
-  return JSON.stringify([item.basePrompt, item.subjectPrompt, item.modules, item.prompt, item.negativePrompt || '', params, edit],
-    (_, value) => value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+/** 取实际参与生成的内容。分栏、角色名、锁、未启用素材和耗时不应拆开同一组抽卡。 */
+export function trajectoryRecipe(item: Recipe) {
+  const { params: p, edit } = item;
+  const characters = (Array.isArray(p.characters) ? p.characters : [])
+    .filter(c => c.enabled !== false && (c.prompt?.trim() || hasCharacterSections(c)))
+    .map(c => {
+      const role = compileCharacterContent(c, (p as { _characterSectionsNegatives?: Record<string, unknown> })._characterSectionsNegatives);
+      return { prompt: role.prompt, negative: role.negativePrompt || '', ...(p.useCoords ? { x: c.x, y: c.y } : {}) };
+    });
+  const vibes = p.vibes?.enabled && p.vibes.slots?.length
+    ? p.vibes.slots.map(slot => [slot.encodingId, slot.informationExtracted, slot.effectiveStrength ?? slot.strength]) : undefined;
+  const references = p.characterReferences?.enabled && p.characterReferences.slots?.length
+    ? p.characterReferences.slots.map(slot => [slot.assetId, slot.type, slot.strength, slot.fidelity, !!slot.preferSameOutfit, slot.informationExtracted]) : undefined;
+  return {
+    prompt: item.prompt,
+    negative: getEditableGlobalNegative(item.negativePrompt || '', p._promptSections),
+    characters, useCoords: !!characters.length && !!p.useCoords, vibes, references,
+    model: p.model, width: p.width, height: p.height, steps: p.steps, scale: p.scale, sampler: p.sampler,
+    noiseSchedule: normalizeNoiseSchedule(p.noiseSchedule), variety: !!p.variety, cfgRescale: p.cfgRescale ?? 0,
+    quality: p.qualityPresetId ?? p.qualityToggle ?? true, uc: p.ucPresetId ?? p.ucPreset ?? 4,
+    transparent: p.transparent ? [p.transparentWeight ?? 1, p.alphaMode ?? 'straight'] : undefined,
+    edit: edit && {
+      operation: edit.operation, base: edit.parentHistoryId, strength: edit.strength, noise: edit.noise, colorCorrect: !!edit.colorCorrect,
+      focused: !!edit.focused, context: edit.focused ? edit.minimumContextArea ?? edit.contextArea : undefined,
+      area: edit.focused && edit.focusedArea ? [edit.focusedArea.x, edit.focusedArea.y, edit.focusedArea.width, edit.focusedArea.height] : undefined,
+      size: [edit.requestWidth, edit.requestHeight], inverted: !!edit.maskInverted, fullMask: !!edit.fullSizeMask,
+      expansion: edit.canvasExpansion && [edit.canvasExpansion.top, edit.canvasExpansion.right, edit.canvasExpansion.bottom, edit.canvasExpansion.left],
+    },
+  };
 }
 
 async function imageMark(data?: string) {
   if (!data) return;
-  // 非安全上下文可能没有 SubtleCrypto。无法判断素材是否一致时保守分组，不能阻断生成。
+  // 手机通过局域网 HTTP 访问时没有 SubtleCrypto，沿用项目已有的同算法实现。
   try {
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
-    return [...new Uint8Array(digest, 0, 16)].map(b => b.toString(16).padStart(2, '0')).join('');
+    const bytes = utf8ToBytes(data);
+    const digest = globalThis.crypto?.subtle ? new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)) : sha256(bytes);
+    return bytesToHex(digest.subarray(0, 16));
   } catch { return undefined; }
 }
 
-/** 仅在本地任务描述构建完毕后补充历史元数据，不改变发给模型的 payload。 */
+export function sameTrajectoryRecipe(a: Recipe, b: Recipe) {
+  if (a.edit && !a.edit.parentHistoryId && !a.trajectory?.baseMark) return false;
+  if (a.edit?.maskAvailable && !a.trajectory?.maskMark) return false;
+  return a.trajectory?.baseMark === b.trajectory?.baseMark && a.trajectory?.maskMark === b.trajectory?.maskMark
+    && JSON.stringify(trajectoryRecipe(a)) === JSON.stringify(trajectoryRecipe(b));
+}
+
+/** 仅补充历史元数据。null 是主动新起点，底图仍用于真正的编辑和还原。 */
 export async function withTrajectory(
-  descriptor: GenerationJobDescriptor, previous: LocalGenItem | undefined, groupId: string, assistant: boolean,
+  descriptor: GenerationJobDescriptor, previous: LocalGenItem | null | undefined, groupId: string, assistant: boolean,
 ): Promise<GenerationJobDescriptor> {
   const { history, editMask, payload } = descriptor;
   const baseId = history.edit?.parentHistoryId;
   const rawBase = history.edit && !baseId && typeof payload.parameters.image === 'string' ? payload.parameters.image : undefined;
   const [baseMark, maskMark] = await Promise.all([imageMark(rawBase), imageMark(editMask)]);
   const prev = previous?.trajectory;
-  const sameBase = history.edit
-    ? previous?.edit?.operation === history.edit.operation && (baseId
-      ? previous.edit.parentHistoryId === baseId
-      : !!baseMark && baseMark === prev?.baseMark)
-    : !previous?.edit;
-  const canGroup = previous && prev && sameBase && (!editMask || maskMark) && maskMark === prev.maskMark
-    && recipeKey(history) === recipeKey(previous);
-  const parentId = canGroup ? prev.parentId : !history.edit || sameBase ? previous?.id : baseId;
+  const sameBase = history.edit && previous?.edit?.operation === history.edit.operation && (baseId
+    ? previous.edit.parentHistoryId === baseId : !!baseMark && baseMark === prev?.baseMark);
   const trajectory: LabTrajectoryLink = {
-    groupId: canGroup ? prev.groupId : groupId,
-    ...(validId(parentId) ? { parentId } : {}),
+    groupId,
     ...(assistant ? { assistant: true } : {}),
     ...(baseMark ? { baseMark } : {}),
     ...(maskMark ? { maskMark } : {}),
   };
+  if (previous && prev && (!editMask || maskMark) && sameTrajectoryRecipe({ ...history, trajectory }, previous)) {
+    trajectory.groupId = prev.groupId;
+    if (prev.parentId) trajectory.parentId = prev.parentId;
+    if (prev.detached) trajectory.detached = true;
+  } else if (previous === null) {
+    if (baseId) trajectory.detached = true;
+  } else {
+    const parentId = !history.edit || sameBase ? previous?.id : baseId;
+    if (validTrajectoryId(parentId)) trajectory.parentId = parentId;
+  }
   return { ...descriptor, history: { ...history, trajectory } };
 }

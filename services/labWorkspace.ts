@@ -1,5 +1,5 @@
 import { isCreativeSectionKey } from './promptPurposes.mjs';
-import { CharacterParams, GenerationMode, ImageEditCanvasExpansion, ImageEditOperation, LabImageEditDraft, LabSectionLocks, LabWorkspaceSession, NAIParams, PromptSections } from '../types';
+import { CharacterParams, GenerationMode, ImageEditCanvasExpansion, ImageEditOperation, LabImageEditDraft, LabSectionLocks, LabTrajectoryOrigins, LabWorkspaceSession, NAIParams, PromptSections } from '../types';
 import { normalizeMinimumContextArea } from './imageEdit';
 import { getDefaultStepsForModel } from './naiModels';
 import { clampCharacterCoordinate, compileCharacterContent, nextDefaultCharacterName } from './characterPrompts';
@@ -8,6 +8,7 @@ import { normalizeTransparentWeight } from './transparentBackground.mjs';
 import { DEFAULT_NOISE_SCHEDULE, normalizeNoiseSchedule } from './naiNoiseSchedule.mjs';
 import { DEFAULT_GENERATION_MEMORY_PREFERENCES, type GenerationMemoryPreferences } from './appearancePreferences';
 import { createUuid } from './id';
+import { validTrajectoryId } from './labTrajectory';
 
 const SESSION_PREFIX = 'nai-lab-workspace-v1:';
 const ASSET_DB_NAME = 'NAI_Lab_Workspace_DB';
@@ -110,8 +111,8 @@ export const resolvePromptSections = (sections: PromptSections | null | undefine
 export const stripTransientHistoryParams = <T extends Partial<NAIParams> | null | undefined>(params: T): T => {
   if (!params || typeof params !== 'object') return params;
   const record = params as Record<string, unknown>;
-  if (!('_local_edit' in record) && !('_local_generation_duration_ms' in record)) return params;
-  const { _local_edit: _ignoredEdit, _local_generation_duration_ms: _ignoredDuration, ...rest } = record;
+  if (!('_local_edit' in record) && !('_local_trajectory' in record) && !('_local_generation_duration_ms' in record)) return params;
+  const { _local_edit: _ignoredEdit, _local_trajectory: _ignoredTrajectory, _local_generation_duration_ms: _ignoredDuration, ...rest } = record;
   return rest as T;
 };
 
@@ -204,12 +205,24 @@ const isEditDraft = (value: unknown): value is LabImageEditDraft => {
   return typeof draft.prompt === 'string' && typeof draft.negativePrompt === 'string' && Boolean(draft.params) && typeof draft.strength === 'number';
 };
 
+/** 草稿只记各模式选定的历史编号，不把历史正文、原图或密钥带入记忆。 */
+function normalizeOrigins(value?: LabTrajectoryOrigins) {
+  if (!value || typeof value !== 'object') return;
+  const origins: LabTrajectoryOrigins = {};
+  for (const mode of ['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const) {
+    const id = value[mode];
+    if (id === null || validTrajectoryId(id)) origins[mode] = id;
+  }
+  return Object.keys(origins).length ? origins : undefined;
+}
+
 const normalizeSession = (value: unknown, fallback: LabWorkspaceSession): LabWorkspaceSession => {
   if (!value || typeof value !== 'object') return fallback;
   const source = value as Partial<LabWorkspaceSession>;
   return {
     ...fallback,
     ...source,
+    trajectoryOrigins: normalizeOrigins(source.trajectoryOrigins),
     activeMode: source.activeMode && ['text-to-image', 'image-to-image', 'inpaint', 'outpaint'].includes(source.activeMode) ? source.activeMode : fallback.activeMode,
     textToImage: {
       ...fallback.textToImage,
@@ -302,6 +315,7 @@ export const serializeLabWorkspaceMemory = (session: LabWorkspaceSession, memory
   return JSON.stringify({
     version: clean.version,
     updatedAt: clean.updatedAt,
+    ...(Object.values(memory).some(Boolean) ? { trajectoryOrigins: normalizeOrigins(clean.trajectoryOrigins) } : {}),
     ...(memory.parameters ? { activeMode: clean.activeMode } : {}),
     textToImage: {
       ...(memory.globalPrompt ? { basePrompt: clean.textToImage.basePrompt, subjectPrompt: clean.textToImage.subjectPrompt, activeModules: clean.textToImage.activeModules } : {}),
@@ -358,6 +372,7 @@ const restoreLabWorkspaceMemory = (value: unknown, fallback: LabWorkspaceSession
   return getLabWorkspaceSettings(normalizeSession({
     version: 1,
     updatedAt: source.updatedAt,
+    trajectoryOrigins: Object.values(memory).some(Boolean) ? normalizeOrigins(source.trajectoryOrigins) : undefined,
     activeMode: memory.parameters ? source.activeMode ?? fallback.activeMode : fallback.activeMode,
     textToImage: {
       ...fallback.textToImage,

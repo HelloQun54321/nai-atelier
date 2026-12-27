@@ -156,6 +156,8 @@ const installWatchers = () => {
     window.addEventListener('pagehide', handlePageHide);
 };
 
+/** 同一实验室可在多把 Key 上同时完成，不能只观察占用生成栏的第一项。 */
+export const getGenerationSeriesSessions = (scope: string) => (groups.get(scope) || []).map(entry => entry.session);
 export const getGenerationSeriesSession = (scope: string) => (groups.get(scope) || []).find(entry => !entry.session.queued)?.session || null;
 export const getQueuedGenerationSeries = (scope: string) => (groups.get(scope) || []).filter(entry => entry.session.queued).map(entry => entry.session);
 /** 返回当前所有正在运行或排队中的生成会话所占用的密钥集合，供多标签页避忙并发与状态展示使用。 */

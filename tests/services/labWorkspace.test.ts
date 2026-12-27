@@ -509,3 +509,18 @@ it('normalizeParams 自动剥离误混入的 _local_edit 与 _local_generation_d
   expect(cleaned).not.toHaveProperty('_local_edit');
   expect(cleaned).not.toHaveProperty('_local_generation_duration_ms');
 });
+
+it('各草稿、模式只记来源编号，关闭记忆或未勾选任何创作字段时不跨重启携带', () => {
+  const session = privateDraft();
+  session.trajectoryOrigins = { 'text-to-image': 'selected', 'image-to-image': 'img', inpaint: null, outpaint: 'expand' };
+  const fallback = createLabWorkspaceSession('', '', '', params, {});
+  saveLabWorkspaceSession('playground', session, true);
+  saveLabWorkspaceSession('playground:second', { ...session, trajectoryOrigins: { inpaint: 'another' } }, false);
+  saveLabWorkspaceSession('playground:none', session, true, noMemory);
+  expect(openLabWorkspaceSession('playground:second', fallback, false).trajectoryOrigins).toEqual({ inpaint: 'another' });
+  sessionStorage.clear();
+  expect(openLabWorkspaceSession('playground', fallback).trajectoryOrigins).toEqual(session.trajectoryOrigins);
+  expect(openLabWorkspaceSession('playground', fallback, false).trajectoryOrigins).toBeUndefined();
+  expect(openLabWorkspaceSession('playground:second', fallback).trajectoryOrigins).toBeUndefined();
+  expect(openLabWorkspaceSession('playground:none', fallback).trajectoryOrigins).toBeUndefined();
+});

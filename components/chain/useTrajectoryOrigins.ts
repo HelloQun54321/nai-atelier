@@ -1,56 +1,77 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { GenerationMode, LocalGenItem } from '../../types';
-import type { GenerationJobDescriptor } from '../../worker/generationJobs.mjs';
-import { withTrajectory } from '../../services/labTrajectory';
-import { createUuid } from '../../services/id';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import type { GenerationMode, LabTrajectoryOrigins, LabWorkspaceSession, LocalGenItem } from '../../types';
+import { validTrajectoryId } from '../../services/labTrajectory';
+import { TrajectoryLane } from '../../services/trajectoryLane';
 import { localHistory } from '../../services/localHistory';
 
 type Origins = Partial<Record<GenerationMode, LocalGenItem>>;
+type Lane = { source?: string | null; lane: TrajectoryLane };
 
-/** 浏览高亮和生成起点独立。按工作区、模式隔离，旧排队任务完成时不能抢走后来指定的起点。 */
-export function useTrajectoryOrigins(scope: string) {
+/** 浏览不改起点。每次指定来源都换一条独立队列，异步恢复和旧任务不能回写新起点。 */
+export function useTrajectoryOrigins(setWorkspace: Dispatch<SetStateAction<LabWorkspaceSession>>) {
   const [origins, setOrigins] = useState<Origins>({});
-  const revisions = useRef(new Map<GenerationMode, number>());
-  const jobs = useRef(new Map<string, number>());
+  const [saved, setSaved] = useState<LocalGenItem>();
+  const lanes = useRef(new Map<GenerationMode, Lane>());
 
-  useEffect(() => {
-    revisions.current.clear();
-    jobs.current.clear();
+  const persist = useCallback((mode: GenerationMode, source?: string | null) => {
+    setWorkspace(current => current.trajectoryOrigins?.[mode] === source ? current : ({
+      ...current, trajectoryOrigins: { ...current.trajectoryOrigins, [mode]: source },
+    }));
+  }, [setWorkspace]);
+
+  const choose = useCallback((mode: GenerationMode, item?: LocalGenItem | string | null, restoring = false) => {
+    const id = typeof item === 'string' ? item : item === null ? null : item?.id;
+    const source = id === null || validTrajectoryId(id) ? id : undefined;
+    const origin = typeof item === 'object' ? item : undefined;
+    const lane = new TrajectoryLane(origin);
+    lanes.current.set(mode, { source, lane });
+    setOrigins(current => current[mode] === (origin ?? undefined) ? current : { ...current, [mode]: origin ?? undefined });
+    if (!restoring) persist(mode, source);
+    if (source && !origin) {
+      const load = localHistory.getItemsByIds([source]).then(items => items.find(entry => entry.id === source));
+      void lane.restore(load).then(applied => {
+        if (!applied || lanes.current.get(mode)?.lane !== lane) return;
+        if (!lane.origin) {
+          lanes.current.get(mode)!.source = undefined;
+          persist(mode);
+        }
+        setOrigins(current => ({ ...current, [mode]: lane.origin ?? undefined }));
+      });
+    }
+  }, [persist]);
+
+  const restore = useCallback((ids?: LabTrajectoryOrigins) => {
+    lanes.current.clear();
     setOrigins({});
-  }, [scope]);
-
-  const choose = useCallback((mode: GenerationMode, item?: LocalGenItem) => {
-    revisions.current.set(mode, (revisions.current.get(mode) ?? 0) + 1);
-    setOrigins(current => ({ ...current, [mode]: item }));
-  }, []);
+    setSaved(undefined);
+    if (ids) for (const mode of Object.keys(ids) as GenerationMode[]) choose(mode, ids[mode], true);
+  }, [choose]);
 
   useEffect(() => {
-    if (!Object.values(origins).some(Boolean) || typeof localHistory.subscribe !== 'function') return;
+    if (typeof localHistory.subscribe !== 'function') return;
     return localHistory.subscribe(change => {
       if (!['delete', 'move', 'clear', 'cleanup', 'purge'].includes(change.type)) return;
       const removed = new Set(change.completedIds ?? (change.id ? [change.id] : []));
-      for (const mode of Object.keys(origins) as GenerationMode[]) {
-        const item = origins[mode];
-        if (item && (removed.has(item.id) || (change.type === 'clear' && !removed.size))) choose(mode);
+      for (const [mode, { source }] of lanes.current) {
+        if (source && (removed.has(source) || (change.type === 'clear' && !removed.size))) choose(mode);
       }
     });
-  }, [origins, choose]);
+  }, [choose]);
 
   const record = useCallback((token: string, item: LocalGenItem) => {
     const mode = item.edit?.operation ?? 'text-to-image';
-    const revision = jobs.current.get(token);
-    if (!item.trajectory || (revision ?? 0) !== (revisions.current.get(mode) ?? 0)) return;
+    const active = lanes.current.get(mode);
+    if (!active?.lane.record(token, item)) return;
+    active.source = item.id;
     setOrigins(current => ({ ...current, [mode]: item }));
+    persist(mode, item.id);
+    setSaved(item);
+  }, [persist]);
+
+  const capture = useCallback((mode: GenerationMode) => {
+    if (!lanes.current.has(mode)) lanes.current.set(mode, { lane: new TrajectoryLane() });
+    return lanes.current.get(mode)!.lane;
   }, []);
 
-  const prepare = async (descriptor: GenerationJobDescriptor, assistant: boolean) => {
-    const mode = descriptor.history.edit?.operation ?? 'text-to-image';
-    const previous = origins[mode];
-    const revision = revisions.current.get(mode) ?? 0;
-    const job = await withTrajectory(descriptor, previous, createUuid(), assistant);
-    return { job, track: (token: string) => { jobs.current.set(token, revision); } };
-  };
-
-  const finish = useCallback((token: string) => { jobs.current.delete(token); }, []);
-  return { origins, choose, record, prepare, finish };
+  return { origins, choose, restore, record, capture, saved };
 }

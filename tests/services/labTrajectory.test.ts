@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalGenItem } from '../../types';
 import type { GenerationJobDescriptor } from '../../worker/generationJobs.mjs';
-import { readTrajectoryLink, relatedHistoryIds, withTrajectory } from '../../services/labTrajectory';
+import { TrajectoryLane } from '../../services/trajectoryLane';
+import { readTrajectoryLink, relatedHistoryIds, trajectoryRow, withTrajectory } from '../../services/labTrajectory';
 
 const base: LocalGenItem = {
   id: 'pic-7', prompt: 'lake', imageUrl: '/seven', createdAt: 12,
@@ -44,5 +45,83 @@ describe('实验室创作轨迹', () => {
     expect(relatedHistoryIds(rows, 'deleted')).toEqual([]);
     expect(relatedHistoryIds(rows, 'e')).toEqual(['e']);
     expect(readTrajectoryLink({ groupId: 'ok', parentId: '__chain_cover__', unwanted: 'unused' })).toEqual({ groupId: 'ok' });
+  });
+});
+
+describe('抽卡实际配方', () => {
+  const role = { id: 'one', name: '角色一', prompt: 'blue hair', x: 0.5, y: 0.5 };
+  const prior = { ...base, params: { ...base.params, characters: [role] } };
+  it('编辑器布局、角色名、锁、停用内容与 Key 变化不会拆组', async () => {
+    const job = draft({
+      basePrompt: '', subjectPrompt: 'lake', modules: [{ id: 'm', isActive: false, content: 'cloud', name: '天空' }],
+      params: { ...base.params, _promptLibraryDirectoryIds: ['id'], _promptSections: { scene: 'lake' },
+        seed: 100, characters: [{ ...role, name: '主角', locked: true, id: 'new', x: 0.9 }, { ...role, enabled: false }],
+        characterReferences: { enabled: false, slots: [] } },
+    });
+    expect((await withTrajectory(job, prior, 'next', true)).history.trajectory?.groupId).toBe('lake-group');
+    const edit = { operation: 'image-to-image' as const, parentHistoryId: 'source' };
+    const next = await withTrajectory(draft({ edit: { ...edit, keyHash: 'changed', estimatedCost: 2 } }),
+      { ...base, edit: { ...edit, keyHash: 'old', actualCost: 1 } }, 'next', false);
+    expect(next.history.trajectory?.groupId).toBe('lake-group');
+  });
+  it('改角色、正负词、分栏负面、模型、CFG、尺寸、参考图都接在上一张之后', async () => {
+    for (const params of [
+      { characters: [{ ...role, prompt: 'pink hair' }] }, { model: 'nai-diffusion-5' }, { scale: 6 }, { width: 1024 },
+      { _promptSections: { scene: 'lake', sectionNegatives: { scene: 'fog' } } },
+      { characterReferences: { enabled: true, slots: [{ assetId: 'ref', type: 'character' as const, strength: 1, fidelity: 1 }] } },
+    ]) {
+      const edited = draft({ params: { ...prior.params, ...params } });
+      expect((await withTrajectory(edited, prior, 'v2', false)).history.trajectory).toEqual({ groupId: 'v2', parentId: prior.id });
+    }
+    for (const change of [{ prompt: 'lake, best quality' }, { negativePrompt: 'fog' }]) {
+      expect((await withTrajectory(draft(change), base, 'v2', false)).history.trajectory?.parentId).toBe(base.id);
+    }
+  });
+  it('主动新起点仍保留底图，重复生成不恢复编辑来源，改蒙版才分支', async () => {
+    const edit = { operation: 'inpaint' as const, parentHistoryId: 'base-image', maskAvailable: true };
+    const job = { ...draft({ edit }), editMask: 'mask-one' };
+    const first = await withTrajectory(job, null, 'fresh', false);
+    const saved = { ...base, ...first.history };
+    expect(saved.edit?.parentHistoryId).toBe('base-image');
+    expect(trajectoryRow(saved).parentId).toBeUndefined();
+    const repeated = await withTrajectory(job, saved, 'other', false);
+    expect(repeated.history.trajectory).toMatchObject({ groupId: 'fresh', detached: true });
+    const changed = await withTrajectory({ ...job, editMask: 'mask-two' }, saved, 'changed', false);
+    expect(changed.history.trajectory).toMatchObject({ groupId: 'changed', parentId: saved.id });
+  });
+});
+
+describe('实验室的任务归属', () => {
+  it('恢复未完成就点生成，等待该草稿的图片后才连线，其他模式互不影响', async () => {
+    const lane = new TrajectoryLane();
+    let resolve!: (item: LocalGenItem) => void;
+    const loaded = lane.restore(new Promise<LocalGenItem>(done => { resolve = done; }));
+    const pending = lane.prepare(draft({ prompt: 'tree' }), false);
+    const other = new TrajectoryLane();
+    expect((await other.prepare(draft(), false)).job.history.trajectory?.parentId).toBeUndefined();
+    resolve(base);
+    await loaded;
+    expect((await pending).job.history.trajectory?.parentId).toBe(base.id);
+  });
+  it('未出图的同配方抢先归组，前序明确标记，迟到结果无法覆盖较新起点', async () => {
+    const lane = new TrajectoryLane(base);
+    const one = await lane.prepare(draft({ prompt: 'morning' }), false);
+    one.track('first');
+    const two = await lane.prepare(draft({ prompt: 'morning' }), true);
+    two.track('second');
+    expect(two.job.history.trajectory?.groupId).toBe(one.job.history.trajectory?.groupId);
+    expect(two.job.trajectoryQueue?.prior).toEqual([{ token: 'first', same: true }]);
+    const three = await lane.prepare(draft({ prompt: 'sunset' }), false);
+    expect(three.job.trajectoryQueue?.prior).toEqual([{ token: 'second', same: false }, { token: 'first', same: false }]);
+    three.track('third');
+    expect(lane.record('third', { ...base, id: '3' })).toBe(true);
+    expect(lane.record('first', { ...base, id: '1' })).toBe(false);
+    expect(lane.record('third', { ...base, id: '4' })).toBe(true);
+    expect(lane.origin?.id).toBe('4');
+    const chosen = new TrajectoryLane(base);
+    expect(chosen.record('third', { ...base, id: 'old' })).toBe(false);
+    expect(chosen.origin).toBe(base);
+    lane.finish('third');
+    expect(lane.record('third', { ...base, id: 'late' })).toBe(false);
   });
 });

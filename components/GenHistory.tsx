@@ -1544,7 +1544,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
             const importData = await getImportDataFromHistoryItem(lightbox);
             if (lightboxRef.current?.id !== lightbox.id) return;
             const pendingImport = targetImportMode === 'text-to-image'
-                ? { ...importData, targetMode: 'text-to-image' }
+                ? { ...importData, targetMode: 'text-to-image', parentHistoryId: lightbox.id }
                 : {
                     ...importData,
                     mode: 'image-edit',

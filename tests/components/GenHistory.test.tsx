@@ -449,12 +449,12 @@ describe('历史详情导入实验室', () => {
         expect(within(select).getAllByRole('option').map(option => option.textContent)).toEqual(['文生图', '图生图', '局部重绘', '扩图']);
         expect(screen.queryByRole('button', { name: /编辑这张图片|导入到编辑器/ })).toBeNull();
     });
-    it('默认导入显式进入文生图，只携带提示词和参数', async () => {
+    it('默认导入文生图仅附来源编号，不带原图和蒙版', async () => {
         const { navigate, notify } = await openDetails();
         fireEvent.click(screen.getByRole('button', { name: '导入到实验室' }));
         await waitFor(() => expect(navigate).toHaveBeenCalledOnce());
         const data = JSON.parse(sessionStorage.getItem('nai_pending_import')!);
-        expect(data).toEqual({ prompt: items[0].prompt, negativePrompt: '', params: items[0].params, targetMode: 'text-to-image' });
+        expect(data).toEqual({ prompt: items[0].prompt, negativePrompt: '', params: items[0].params, targetMode: 'text-to-image', parentHistoryId: items[0].id });
         expect(notify).toHaveBeenCalledWith('正在导入到实验室 · 文生图');
     });
     it.each(['image-to-image', 'inpaint', 'outpaint'])('%s 使用历史原图和参数，默认清空旧蒙版', async mode => {
@@ -509,6 +509,7 @@ describe('历史详情导入实验室', () => {
             prompt: 'prompt b, actual edit prompt',
             negativePrompt: 'neg b',
             params: pollutedEditItem.params,
+            parentHistoryId: pollutedEditItem.id,
             targetMode: 'text-to-image',
         });
         expect(data.basePrompt).toBeUndefined();

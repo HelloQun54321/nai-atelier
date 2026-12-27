@@ -304,7 +304,11 @@ export interface LabImageEditDraft {
   resultImageRef?: string;
 }
 
+/** 只存历史编号。null 表示用户保留底图但主动另起一条轨迹。 */
+export type LabTrajectoryOrigins = Partial<Record<GenerationMode, string | null>>;
+
 export interface LabWorkspaceSession {
+  trajectoryOrigins?: LabTrajectoryOrigins;
   version: 1;
   activeMode: GenerationMode;
   textToImage: {
@@ -446,6 +450,8 @@ export type InspirationUpdates = Partial<Inspiration> & { addBoardIds?: string[]
 /** 实验室创作轨迹只引用历史，不保存图片、密钥或另一份配方。 */
 export interface LabTrajectoryLink {
   groupId: string;
+  /** 断开时保留原父图供重新连接，底图引用始终独立。 */
+  detached?: boolean;
   parentId?: string;
   assistant?: boolean;
   /** 区分无历史来源的上传底图和不同蒙版，不含图片原文。 */

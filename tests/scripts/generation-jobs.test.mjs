@@ -468,3 +468,52 @@ test('准备子阶段与生成状态切换立即推送订阅者，无需等待 1
   assert.equal(events.at(-1)?.state, 'succeeded');
   assert.equal(events.at(-1)?.stage, undefined);
 });
+
+const queuedLab = (token, prior = [], lane = 'draft-0123456789abcdef') => ({
+  ...descriptor(), trajectoryQueue: { lane, prior, groupId: token },
+  history: { ...descriptor().history, sourceChainId: 'playground', trajectory: { groupId: token, parentId: 'starting-point' } },
+});
+
+test('实验室排队只用实际保存的上张结果，批量抽卡和重复任务共用同一节点', async () => {
+  const f = setup();
+  f.jobs.start('key', a, 2, undefined, queuedLab(a), {});
+  f.jobs.start('key', b, 2, 'end', queuedLab(b, [{ token: a, same: false }]), {});
+  f.jobs.start('key', c, 1, 'end', queuedLab(c, [{ token: b, same: true }, { token: a, same: false }]), {});
+  const jobs = [a, b, c].map(token => f.jobs.get('key', token));
+  await Promise.all(jobs.map(job => job.running));
+  assert.equal(f.calls.length, 5);
+  assert.deepEqual(jobs[1].lastSavedItem.trajectory, { groupId: b, parentId: jobs[0].historyIds[1] });
+  assert.deepEqual(jobs[2].lastSavedItem.trajectory, jobs[1].lastSavedItem.trajectory);
+  assert.equal(jobs[2].lastSavedItem.trajectoryQueue, undefined);
+});
+
+test('排队前序保存失败时回退有效来源，其他草稿回执不参与', async () => {
+  const f = setup({ save: async (job, _output, metadata) => {
+    if (job.token === b) throw new Error('save failed');
+    return { ...metadata, imageUrl: '/image' };
+  } });
+  f.jobs.start('key', a, 1, undefined, queuedLab(a, [], 'other-draft-0123456789abcdef'), {});
+  f.jobs.start('key', b, 1, 'end', queuedLab(b), {});
+  f.jobs.start('key', c, 1, 'end', queuedLab(c, [{ token: b, same: true }, { token: a, same: false }]), {});
+  const last = f.jobs.get('key', c);
+  await last.running;
+  assert.equal(f.jobs.get('key', b).state, 'failed');
+  assert.deepEqual(last.lastSavedItem.trajectory, { groupId: c, parentId: 'starting-point' });
+});
+
+test('另一把 Key 先完成时不等待未完成前序，不造父图，不多请求一次', async () => {
+  let finish;
+  const f = setup({ generate: async job => {
+    if (job.token === a) await new Promise(resolve => { finish = resolve; });
+    return { seed: 3 };
+  } });
+  f.jobs.start('one', a, 1, undefined, queuedLab(a), {});
+  await until(() => !!finish);
+  f.jobs.start('two', b, 1, undefined, queuedLab(b, [{ token: a, same: false }]), {});
+  await f.jobs.get('two', b).running;
+  assert.deepEqual(f.jobs.get('two', b).lastSavedItem.trajectory, { groupId: b, parentId: 'starting-point' });
+  finish();
+  await f.jobs.get('one', a).running;
+  assert.equal(f.jobs.get('one', a).historyIds.length, 1);
+  assert.equal(f.jobs.get('two', b).historyIds.length, 1);
+});

@@ -18,6 +18,8 @@ export interface GenerationJobDescriptor {
   approvedCost: number;
   /** 完全访问的 Agent 本轮已授权生图费用，费用上涨无需再次确认。 */
   autoApproveCost?: boolean;
+  /** 仅供本机队列解析同草稿的前序保存回执，不随历史或模型请求写出。 */
+  trajectoryQueue?: { lane: string; groupId: string; prior: { token: string; same: boolean }[] };
   /** 同一次授权内逐张执行不同配方；数量必须与请求张数一致，不允许嵌套。 */
   sequence?: GenerationJobDescriptor[];
 }

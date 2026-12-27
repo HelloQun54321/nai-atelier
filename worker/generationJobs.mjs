@@ -4,6 +4,41 @@ const failure = (message, code, status = 400) => Object.assign(new Error(message
 const wait = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 const index = (key, token) => `${key}:${token}`;
 
+// 只有同一草稿、模式、起点下明确在等待的任务可以续接。只传递小回执，不能延长图片和凭据的生命周期。
+function trackTrajectory(jobs, descriptor) {
+  const { trajectoryQueue: queue, history } = descriptor;
+  if (!history.trajectory || !/^[a-zA-Z0-9-]{16,80}$/.test(queue?.lane || '') || !Array.isArray(queue.prior)) return;
+  const scope = history.sourceChainId, mode = history.edit?.operation;
+  const receipt = { lane: queue.lane, scope, mode };
+  const prior = [];
+  if (queue.prior.length) {
+    const known = new Map();
+    for (const job of jobs.values()) {
+      const ref = job.trajectory?.receipt;
+      if (ref?.lane === queue.lane && ref.scope === scope && ref.mode === mode) known.set(job.token, ref);
+    }
+    for (const candidate of queue.prior) {
+      const ref = known.get(candidate?.token);
+      if (ref) prior.push({ ref, same: candidate.same === true });
+    }
+  }
+  return { receipt, prior, groupId: queue.groupId };
+}
+
+function resolveTrajectory(job, history) {
+  const state = job.trajectory;
+  if (!state || !history.trajectory) return;
+  // 同一次多张生成固定关系，不因中途有另一把 Key 完成而拆组。
+  if (state.receipt.link) { history.trajectory = state.receipt.link; return; }
+  const prior = state.prior.find(entry => entry.ref.id && entry.ref.link);
+  if (!prior) return;
+  const { parentId: _parent, detached: _detached, ...link } = history.trajectory;
+  const source = prior.ref.link;
+  history.trajectory = prior.same
+    ? { ...link, groupId: source.groupId, ...(source.parentId ? { parentId: source.parentId } : {}), ...(source.detached ? { detached: true } : {}) }
+    : { ...link, groupId: state.groupId, parentId: prior.ref.id };
+}
+
 /** 配置与凭据仅在运行设备进程内存中托管；重启不恢复，不允许自动付费重试。 */
 export class GenerationJobs {
   constructor({ tasks, generate, save, estimate, validate, readCleanup, readQueue, now = Date.now, sleep = wait, terminalMs = 300_000, terminalLimit = 256 }) {
@@ -114,6 +149,7 @@ export class GenerationJobs {
     if (placement) this.tasks.enqueue(key, token, placement, count); else this.tasks.reserve(key, token, count);
     this.tasks.manage(key, token);
     const job = { key, token, count, placement, descriptor, sequence, context, state: 'waiting', historyIds: [], previewVersion: 0, approvedCost: descriptor.approvedCost, cancelled: false };
+    if (!sequence && descriptor.trajectoryQueue) job.trajectory = trackTrajectory(this.jobs, descriptor);
     this.jobs.set(index(key, token), job);
     job.running = this.run(job);
     return this.snapshot(job);
@@ -208,9 +244,14 @@ export class GenerationJobs {
             },
             ...(job.descriptor.history.edit ? { edit: { ...job.descriptor.history.edit, estimatedCost: finalOutput.estimatedCost ?? cost, settlementStatus: 'estimated' } } : {}),
           };
+          resolveTrajectory(job, history);
           // 立即接住保存失败，仍等待生成链路收齐记账及公共队列回执。
           saving = Promise.resolve().then(() => this.save(job, finalOutput, history)).then(item => {
             if (!item?.id || !item.imageUrl) throw failure('图片已生成，但历史保存回执无效，已停止后续生成', 'history_save_failed', 500);
+            if (job.trajectory && item.trajectory) {
+              job.trajectory.receipt.id = item.id;
+              job.trajectory.receipt.link = item.trajectory;
+            }
             return { item };
           }).catch(error => ({ error }));
         };
@@ -264,6 +305,7 @@ export class GenerationJobs {
       // 公共清理可能晚于图片交付；不要因任务结束抢先放开它仍持有的单并发锁。
       if (job.cancelled) this.tasks.cancel(job.key, job.token, true); else this.tasks.release(job.key, job.token);
       job.finishedAt = this.now();
+      if (job.trajectory) job.trajectory.prior = [];
       job.descriptor = undefined;
       job.sequence = undefined;
       job.context = undefined;
