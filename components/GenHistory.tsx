@@ -5,7 +5,7 @@ import React, { useCallback, useContext, useLayoutEffect, useMemo, useState, use
 import { LocalHistoryDateRange, LocalHistoryPage, type LocalHistoryMovePreview, type LocalHistoryMoveSelection, localHistory } from '../services/localHistory';
 import { GenerationMode, LocalGenItem, PromptChain, User } from '../types';
 import { PAGINATION_CONFIG } from '../config/pagination';
-import { MobileBottomSheet, useMobileHistoryLayer } from './MobileUI';
+import { MobileBottomSheet, MobileSettingsAction, MobileUpdateDot, useMobileHistoryLayer } from './MobileUI';
 import { extractMetadata, IMPORT_SESSION_KEY, parseNovelAIMetadata } from '../services/metadataService';
 import { compilePrompt, hasConsistentStructuredHistoryPrompt } from '../services/promptUtils';
 import { ParamsViewer } from './ParamsViewer';
@@ -1667,7 +1667,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                         notify={notify}
                     />
                     <ToolbarSearch value={searchDraft} trailing={!isLoading && !loadFailed && <ToolbarCountBadge inline total={totalCount} loaded={items.length} />} onChange={event => updateSearch(event.target.value)} placeholder={t("搜索标题、提示词或标签")} aria-label={t("搜索历史")} containerClassName="min-w-0 flex-1 md:max-w-none!" />
-                    {onOpenFootprint && <ToolbarButton aria-label={t('创作足迹')} title={t('创作足迹')} onClick={onOpenFootprint} className="mobile-touch md:hidden !px-2.5"><Footprints /></ToolbarButton>}
+                    {onOpenFootprint && <ToolbarButton aria-label={t('创作足迹')} title={t('创作足迹')} onClick={onOpenFootprint} className="mobile-browse-action mobile-touch md:hidden !px-2.5"><Footprints /></ToolbarButton>}
                     <div className="history-toolbar-status">
                         {selectionMode ? (
                             <SelectionActionMenu
@@ -1742,12 +1742,13 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                             </ToolbarButton>
                         )}
                         {newImageCount > 0 && <ToolbarButton aria-label={t("新增 {0} 张图片 · 查看最新", [newImageCount])} title={t("新增 {0} 张图片 · 查看最新", [newImageCount])} onClick={showNewImages} className="history-new-image-action !px-2.5"><span className="history-new-image-label">{t("新图")}</span><span className="tabular-nums">+{newImageCount}</span></ToolbarButton>}
-                        <ToolbarButton aria-label={t("回收站")} title={t("回收站")} onClick={openRecycleBin} disabled={moveBusy} className="history-icon-compact">
+                        <ToolbarButton aria-label={t("回收站")} title={t("回收站")} onClick={openRecycleBin} disabled={moveBusy} className="mobile-browse-action history-icon-compact">
                             <Trash2 /><span className="history-button-label">{t("回收站")}</span>
                         </ToolbarButton>
                         <div ref={managementAnchorRef} className="relative">
                             <IconButton active={showCleanMenu} label={newImageCount ? t("更多操作，新增 {0} 张图片", [newImageCount]) : t("更多操作")} title={migrationProgress ? migrationProgress.total > 0 ? t("正在迁移浏览器历史 {0}/{1}，请勿关闭页面…", [migrationProgress.current, migrationProgress.total]) : t("正在检查浏览器历史…") : t("更多操作")} className="history-management-button relative" onClick={() => setShowCleanMenu(value => !value)} disabled={migrationProgress !== null} aria-expanded={showCleanMenu} aria-haspopup="dialog">
                                 {migrationProgress ? <span role="status" aria-label={t("历史迁移进度")}><LoaderCircle className="animate-spin" /></span> : <MoreVertical />}
+                                {isMobileViewport && <MobileUpdateDot position="left-1 top-1" />}
                                 {newImageCount > 0 && <span aria-hidden="true" className="history-new-image-badge">{newImageCount > 99 ? '99+' : '+' + newImageCount}</span>}
                             </IconButton>
                             {showCleanMenu && !isMobileViewport && (
@@ -1792,6 +1793,7 @@ export const GenHistory: React.FC<GenHistoryProps> = ({ chains, notify, onNaviga
                             <button onClick={() => handleCleanMenuClick('count')} className="appearance-group mobile-touch w-full rounded-xl bg-gray-100 px-4 text-left text-sm dark:bg-gray-800">{t("只保留最近指定数量")}</button>
                             <button disabled={moveBusy || moveCapability !== 'remote'} onClick={handleClearAll} className="mobile-touch w-full rounded-xl bg-red-50 px-4 text-left text-sm font-bold text-red-600 dark:bg-red-950/40 dark:text-red-400">{t("全部移入回收站…")}</button>
                 </div>
+                <MobileSettingsAction />
             </MobileBottomSheet></ImagePreviewPortal>
 
             </WorkspaceChrome>

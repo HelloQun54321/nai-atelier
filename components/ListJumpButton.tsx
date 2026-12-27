@@ -34,6 +34,7 @@ export const ListJumpButton: React.FC<{
   };
   return <div ref={anchor} className="relative flex-none">
     <ToolbarButton
+      className="max-[480px]:w-[44px] max-[480px]:!px-0.5 max-[480px]:!text-xs"
       active={open}
       disabled={disabled}
       onClick={() => setOpen(value => !value)}
@@ -43,8 +44,8 @@ export const ListJumpButton: React.FC<{
       title={totalPages === null ? t('跳到第 {0} 页', [page]) : t('跳到第 {0} / {1} 页', [page, totalPages])}
     >
       <span className="hidden tabular-nums xl:inline">{label}</span>
-      <span className="tabular-nums xl:hidden">P{page}</span>
-      <ChevronDown className={`h-3.5 w-3.5 shrink-0 opacity-60 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+      <span className="truncate tabular-nums xl:hidden">P{page}</span>
+      <ChevronDown className={`h-3.5 w-3.5 shrink-0 max-[480px]:hidden opacity-60 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
     </ToolbarButton>
     {open && <AnchoredToolbarPopover anchorRef={anchor} title={t('跳转页码')} width={300} allowMobile compact onClose={() => setOpen(false)}>
       <div className="space-y-3">

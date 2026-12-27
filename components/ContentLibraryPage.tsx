@@ -13,7 +13,7 @@ import type { ExtractedEntryDraft } from '../services/extractedPromptEntry';
 import type { PromptLibraryCategoryTreeState } from '../services/promptLibraryCategoryTree';
 import type { PromptLibraryTreeState } from '../services/promptLibraryDirectories';
 import type { PromptPurposeId } from '../services/promptPurposes.mjs';
-import { useMobileHistoryLayer, type ToolbarOverflowItem } from './MobileUI';
+import { MobileOverflowMenu, useMobileHistoryLayer, type ToolbarOverflowItem } from './MobileUI';
 import type { ChainType, PromptChain } from '../types';
 
 export type ContentLibrarySection = 'items' | 'saved' | 'originals';
@@ -230,7 +230,7 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
 
   return <div className="content-library workspace-canvas flex min-h-0 flex-1 flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">
     <WorkspaceChrome>
-      <WorkspaceToolbar scrollable={false} className={`content-library-toolbar ${browse ? '!flex-nowrap !gap-2' : ''}`}>
+      <WorkspaceToolbar scrollable={false} className={`content-library-toolbar ${browse ? '!flex-nowrap min-[480px]:!gap-2' : ''}`}>
         {!browse && <div role="tablist" aria-label={t('提示词库分区')} className="appearance-segmented segmented-track flex shrink-0 items-center">
           {SECTIONS.map(([key, label], index) => <button key={key} id={`${id}-${key}-tab`} aria-controls={`${id}-${key}-panel`} type="button" role="tab" aria-selected={section === key} tabIndex={section === key ? 0 : -1}
             onClick={() => onSectionChange(key)}
@@ -247,12 +247,12 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
             {t(label)}
           </button>)}
         </div>}
-        <div ref={setToolbarSlot} className={`content-library-tools flex min-w-0 flex-1 items-center gap-2 ${browse ? '!order-none !basis-0 !gap-2' : ''}`} />
+        <div ref={setToolbarSlot} className={`content-library-tools flex min-w-0 flex-1 items-center gap-2 ${browse ? '!order-none !basis-0 min-[480px]:!gap-2' : ''}`} />
         {browse ? (<>
           {(hasCombinationComposerOpener || onCapture) && (
             <ToolbarButton
               tone="primary"
-              className="mobile-touch !px-2.5 md:!px-3"
+              className="mobile-browse-action mobile-touch !px-2.5 md:!px-3"
               onClick={() => {
                 if (hasCombinationComposerOpener) combinationComposerOpenerRef.current?.();
                 else setCaptureOpen(true);
@@ -265,13 +265,14 @@ export const ContentLibraryPage: React.FC<ContentLibraryPageProps> = ({
               <span className="toolbar-responsive-label hidden xl:inline">{t('新建')}</span>
             </ToolbarButton>
           )}
-          {browseOverflowItems.length > 0 && <ToolbarOverflowMenu items={browseOverflowItems} />}
         </>) : <>
           {onCapture && <ToolbarButton onClick={() => setReverseTarget('direct')} aria-label={t('图片反推 Tag')} title={t('从图片反推 Tag 并新建条目')} aria-haspopup="dialog"><ImagePlus /><span className="hidden sm:inline">{t('图片反推')}</span></ToolbarButton>}
           {onExtractSave && <ToolbarButton onClick={() => setExtractOpen(true)} aria-label={t('AI 提取分类')} aria-haspopup="dialog"><Sparkles /><span className="hidden sm:inline">{t('AI 提取分类')}</span></ToolbarButton>}
           {onCapture && <ToolbarButton onClick={() => setCaptureOpen(true)} aria-label={t('粘贴收录')} aria-haspopup="dialog"><ClipboardPaste /><span className="hidden sm:inline">{t('粘贴收录')}</span></ToolbarButton>}
           <ToolbarButton tone="primary" className="content-library-roll-action mobile-touch !h-11 !w-11 !gap-0 !px-0 md:!h-10 md:!w-auto md:!gap-2 md:!px-3" onClick={() => onRollOpenChange(true)} aria-label={t(rollLabel)} title={t(rollLabel)} aria-haspopup="dialog"><Dice5 /><span className="hidden md:inline">{t(rollLabel)}</span></ToolbarButton>
         </>}
+        {mobile ? <MobileOverflowMenu items={browse ? browseOverflowItems : []} />
+          : browse && <ToolbarOverflowMenu items={browseOverflowItems} />}
       </WorkspaceToolbar>
     </WorkspaceChrome>
     {/* 滚动由嵌入分区自己的 workspace-scroll-viewport 承担，这里只负责留出顶栏高度。 */}

@@ -1891,6 +1891,55 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
   transition: none !important;
 }
 
+/* 漫画底栏按整格显示工具，横滑时「编辑」和助手始终留在原位。 */
+@media (width < 450px) {
+  .comic-mobile-tools {
+    --tool-columns: 4;
+    flex: 1;
+    scroll-snap-type: x mandatory;
+  }
+  .comic-mobile-tools > button { flex-basis: calc((100% + 2px) / var(--tool-columns) - 2px); }
+  @media (min-width: 350px) { .comic-mobile-tools { --tool-columns: 5; } }
+  @media (min-width: 390px) { .comic-mobile-tools { --tool-columns: 6; } }
+}
+
+/* 小屏优先保证「更多」和搜索可点。多选时由批量操作接替浏览、创建入口。 */
+@media (max-width: 479px) {
+  .workspace-command-bar:has(.toolbar-search-field) {
+    --mobile-touch: 44px;
+    --toolbar-mobile-gap: clamp(1px, 5vw - 15px, 8px);
+    padding-inline: clamp(3px, 7.5vw - 21px, 12px);
+  }
+  .workspace-command-bar :is(.workspace-toolbar-scroll, .history-toolbar-shell, .content-library-tools),
+  .workspace-command-bar.content-library-toolbar:has(.toolbar-search-field) {
+    gap: var(--toolbar-mobile-gap, 0.5rem);
+  }
+  .workspace-command-bar:has([data-selection-active], [data-sync-active]) .mobile-browse-action {
+    display: none;
+  }
+  /* 输入时让出搜索框左侧的空间，右侧菜单位置保持不变。 */
+  .workspace-command-bar :is(.workspace-toolbar-scroll, .history-toolbar-shell, .content-library-tools) > :has(~ .toolbar-search-field > input:focus) {
+    display: none;
+  }
+  .workspace-command-bar .toolbar-search-field {
+    container: toolbar-search / inline-size;
+    padding-inline: 0;
+  }
+  .workspace-command-bar .toolbar-search-field > svg { display: none; }
+  @container toolbar-search (min-width: 136px) {
+    .workspace-command-bar .toolbar-search-field > svg { display: block; }
+    .workspace-command-bar .toolbar-search-field > input:first-of-type { padding-left: 2.25rem; }
+  }
+  @container toolbar-search (max-width: 64px) {
+    .workspace-command-bar .toolbar-search-field:has(> input:placeholder-shown):not(:focus-within) > svg {
+      display: block;
+      left: 50%;
+      translate: -50% -50%;
+    }
+    .workspace-command-bar .toolbar-search-field > input::placeholder { color: transparent; }
+  }
+}
+
 @media (max-width: 767px) {
   /* 手机顶栏不渲染折叠把手，整行宽度都归控件，分区条也不再让出左列。 */
   /* 禁止横滑与边缘淡出：靠图标精简一次排开，可伸缩的搜索／弹性区允许收缩。 */
@@ -1967,6 +2016,16 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
   .mobile-generation-actions,
   .mobile-lab-dock {
     --mobile-generation-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* 左侧额度与右侧「张数、助手」等宽，生成按钮始终对准屏幕中线。 */
+  .mobile-lab-actions {
+    --dock-gap: clamp(4px, 1.5vw, 8px);
+    --dock-count: clamp(48px, 14vw, 68px);
+    --dock-assistant: max(44px, var(--mobile-touch));
+    gap: var(--dock-gap);
+    padding-inline: var(--dock-gap);
+    grid-template-columns: calc(var(--dock-count) + var(--dock-gap) + var(--dock-assistant)) minmax(0, 1fr) var(--dock-count) var(--dock-assistant);
   }
 
   /* 助手面板同样停在底栏上沿，输入框整行都可点。 */

@@ -25,7 +25,7 @@ import { DetailSidePanel, DetailImageStage, TagChipGroup } from './DetailPanel';
 import { ExternalImageTools } from './ExternalImageTools';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS, ToolbarPopover } from './ToolbarPopover';
-import { useMobileHistoryLayer } from './MobileUI';
+import { MobileOverflowMenu, useMobileHistoryLayer } from './MobileUI';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { SmartImage } from './SmartImage';
 import { createCardImagePrefetchController, findLoadedDisplayUrl } from '../services/imagePreload';
@@ -579,6 +579,7 @@ export const DanbooruGallery: React.FC<DanbooruGalleryProps> = ({ active, select
         <ListJumpButton page={page} disabled={loading} onJump={target => { void load(queryRef.current, target); }} />
         <form onSubmit={submitSearch} className="min-w-0 flex-1"><ToolbarSearch value={input} trailing={loadedRef.current && <ToolbarCountBadge inline total={showHistory ? historyItems.length : rating !== 'all' || ratio !== 'all' || soloOnly ? Math.min(items.length, displayedItems.length) : items.length} loaded={showHistory ? undefined : items.length} />} onChange={event => setInput(event.target.value)} placeholder={t("输入中文或英文 Tag，回车搜索")} aria-label={t("搜索 Danbooru")} containerClassName="md:max-w-none!" /></form>
         <ToolbarButton aria-label={t("浏览足迹")} onClick={() => (showHistory ? void handleApplyFilter() : loadHistory())} tone={showHistory ? 'primary' : 'neutral'} className="mobile-touch !px-2.5 md:!px-3"><Clock /><span className="toolbar-responsive-label hidden md:inline">{t("足迹")}</span></ToolbarButton>
+        <MobileOverflowMenu />
       </WorkspaceToolbar>
 
       </WorkspaceChrome>

@@ -21,7 +21,7 @@ import { ViewableImage } from './ImageLightbox';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
 import { useImageRatios } from './useImageRatios';
 import { FilterPanelFooter, FilterToggleButton, TOOLBAR_FIELD_CLASS, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS, ToolbarPopover } from './ToolbarPopover';
-import { useMobileHistoryLayer } from './MobileUI';
+import { MobileOverflowMenu, useMobileHistoryLayer } from './MobileUI';
 import { useKeepAliveScrollRestore } from './useKeepAliveScrollRestore';
 import { useGallerySelectionAnchor } from './useGallerySelectionAnchor';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
@@ -634,6 +634,7 @@ export const CodexGallery: React.FC<{ active: boolean; selectionFocusEnabled?: b
         </div>}
       </ToolbarPopover>
       <ToolbarSearch value={filter.query} loading={loading} trailing={result && !loading && <ToolbarCountBadge inline total={filtered.length} loaded={Math.min(visibleLimit, filtered.length)} />} onChange={event => changeFilter({ query: event.target.value })} placeholder={t('标题、提示词、作者或说明')} containerClassName="min-w-0 md:max-w-none!" />
+      <MobileOverflowMenu />
     </WorkspaceToolbar>
     </WorkspaceChrome>
     <div data-workspace-body className="flex min-h-0 flex-1 flex-col md:flex-row">

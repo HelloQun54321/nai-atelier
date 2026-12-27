@@ -1,16 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ListChecks, MoreVertical, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowLeft, ListChecks, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import { localHistory, type LocalHistoryCoverRef, type LocalHistoryOperationIssue, type LocalHistoryRecycleBinItem } from '../services/localHistory';
 import { getLanguage, t, useLanguage } from '../services/i18n';
 import { EmptyState, InlineSpinner, PageSpinner, ToolbarButton, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { compactCount, ToolbarCountBadge } from './ToolbarCountBadge';
-import { ToolbarPopover, TOOLBAR_MENU_CLASS } from './ToolbarPopover';
 import { useMobileLayout } from './TouchActionMenu';
 import { HistoryImageViewer } from './HistoryImageViewer';
 import { ParamsViewer } from './ParamsViewer';
 import { SmartImage } from './SmartImage';
 import { useAlertDialogEffect, useConfirmDialog } from './ConfirmDialog';
-import { useMobileHistoryLayer } from './MobileUI';
+import { MobileOverflowMenu, useMobileHistoryLayer } from './MobileUI';
 import { useGalleryLoadMore } from './useGalleryLoadMore';
 import type { LocalGenItem } from '../types';
 import { downloadFile } from '../services/fileDownload';
@@ -310,20 +309,16 @@ export const RecycleBinPanel: React.FC<Props> = ({ onBack, notify, archive, onRe
                 void onRetryMigration?.().finally(() => { busyRef.current = false; if (mounted.current) setBusy(false); });
             }, busy) : <>
                 <output aria-label={selectedLabel} title={selectedLabel} className="shrink-0 text-xs font-semibold tabular-nums text-gray-600 dark:text-gray-300"><span className="md:hidden">{compactCount(selected.size)}</span><span className="hidden md:inline">{selectedLabel}</span></output>
-                {mobile ? <ToolbarPopover label="更多操作" title={t('更多操作')} icon={<MoreVertical />} iconOnly disabled={busy}>
-                    {close => <>
-                        {secondaryActions.map(({ label, Icon, disabled, action }) => <button key={label} type="button" disabled={busy || disabled}
-                            className={`${TOOLBAR_MENU_CLASS} disabled:opacity-40`} onClick={() => { close(); action(); }}><Icon />{t(label)}</button>)}
-                        <button type="button" disabled={busy || loading || !count}
-                            className={`${TOOLBAR_MENU_CLASS} border-t border-gray-200 mt-1 pt-2 text-red-600 dark:border-gray-800 dark:text-red-400 disabled:opacity-40`}
-                            onClick={() => { close(); void handlePurgeAll(); }}><Trash2 />{t('清空回收站')}</button>
-                    </>}
-                </ToolbarPopover> : <div className="flex items-center gap-1">{secondaryActions.map(({ label, shortLabel, Icon, disabled, action }) =>
+                {!mobile && <div className="flex items-center gap-1">{secondaryActions.map(({ label, shortLabel, Icon, disabled, action }) =>
                     toolbarAction(label, <Icon />, action, busy || disabled, undefined, shortLabel))}</div>}
                 {toolbarAction('恢复选中', <RotateCcw />, () => void perform('restore', [...selected]), busy || !selected.size, undefined, '恢复')}
                 {toolbarAction('永久删除选中', <Trash2 />, () => void perform('purge', [...selected]), busy || !selected.size, 'danger', '永久删除')}
                 {!mobile && toolbarAction('清空回收站', <Trash2 />, () => void handlePurgeAll(), busy || loading || !count, 'danger', '清空回收站')}
             </>}
+            {mobile && <MobileOverflowMenu disabled={busy} items={archive ? [] : [
+                ...secondaryActions.map(({ label, Icon, disabled, action }) => ({ label, icon: <Icon />, onClick: action, disabled: busy || disabled })),
+                { label: '清空回收站', icon: <Trash2 />, tone: 'danger', disabled: busy || loading || !count, onClick: () => void handlePurgeAll() },
+            ]} />}
         </WorkspaceToolbar></WorkspaceChrome>
         <div ref={scrollRef} className="workspace-scroll-viewport min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
             <p className="mb-4 text-xs text-gray-500">{t(archive ? '浏览器旧资料仅供只读浏览与导出。请连接本地服务完成迁移后再管理历史。' : '不会自动清理，永久删除后释放空间')}</p>

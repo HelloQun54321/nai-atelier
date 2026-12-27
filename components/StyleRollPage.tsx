@@ -1276,7 +1276,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           )}
           <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={t('本轮将生成 {0} 张，点击后确认费用', [count])} tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>
           <div className="flex flex-none items-center max-md:hidden">
-          <ToolbarPopover label={t('设置')} title={t('设置')} icon={<Settings2 />} iconOnly iconTone="ghost" disabled={frozen || working} width={360} open={settingsOpen} onOpenChange={open => { setSettingsOpen(open); if (open) void loadQueueInterval(); else { setPrefsExpanded(false); setDiversityExpanded(false); setIntervalExpanded(false); setPruneExpanded(false); } }}>
+          <ToolbarPopover label={t('设置')} title={t(isMobile ? 'Roll 串设置' : '设置')} icon={<Settings2 />} iconOnly iconTone="ghost" disabled={frozen || working} width={360} open={settingsOpen} onOpenChange={open => { setSettingsOpen(open); if (open) void loadQueueInterval(); else { setPrefsExpanded(false); setDiversityExpanded(false); setIntervalExpanded(false); setPruneExpanded(false); } }}>
             {close => {
               const preferredMultiplier = roundRules.preferredMultiplier ?? 1;
               const prefParts: string[] = [];
@@ -1479,8 +1479,8 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           </ToolbarPopover>
           </div>
           {/* 手机顶栏只留画风记录、搜索、Roll 与更多；设置、多选与提取收进「更多」。 */}
-          <MobileOverflowMenu className="md:hidden" items={[
-            { label: '设置', icon: <Settings2 />, disabled: frozen || working, onClick: () => { setSettingsOpen(true); void loadQueueInterval(); } },
+          <MobileOverflowMenu items={[
+            { label: 'Roll 串设置', icon: <Settings2 />, disabled: frozen || working, onClick: () => { setSettingsOpen(true); void loadQueueInterval(); } },
             ...(!selecting ? [{ label: '批量选择候选', icon: <ListChecks />, disabled: frozen || !experiment || !visible.length, onClick: () => { setSelectedId(''); setSelecting(true); setSelectedIds(new Set()); } }] : []),
             { label: chainArtistSource ? `已选 ${chainArtistSource.chainIds.length} 串` : '从风格串提取', icon: <Layers />, disabled: frozen || working || libraryLoading, onClick: () => setChainTarget(experimentId) },
           ]} />

@@ -4,6 +4,7 @@ import type { useNovelaiUsage } from '../services/naiUsage';
 import type { NaiRuntimeConfig } from '../services/naiRuntime';
 import { GenerationCountControl, type GenerationCountControlProps } from './GenerationCountControl';
 import { MobileGenerationResources } from './MobileGenerationResources';
+import { MobileAssistantContext } from './MobileUI';
 import { PreviewFilmstrip, type PreviewFilmstripItem } from './PreviewFilmstrip';
 import { useAlertDialogEffect } from './ConfirmDialog';
 
@@ -27,6 +28,7 @@ export const MobileLabDock: React.FC<MobileLabDockProps> = ({
   historyItems, activeHistoryId, onOpenHistory, errorMsg, generation,
 }) => {
   useAlertDialogEffect(errorMsg || '', { title: '生成失败' });
+  const assistant = React.useContext(MobileAssistantContext);
 
   return (
     <div
@@ -39,7 +41,7 @@ export const MobileLabDock: React.FC<MobileLabDockProps> = ({
         <PreviewFilmstrip items={historyItems} activeId={activeHistoryId} onSelect={onOpenHistory} showSingle />
       )}
 
-      <div className="grid h-[3.25rem] grid-cols-[min(5.5rem,26vw)_minmax(0,1fr)_min(5.5rem,26vw)] items-center gap-2 px-2">
+      <div className="mobile-lab-actions grid h-[3.25rem] grid-cols-[min(5.5rem,26vw)_minmax(0,1fr)_min(5.5rem,26vw)] items-center gap-2 px-2">
         <MobileGenerationResources
           variant="dock"
           apiKey={apiKey}
@@ -49,6 +51,7 @@ export const MobileLabDock: React.FC<MobileLabDockProps> = ({
           runtime={runtime}
         />
         <GenerationCountControl {...generation} layout="dock" />
+        {assistant}
       </div>
     </div>
   );

@@ -262,7 +262,6 @@ describe('界面语言', () => {
     setLanguage(language as typeof LANGUAGES[number]['code']);
     expect(t('创作助手')).toBe(name);
     expect(t('打开创作助手')).toBe(open);
-    expect(t('创作助手（可拖动）')).toContain(name);
     expect(t('助手权限')).toBe(permissions);
     expect(t(sourceLabel('agent'))).toBe(name);
   });

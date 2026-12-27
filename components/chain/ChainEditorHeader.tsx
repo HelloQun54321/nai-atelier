@@ -6,7 +6,7 @@ import { GenerationMode, LabSectionLockKey, LabSectionLocks } from '../../types'
 import { ChainEditorModeHeader } from '../ChainEditorModeHeader';
 import { IconButton, ToolbarActionRow as ActionRow, ToolbarButton, useCommandBarRefraction } from '../DesignSystem';
 import type { PromptToolbarSlot } from '../PromptLibraryAccess';
-import { MobileBottomSheet } from '../MobileUI';
+import { MobileBottomSheet, MobileSettingsAction, MobileUpdateDot } from '../MobileUI';
 import { AnchoredToolbarPopover, FilterToggleButton, TOOLBAR_LABEL_CLASS, TOOLBAR_MENU_CLASS } from '../ToolbarPopover';
 import { ImagePreviewPortal } from '../ImagePreviewPortal';
 import {
@@ -593,9 +593,10 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                     aria-haspopup="dialog"
                     aria-expanded={actionsOpen}
                     onClick={() => { closeSaveActions(); closeImport(); closeCopy(); setActionsOpen(value => !value); }}
-                    className="mobile-touch"
+                    className="mobile-touch relative"
                 >
                     <MoreVertical className={`h-5 w-5 ${actionsOpen ? 'text-indigo-500 dark:text-indigo-400' : ''}`} />
+                    {isMobile && <MobileUpdateDot />}
                 </IconButton></div>}
             </div>
 
@@ -728,7 +729,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
             ? <ImagePreviewPortal><MobileBottomSheet open title={proofreadSummary.autoTriggered ? t('自动校对 · 这次改动的 Tag') : t('这次改动的 Tag')} onClose={closeProofreadSummary}>{renderProofreadSummary()}</MobileBottomSheet></ImagePreviewPortal>
             : <AnchoredToolbarPopover anchorRef={compact ? moreAnchorRef : proofreadAnchorRef} title={proofreadSummary.autoTriggered ? t('自动校对 · 这次改动的 Tag') : t('这次改动的 Tag')} width={380} allowMobile onClose={closeProofreadSummary}>{renderProofreadSummary()}</AnchoredToolbarPopover>)}
         {actionsOpen && (isMobile
-            ? <ImagePreviewPortal><MobileBottomSheet open title={t("更多操作")} onClose={closeActions}>{renderActions()}</MobileBottomSheet></ImagePreviewPortal>
+            ? <ImagePreviewPortal><MobileBottomSheet open title={t("更多操作")} onClose={closeActions}>{renderActions()}<MobileSettingsAction /></MobileBottomSheet></ImagePreviewPortal>
             : <AnchoredToolbarPopover anchorRef={moreAnchorRef} title={t("更多操作")} width={280} onClose={closeActions}>{renderActions()}</AnchoredToolbarPopover>)}
         </>
     );

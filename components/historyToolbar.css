@@ -37,3 +37,7 @@
 @media (max-width: 767px) {
   .history-icon-compact, .history-management-button { min-width: 44px; }
 }
+@media (max-width: 479px) {
+  .history-toolbar-shell .history-toolbar-status { gap: var(--toolbar-mobile-gap); }
+  .history-icon-compact, .history-management-button { width: 44px; }
+}

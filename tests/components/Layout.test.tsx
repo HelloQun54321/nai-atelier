@@ -3,11 +3,14 @@ import React from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Layout } from '../../components/Layout';
+import { MobileLabDock } from '../../components/MobileLabDock';
+import { ComicToolRail } from '../../components/comic/ComicToolRail';
 
 vi.mock('../../services/anlasBudget', () => ({ useAnlasBudget: () => ({}) }));
 vi.mock('../../services/naiUsage', () => ({ useNovelaiUsage: () => ({}) }));
 vi.mock('../../components/AnlasBalanceBar', () => ({ AnlasBalanceBar: () => null }));
 vi.mock('../../components/OpusUsageBar', () => ({ OpusUsageBar: () => null }));
+vi.mock('../../components/MobileGenerationResources', () => ({ MobileGenerationResources: () => null }));
 
 const createProps = (activeView = 'list') => ({
   children: <div>workspace</div>, onNavigate: vi.fn(), currentView: activeView, activeView,
@@ -18,20 +21,36 @@ const createProps = (activeView = 'list') => ({
 const renderLayout = (activeView = 'list') => render(<div className="agent-stage"><Layout {...createProps(activeView)} /></div>);
 const getSidebar = (container: HTMLElement) => container.querySelector('.app-sidebar') as HTMLElement;
 
-it('漫画页的桌面与手机入口同时变更身份，切页不自动打开助手', () => {
+it('漫画工具栏与编辑器生成栏就地打开对应助手，切页不自动打开或生成', () => {
+  vi.stubGlobal('innerWidth', 390);
   localStorage.setItem('nai_sidebar_collapsed', 'true');
   const props = createProps('comic');
-  const { rerender } = render(<Layout {...props} />);
+  const onGenerate = vi.fn();
+  const onSelectTool = vi.fn();
+  const comic = <Layout {...props} hideNav><ComicToolRail activeTool="select" onSelectTool={onSelectTool} /></Layout>;
+  const { rerender } = render(comic);
   expect(props.onOpenAgent).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: '漫画家助手' }).title).toBe('漫画家助手');
-  fireEvent.click(screen.getByRole('button', { name: '打开漫画家助手' }));
+  fireEvent.click(within(screen.getByRole('toolbar', { name: '漫画画布工具' })).getByRole('button', { name: '打开漫画家助手' }));
+  expect(onSelectTool).not.toHaveBeenCalled();
   expect(props.onOpenAgent).toHaveBeenCalledTimes(1);
-  rerender(<Layout {...props} currentView="playground" activeView="playground" />);
-  expect(screen.getByRole('button', { name: '创作助手' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: '打开创作助手' })).toBeTruthy();
-  rerender(<Layout {...props} />);
+  for (const view of ['playground', 'edit'] as const) {
+    rerender(<Layout {...props} currentView={view} activeView={view} hideNav>
+      <MobileLabDock apiKey="" budget={{ remaining: 0, loading: false }} runtime={null}
+        subscription={{ info: null, usage: undefined, loading: false, error: null, fetchedAt: 0, refresh: vi.fn(), refreshIfStale: vi.fn() }}
+        keyboardOffset={view === 'edit' ? 260 : 0} onOpenHistory={vi.fn()}
+        generation={{ count: 1, onCountChange: vi.fn(), onStop: vi.fn(), onGenerate, series: null }} />
+    </Layout>);
+    expect(screen.getByRole('button', { name: '创作助手' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '打开漫画家助手' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '打开创作助手' }));
+  }
+  expect(onGenerate).not.toHaveBeenCalled();
+  expect(props.onNavigate).not.toHaveBeenCalled();
+  expect(props.onOpenAgent).toHaveBeenCalledTimes(3);
+  rerender(comic);
   fireEvent.click(screen.getByRole('button', { name: '漫画家助手' }));
-  expect(props.onOpenAgent).toHaveBeenCalledTimes(2);
+  expect(props.onOpenAgent).toHaveBeenCalledTimes(4);
 });
 
 beforeEach(() => {
@@ -198,6 +217,10 @@ it('手机底栏仍是五个入口，资源面板两层进入本地素材与外�
   const { container } = render(<div className="agent-stage"><Layout {...props} /></div>);
   const mobileNav = container.querySelector('.app-mobile-nav') as HTMLElement;
   expect(within(mobileNav).getAllByRole('button')).toHaveLength(5);
+  expect(within(mobileNav).queryByRole('button', { name: '设置' })).toBeNull();
+  fireEvent.click(within(mobileNav).getByRole('button', { name: '打开创作助手' }));
+  expect(props.onOpenAgent).toHaveBeenCalledOnce();
+  expect(props.onNavigate).not.toHaveBeenCalled();
   fireEvent.click(within(mobileNav).getByRole('button', { name: '资源库' }));
   const resources = screen.getByRole('dialog', { name: '资源库菜单' });
   // 第一层：四个本地素材库 + 素材浏览入口 + 关闭，外部图源不再摊成格子。
@@ -281,13 +304,6 @@ it('Layout 更新时五个手机导航按钮保持节点身份、焦点及后续
   expect(document.activeElement).toBe(buttons[2]);
   fireEvent.click(buttons[2]);
   expect(props.onNavigate).toHaveBeenCalledWith('playground');
-});
-
-it('手机浮动助手的宽高命中区域均至少为 44px', () => {
-  renderLayout();
-  const trigger = screen.getByRole('button', { name: '打开创作助手' });
-  expect(trigger.classList.contains('h-11')).toBe(true);
-  expect(trigger.classList.contains('w-11')).toBe(true);
 });
 
 it('反复收展保留主工作区与菜单文字节点，折叠子菜单退出交互，宽度仍连续过渡', () => {

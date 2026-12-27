@@ -8,7 +8,7 @@ import { describeNaiRuntimeSyncProblem, isNaiRuntimeSyncUnhealthy, type NaiRunti
 import { naiKeyVault } from '../services/naiKeyVault';
 import { AnlasBalanceBar, compactPoints, officialAnlasBalance } from './AnlasBalanceBar';
 import { formatRelativeDuration, OpusUsageBar } from './OpusUsageBar';
-import { MobileBottomSheet } from './MobileUI';
+import { MobileBottomSheet, MobileSheetActionButton } from './MobileUI';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
 import { isTopmostModal } from './useModalA11y';
 
@@ -33,10 +33,6 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   const [open, setOpen] = useState(false);
   const [keyName, setKeyName] = useState<{ key: string; name: string } | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const settingsAfterBackRef = useRef<(() => void) | null>(null);
-  useEffect(() => () => {
-    if (settingsAfterBackRef.current) window.removeEventListener('popstate', settingsAfterBackRef.current);
-  }, []);
   useEffect(() => {
     if (!open || !apiKey) return;
     let active = true;
@@ -92,20 +88,6 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   const footerTone = warning ? 'text-amber-600 dark:text-amber-400'
     : usage?.isNegative ? 'text-red-600 dark:text-red-400'
       : usage && ringPercent <= 20 ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500 dark:text-gray-400';
-  const openSettings = () => {
-    const navigate = () => {
-      settingsAfterBackRef.current = null;
-      setOpen(false);
-      window.dispatchEvent(new CustomEvent('nai-open-global-settings', { detail: { section: 'novelai' } }));
-    };
-    // 先退掉资源面板的手机历史层，再打开设置，避免回退事件误关新面板。
-    if (String(window.history.state?.__naiMobileLayer || '').startsWith('sheet-')) {
-      if (settingsAfterBackRef.current) return;
-      settingsAfterBackRef.current = navigate;
-      window.addEventListener('popstate', navigate, { once: true });
-      window.history.back();
-    } else navigate();
-  };
   // 按次没有额度详情。底栏只标明计费方式，密钥选择仍在生成选项中。
   if (isPerUseChannel) return variant === 'dock' ? (
     <span className="inline-flex h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-1 text-sm font-semibold text-gray-600 dark:border-gray-700 dark:bg-gray-900/80 dark:text-gray-300">
@@ -115,7 +97,10 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   ) : null;
   const AccountIcon = budget.loading || loading ? LoaderCircle : Gem;
   const sheet = <ImagePreviewPortal>
-    <MobileBottomSheet open={open} allowWide={variant === 'dock'} title={t("账户资源")} onClose={() => setOpen(false)} footer={<button type="button" onClick={openSettings} className="mobile-touch w-full rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-4 text-sm font-semibold text-white">{t("账户设置")}</button>}>
+    <MobileBottomSheet open={open} allowWide={variant === 'dock'} title={t("账户资源")} onClose={() => setOpen(false)} footer={
+      <MobileSheetActionButton onAction={() => window.dispatchEvent(new CustomEvent('nai-open-global-settings', { detail: { section: 'novelai' } }))}
+        className="mobile-touch w-full rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-4 text-sm font-semibold text-white">{t("账户设置")}</MobileSheetActionButton>
+    }>
       <div ref={contentRef} className="mx-auto w-full max-w-sm">
         <p className="mb-3 text-sm font-semibold text-gray-800 dark:text-gray-100">{!apiKey ? t("未配置 Key") : keyName?.key === apiKey ? keyName.name : t("当前 Key")}</p>
         <div className="space-y-3">

@@ -30,7 +30,7 @@ import { externalImageAnalysis, externalImageDrafts, type ExternalImageTags } fr
 import { EmptyState, FilterPill, IconButton, MediaCardShell, PageSpinner, ToolbarButton, ToolbarSearch, WorkspaceChrome, WorkspaceToolbar } from './DesignSystem';
 import { ToolbarCountBadge } from './ToolbarCountBadge';
 import { DetailSidePanel, DetailImageStage, TagChipGroup } from './DetailPanel';
-import { useMobileHistoryLayer } from './MobileUI';
+import { MobileOverflowMenu, useMobileHistoryLayer } from './MobileUI';
 import { ExternalImageTools } from './ExternalImageTools';
 import { ImageTaggerPanel } from './ImageTaggerPanel';
 import { PromptLibraryCaptureButton } from './PromptLibraryAccess';
@@ -1062,6 +1062,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
         <WorkspaceChrome>
         <WorkspaceToolbar>
           <div className="flex min-w-0 flex-1 items-center gap-2 text-sm font-bold text-gray-700 dark:text-gray-200">{t("Pixiv 图库")}</div>
+          <MobileOverflowMenu />
         </WorkspaceToolbar>
         </WorkspaceChrome>
         <div className="workspace-scroll-viewport flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto p-6">
@@ -1192,6 +1193,7 @@ export const PixivGallery: React.FC<PixivGalleryProps> = ({ active, selectionFoc
         <ToolbarPopover label={t("账户")} title={t("Pixiv 账户")} icon={<CircleUserRound />} width={280}>
           {close => <button type="button" onClick={() => { close(); void handleDisconnect(); }} className={TOOLBAR_MENU_CLASS + ' !text-red-600 dark:!text-red-400'}><Unplug />{t("断开 Pixiv 连接")}</button>}
         </ToolbarPopover>
+        <MobileOverflowMenu />
         </div>
 
       {/* 移动端独立导航行（搜索与操作按钮保持首行，导航 Tab 单行横向滚动） */}

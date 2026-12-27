@@ -1051,7 +1051,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
     <div className="workspace-canvas flex min-h-0 flex-1 flex-col overflow-hidden bg-gray-50 dark:bg-gray-900">
       <div className="mx-auto flex min-h-0 w-full max-w-[1920px] flex-1 flex-col">
         <WorkspaceChrome>
-<WorkspaceToolbar>
+        <WorkspaceToolbar>
           {!isGuest && type === 'style' && <ToolbarButton aria-label={t(foldersExpanded ? '收起文件夹' : '展开文件夹')} title={[t(foldersExpanded ? '收起文件夹' : '展开文件夹'), activeFolderLabel].join(' · ')} aria-expanded={foldersExpanded} active={foldersExpanded || activeFolder !== '*'} disabled={folderStore.busy} onClick={toggleFolders} className="!px-2.5 md:!px-3"><Folder className="h-4 w-4" /><span className="hidden max-w-24 truncate md:inline">{activeFolderLabel}</span></ToolbarButton>}
           <div ref={filterHostRef} className="flex-none">
             <ToolbarPopover title={t("筛选与排序")} width={320} count={filterCount} active={filtersActive} open={showFilters} onOpenChange={setShowFilters}>
@@ -1068,7 +1068,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
             />
           )}
           <ToolbarSearch value={searchTerm} loading={isLoading && filteredChains.length > 0} trailing={!loadError && (!isLoading || filteredChains.length > 0) && <ToolbarCountBadge inline total={filteredChains.length} loaded={Math.min(visibleCount, filteredChains.length)} />} onChange={event => setSearchTerm(event.target.value)} placeholder={t("搜索{0}", [title])} containerClassName="min-w-0 flex-1 md:max-w-none!" />
-          {!isGuest && type === 'style' && onOpenRoll && <ToolbarButton aria-label={t('Roll 串')} title={t('Roll 串')} onClick={onOpenRoll} className="mobile-touch md:hidden !px-2.5"><Dice5 className="h-4 w-4" /></ToolbarButton>}
+          {!isGuest && type === 'style' && onOpenRoll && <ToolbarButton aria-label={t('Roll 串')} title={t('Roll 串')} onClick={onOpenRoll} className="mobile-browse-action mobile-touch md:hidden !px-2.5"><Dice5 className="h-4 w-4" /></ToolbarButton>}
           {!isGuest && type === 'style' && (selecting && onBulkDelete ? (
             <SelectionActionMenu
               selectedCount={selectedChains.length}
@@ -1116,12 +1116,11 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
               <ListChecks className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span>
             </ToolbarButton>
           ) : null)}
-          {!isGuest && <div className="flex flex-none items-center gap-1 md:gap-2">
+          {!isGuest && <div className="mobile-browse-action flex flex-none items-center gap-1 md:gap-2">
             {type === 'style' && <div className="flex max-md:hidden"><StyleCollectorControl onSaved={onRefresh} notify={notify} /></div>}
             <ToolbarButton tone={selecting || syncSelection.open ? 'neutral' : 'primary'} onClick={() => setIsModalOpen(true)} aria-label={t(createLabel)} title={t(createLabel)} className="mobile-touch !px-2.5 md:!px-3"><Plus className="h-4 w-4" /><span className="toolbar-responsive-label hidden xl:inline">{t(createLabel)}</span></ToolbarButton>
             <ToolbarOverflowMenu className="max-md:hidden" items={desktopOverflowItems} />
           </div>}
-          {/* 手机顶栏只留文件夹、搜索、筛选、新建；其余低频操作收进「更多」，不再挤出屏幕。 */}
           <MobileOverflowMenu items={[
             ...(!isGuest && type === 'style' && onBulkDelete && !selecting ? [{ label: '批量选择风格串', icon: <ListChecks />, onClick: beginSelection, disabled: syncSelection.busy }] : []),
             ...(!isGuest && type === 'style' ? [{ label: '查找相似', icon: <ScanSearch />, onClick: () => setSimilarityOpen(true) }] : []),
@@ -1129,7 +1128,7 @@ export const ChainList: React.FC<ChainListProps> = ({ chains, type, onCreate, on
             ...(!isGuest && type === 'style' ? [{ label: '批量导入', icon: <FolderDown />, onClick: () => setIsFolderImportOpen(true) }] : []),
             ...(canSyncChatu8 ? [{ label: '智绘姬同步', hint: syncHint(chatu8SyncSelection), icon: <Link2 />, onClick: () => toggleSyncTarget('st-chatu8'), disabled: chatu8SyncSelection.busy && !chatu8SyncSelection.open }] : []),
             ...(canSyncBaiBai ? [{ label: '柏宝绘同步', hint: syncHint(baiBaiSyncSelection), icon: <Link2 />, onClick: () => toggleSyncTarget('st-baibai'), disabled: baiBaiSyncSelection.busy && !baiBaiSyncSelection.open }] : []),
-          ]} className="md:hidden" />
+          ]} />
         </WorkspaceToolbar>
 
         </WorkspaceChrome>

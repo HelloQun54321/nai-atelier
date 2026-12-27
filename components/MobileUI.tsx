@@ -1,9 +1,43 @@
 import { t, useLanguage } from '../services/i18n';
 import React, { useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, X, MoreVertical } from 'lucide-react';
+import { ArrowLeft, X, MoreVertical, Settings } from 'lucide-react';
+import { useAppUpdateNotice } from '../services/appUpdateNotifier';
 import { useModalA11y } from './useModalA11y';
 import { ImageActivityContext } from './SmartImage';
+
+/** 全屏工作区使用自己的底栏，入口仍由 Layout 绑定当前草稿或漫画会话。 */
+export const MobileAssistantContext = React.createContext<React.ReactNode>(null);
+
+/** 接替当前面板的操作由面板本身在退栈时执行，避免按钮卸载导致跳转丢失。 */
+const SheetActionContext = React.createContext<((action: () => void, requiresUserGesture?: boolean) => void) | null>(null);
+
+export const MobileSheetActionButton = ({ onAction, requiresUserGesture, ...props }: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & {
+  onAction: () => void;
+  requiresUserGesture?: boolean;
+}) => {
+  const closeThen = useContext(SheetActionContext);
+  return <button type="button" {...props} onClick={() => closeThen ? closeThen(onAction, requiresUserGesture) : onAction()} />;
+};
+
+export const MobileUpdateDot = ({ position = 'right-1 top-1' }: { position?: string }) => {
+  const { hasUnreadUpdate } = useAppUpdateNotice();
+  return hasUnreadUpdate ? <span aria-hidden="true" className={`pointer-events-none absolute ${position} h-2 w-2 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-gray-900 md:hidden`} /> : null;
+};
+
+export const MobileSettingsAction = ({ separated = true }: { separated?: boolean }) => {
+  useLanguage();
+  const { hasUnreadUpdate, latestVersion } = useAppUpdateNotice();
+  return <div className={separated ? 'mt-2 border-t border-gray-200 pt-2 dark:border-gray-800' : undefined}>
+    <MobileSheetActionButton onAction={() => window.dispatchEvent(new CustomEvent('nai-open-global-settings', { detail: { section: 'home' } }))}
+      aria-label={hasUnreadUpdate ? t('全局设置（发现新版本 v{0}）', [latestVersion]) : undefined}
+      className="flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800">
+      <Settings aria-hidden="true" className="h-[18px] w-5" />
+      {t('全局设置')}
+      {hasUnreadUpdate && <span className="ml-auto h-2 w-2 rounded-full bg-indigo-500" aria-hidden="true" />}
+    </MobileSheetActionButton>
+  </div>;
+};
 
 export const MobileIconButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
@@ -36,18 +70,22 @@ export type ToolbarOverflowItem = {
 };
 
 /**
- * 手机顶栏的「更多」入口：顶栏只留搜索、主操作和它，其余低频操作收进底部弹层。
- * 全站统一使用竖三点（MoreVertical），并接入全局外观控件材质。
+ * 手机页面顶栏的「更多」。全局设置始终在页内操作之后，不混入卡片和目录的菜单。
  */
 export const MobileOverflowMenu: React.FC<{
-  items: ToolbarOverflowItem[];
-  label?: string;
-  className?: string;
-}> = ({ items, label = '更多操作', className = '' }) => {
+  items?: (ToolbarOverflowItem & { requiresUserGesture?: boolean })[];
+  disabled?: boolean;
+}> = ({ items = [], disabled }) => {
   useLanguage();
+  const label = t('更多操作');
   const [open, setOpen] = useState(false);
   const entries = items.filter(Boolean);
-  if (!entries.length) return null;
+  useEffect(() => {
+    if (!open) return;
+    const onResize = () => { if (window.innerWidth >= 768) setOpen(false); };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [open]);
   return (
     <>
       <button
@@ -56,25 +94,27 @@ export const MobileOverflowMenu: React.FC<{
         data-tone="neutral"
         data-active={open || undefined}
         type="button"
-        aria-label={t(label)}
-        title={t(label)}
+        aria-label={label}
+        title={label}
         aria-haspopup="dialog"
         aria-expanded={open}
+        disabled={disabled}
         onClick={() => setOpen(true)}
-        className={`mobile-touch inline-flex h-11 w-11 flex-none items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300 ${className}`}
+        className="mobile-touch relative inline-flex h-10 w-[44px] flex-none items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300 md:hidden"
       >
         <MoreVertical className="h-5 w-5" />
+        <MobileUpdateDot />
       </button>
       {/* 顶栏带玻璃滤镜会创建定位包含块，弹层必须挂到 body，否则会被困在 56px 高的顶栏里。 */}
       {typeof document === 'undefined' ? null : createPortal(
         <MobileBottomSheet open={open} title={label} onClose={() => setOpen(false)}>
           <div className="space-y-1">
             {entries.map(item => (
-              <button
+              <MobileSheetActionButton
                 key={item.label}
-                type="button"
                 disabled={item.disabled}
-                onClick={() => { setOpen(false); item.onClick(); }}
+                onAction={item.onClick}
+                requiresUserGesture={item.requiresUserGesture}
                 className={`flex min-h-12 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-medium transition-colors disabled:opacity-40 ${item.tone === 'danger' ? 'text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
               >
                 {item.icon && <span className="flex h-5 w-5 flex-none items-center justify-center [&>svg]:h-[18px] [&>svg]:w-[18px]">{item.icon}</span>}
@@ -82,9 +122,10 @@ export const MobileOverflowMenu: React.FC<{
                   <span className="block truncate">{t(item.label)}</span>
                   {item.hint && <span className="mt-0.5 block truncate text-xs font-normal text-gray-500 dark:text-gray-400">{t(item.hint)}</span>}
                 </span>
-              </button>
+              </MobileSheetActionButton>
             ))}
           </div>
+          <MobileSettingsAction separated={entries.length > 0} />
         </MobileBottomSheet>,
         document.body,
       )}
@@ -164,7 +205,21 @@ export const MobileBottomSheet: React.FC<{
   allowWide?: boolean;
 }> = ({ open, title, onClose, children, headerActions, footer, zIndex, allowWide = false }) => {
   useLanguage();
-  const requestClose = useMobileHistoryLayer(open, onClose, 'sheet');
+  const pendingAction = useRef<(() => void) | null>(null);
+  const requestClose = useMobileHistoryLayer(open, () => {
+    const action = pendingAction.current;
+    pendingAction.current = null;
+    onClose();
+    action?.();
+  }, 'sheet');
+  useEffect(() => { if (!open) pendingAction.current = null; }, [open]);
+  const closeThen = (action: () => void, requiresUserGesture = false) => {
+    if (pendingAction.current) return;
+    // 目录选择器等操作需要在本次点击内发起，等待返回事件会丢失浏览器授权。
+    pendingAction.current = requiresUserGesture ? () => undefined : action;
+    requestClose();
+    if (requiresUserGesture) action();
+  };
   const dragStart = useRef<number | null>(null);
   // P2-17：底部弹层焦点管理（移入 / Tab 圈禁 / 关闭后归还）。
   const dialogRef = useModalA11y<HTMLElement>(open);
@@ -192,8 +247,10 @@ export const MobileBottomSheet: React.FC<{
           {headerActions ? <div className="flex shrink-0 items-center gap-1">{headerActions}</div> : null}
           <MobileIconButton label={t("关闭")} onClick={requestClose} className="bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"><X className="h-5 w-5" /></MobileIconButton>
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-        {footer && <footer className="appearance-surface mobile-safe-bottom border-t border-gray-200 bg-white p-3 dark:border-gray-800 dark:bg-gray-900">{footer}</footer>}
+        <SheetActionContext.Provider value={closeThen}>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
+          {footer && <footer className="appearance-surface mobile-safe-bottom border-t border-gray-200 bg-white p-3 dark:border-gray-800 dark:bg-gray-900">{footer}</footer>}
+        </SheetActionContext.Provider>
       </section>
     </div>
   );

@@ -1678,9 +1678,9 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
              )}
            </ToolbarPopover>
          </div>
-         <ToolbarButton tone="primary" aria-label={t("新建自定义角色")} onClick={openCreateCharacter} className="mobile-touch !px-2.5 md:!px-3"><Plus /><span className="toolbar-responsive-label hidden md:inline">{t("新建角色")}</span></ToolbarButton>
+         <ToolbarButton tone="primary" aria-label={t("新建自定义角色")} onClick={openCreateCharacter} className="mobile-browse-action mobile-touch !px-2.5 md:!px-3"><Plus /><span className="toolbar-responsive-label hidden md:inline">{t("新建角色")}</span></ToolbarButton>
        {/* 手机顶栏只留搜索、筛选与新建；多选、抽卡与设置收进「更多」。 */}
-          <MobileOverflowMenu className="md:hidden" items={[
+          <MobileOverflowMenu items={[
             { label: selecting ? '退出多选' : '多选', icon: <ListChecks />, onClick: () => (selecting ? exitSelection() : beginSelection()), disabled: !selecting && !visibleCards.length },
             { label: gachaCards ? '再抽一批' : '随机抽卡', icon: <Dice5 />, onClick: () => void drawGacha(), disabled: !drawReady || isGachaLoading || drawAvailable <= 0 },
             { label: '封面生成设置', icon: <ImagePlus />, onClick: () => coverActions.openCoverSettings() },

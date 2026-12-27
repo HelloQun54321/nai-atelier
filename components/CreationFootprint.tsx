@@ -502,8 +502,8 @@ export const CreationFootprint: React.FC<CreationFootprintProps> = ({ active = t
             <ToolbarButton aria-label={t('打开历史')} title={t('打开历史')} onClick={() => onOpenHistory({ sort: 'newest' })} className="max-md:hidden !px-2.5">
               <Footprints /><span className="toolbar-responsive-label hidden xl:inline">{t('打开历史')}</span>
             </ToolbarButton>
-            <MobileOverflowMenu className="md:hidden" items={[
-              { label: '导出 CSV', icon: <Download />, disabled: !stats || eventsLoading || Boolean(eventsError), onClick: exportCsv },
+            <MobileOverflowMenu items={[
+              { label: '导出 CSV', icon: <Download />, requiresUserGesture: true, disabled: !stats || eventsLoading || Boolean(eventsError), onClick: exportCsv },
               { label: '打开历史', icon: <Footprints />, onClick: () => onOpenHistory({ sort: 'newest' }) },
             ]} />
           </div>

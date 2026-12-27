@@ -2,8 +2,9 @@
 import React, { useState } from 'react';
 import { cleanup, fireEvent, render, screen, act } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { useMobileHistoryLayer } from '../../components/MobileUI';
+import { MobileOverflowMenu, useMobileHistoryLayer } from '../../components/MobileUI';
 import { ImageActivityContext } from '../../components/SmartImage';
+import { markAppUpdateSeen, resetAppUpdateNoticeForTest, UPDATE_NOTICE_STORAGE_KEY } from '../../services/appUpdateNotifier';
 
 const Layer = ({ name, open, onClose }: { name: string; open: boolean; onClose: () => void }) => {
   const close = useMobileHistoryLayer(open, onClose, name);
@@ -19,6 +20,74 @@ beforeEach(() => {
   vi.spyOn(window.history, 'back').mockImplementation(() => {});
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState({}, ''); });
+
+it.each([true, false])('手机更多菜单退出自己的返回层后只打开一次全局设置，有本页操作 %s', async hasActions => {
+  const parent = { __naiMobileLayer: 'parent', __naiMobileLayers: ['parent'] };
+  window.history.replaceState(parent, '');
+  const local = vi.fn();
+  const open = vi.fn();
+  window.addEventListener('nai-open-global-settings', open);
+  try {
+    render(<MobileOverflowMenu items={hasActions ? [{ label: '画师库设置', onClick: local }] : []} />);
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    expect(Boolean(screen.queryByRole('button', { name: '画师库设置' }))).toBe(hasActions);
+    expect(window.history.state.__naiMobileLayer).toMatch(/^sheet-/);
+    const settings = screen.getByRole('button', { name: '全局设置' });
+    fireEvent.click(settings);
+    fireEvent.click(settings);
+    expect(window.history.back).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    returnTo(parent);
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(open).toHaveBeenCalledOnce();
+    expect(open.mock.calls[0][0].detail.section).toBe('home');
+    expect(local).not.toHaveBeenCalled();
+    expect(window.history.back).toHaveBeenCalledOnce();
+  } finally {
+    window.removeEventListener('nai-open-global-settings', open);
+  }
+});
+
+it('查看更新前后，手机全局设置的无障碍名称跟随未读版本变化', () => {
+  localStorage.setItem(UPDATE_NOTICE_STORAGE_KEY, JSON.stringify({ channel: 'source', latestVersion: '99.0.0' }));
+  resetAppUpdateNoticeForTest();
+  try {
+    render(<MobileOverflowMenu />);
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    expect(screen.getByRole('button', { name: '全局设置（发现新版本 v99.0.0）' })).toBeTruthy();
+    act(() => markAppUpdateSeen());
+    expect(screen.getByRole('button', { name: '全局设置' })).toBeTruthy();
+  } finally {
+    localStorage.removeItem(UPDATE_NOTICE_STORAGE_KEY);
+    act(() => resetAppUpdateNoticeForTest());
+  }
+});
+
+it('从更多切换到本页弹层时先退出菜单，直接按返回不会重复执行上次操作', () => {
+  const open = vi.fn();
+  render(<MobileOverflowMenu items={[{ label: '画布与版式设置', onClick: open }]} />);
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  fireEvent.click(screen.getByRole('button', { name: '画布与版式设置' }));
+  expect(open).not.toHaveBeenCalled();
+  returnTo({});
+  expect(open).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  returnTo({});
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('手机导出保留本次点击的文件选择权限，菜单退出后不再重复调用', () => {
+  const chooseDirectory = vi.fn();
+  render(<MobileOverflowMenu items={[{ label: '导出 CSV', requiresUserGesture: true, onClick: chooseDirectory }]} />);
+  fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+  fireEvent.click(screen.getByRole('button', { name: '导出 CSV' }));
+  expect(chooseDirectory).toHaveBeenCalledOnce();
+  returnTo({});
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(chooseDirectory).toHaveBeenCalledOnce();
+});
 
 it('关闭回调身份稳定，仍使用最新作品的关闭处理', () => {
   vi.mocked(window.matchMedia).mockReturnValue({ matches: false } as MediaQueryList);

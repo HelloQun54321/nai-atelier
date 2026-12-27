@@ -45,7 +45,7 @@ import { SmartImage } from './SmartImage';
 import { createCardImagePrefetchController, findLoadedDisplayUrl } from '../services/imagePreload';
 import { GalleryModelBadge } from './GalleryModelBadge';
 import { ShortestColumnMasonry, useMasonryColumnCount } from './ShortestColumnMasonry';
-import { useMobileHistoryLayer } from './MobileUI';
+import { MobileOverflowMenu, useMobileHistoryLayer } from './MobileUI';
 import { createUuid } from '../services/id';
 import { mobileGalleryClassName, mobileGalleryStyle, useMobileImageDisplayPreferences } from '../services/imageDisplayPreferences';
 import { useStaleGuard } from './useStaleGuard';
@@ -2043,6 +2043,7 @@ export const AitagGallery: React.FC<AitagGalleryProps> = ({ active, selectionFoc
           <ToolbarSearch value={q} trailing={hasLoadedRef.current && !isOfflineCache && <ToolbarCountBadge inline total={total} loaded={visibleItems.length} />} onChange={event => setQ(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) handleSearch(); }} aria-label={t('搜索 AITag 作品')} placeholder={t("作品、作者、标题或标签，回车检索")} containerClassName="min-w-0 flex-1 md:max-w-none!">
             <SearchFilterChips chips={activeChips} expanded={showFilters} onMore={() => handleFiltersOpenChange(true)} />
           </ToolbarSearch>
+        <MobileOverflowMenu />
       </WorkspaceToolbar>
       </WorkspaceChrome>
       <div className={`aitag-split relative grid min-h-0 flex-1 grid-cols-1 ${selectedWork ? 'lg:grid-cols-[minmax(0,1fr)_460px]' : ''}`}>

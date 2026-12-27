@@ -98,7 +98,7 @@ export function ReadingBookmarkButton<TState = Record<string, unknown>>({
   );
 
   return (
-    <div ref={anchor} className={`relative flex-none ${className}`}>
+    <div ref={anchor} className={`mobile-browse-action relative flex-none ${className}`}>
       <ToolbarButton
         active={open || manualCount > 0}
         disabled={disabled}
@@ -113,7 +113,7 @@ export function ReadingBookmarkButton<TState = Record<string, unknown>>({
         className="mobile-touch !px-2.5 md:!px-3"
       >
         {manualCount > 0 ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}
-        {badgeText && <span className="text-xs font-semibold tabular-nums">{badgeText}</span>}
+        {badgeText && <span className="hidden min-[480px]:inline text-xs font-semibold tabular-nums">{badgeText}</span>}
       </ToolbarButton>
 
       {open && (

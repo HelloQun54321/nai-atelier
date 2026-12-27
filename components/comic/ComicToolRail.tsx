@@ -16,6 +16,7 @@ import type { ComicDialogueMode, ComicPageDraft, ComicTool } from '../../service
 import type { ComicTemplateScope } from '../../services/comic/comicGeometry';
 import type { ComicCustomTemplate, ComicTemplateLibraryPrefs } from '../../services/comic/comicCustomTemplates';
 import { SegmentedControl, ToolbarDivider } from '../DesignSystem';
+import { MobileAssistantContext } from '../MobileUI';
 import { SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { AnchoredToolbarPopover } from '../ToolbarPopover';
 import {
@@ -85,8 +86,9 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
 }) => {
   const language = useLanguage();
   const isToolbar = placement === 'toolbar';
+  const assistant = React.useContext(MobileAssistantContext);
   const shortLabels = language === 'zh-CN' || language === 'zh-TW';
-  const toolButtonSizeClass = isToolbar ? 'h-8 w-8 rounded-lg' : 'h-10 w-10 rounded-xl max-[359px]:w-9';
+  const toolButtonSizeClass = isToolbar ? 'h-8 w-8 rounded-lg' : 'h-10 w-[40px] snap-start rounded-xl';
   // 桌面按纸张中线两边能容纳的宽度切换普通、紧凑和图标三档。
   const toolButtonExpandClass = !isToolbar
     ? '@[46rem]:w-auto @[46rem]:px-3'
@@ -131,10 +133,10 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
       aria-label={t('漫画画布工具')}
       className={isToolbar
         ? 'pointer-events-auto relative inline-flex min-w-0 max-w-full flex-none items-center whitespace-nowrap'
-        : 'appearance-panel pointer-events-auto relative inline-flex min-w-0 max-w-full flex-none items-center whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95'}
+        : 'appearance-panel pointer-events-auto relative inline-flex min-w-0 max-w-full max-[450px]:w-full flex-none items-center whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95'}
     >
       {/* 内层横向滚动区：手机窄屏与极窄桌面均可滑动，避免工具组挤压左右区 */}
-      <div className={`flex min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${isToolbar ? 'gap-1 @[16rem]:gap-1.5' : 'gap-0.5 min-[390px]:gap-1'}`}>
+      <div className={`flex min-w-0 items-center overflow-x-auto [scrollbar-width:none]! [&::-webkit-scrollbar]:hidden ${isToolbar ? 'gap-1 @[16rem]:gap-1.5' : 'comic-mobile-tools gap-[2px] min-[450px]:gap-1'}`}>
         {PRIMARY_TOOLS.map((item, index) => {
           const Icon = item.icon;
           const bubbleDisabled = dialogueMode === 'ai-bubble' && item.id === 'bubble';
@@ -160,7 +162,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                 <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
                 <span className={toolButtonLabelClass}>{t(item.shortLabel)}</span>
               </button>
-              {index === 0 && <ToolbarDivider className="hidden min-[360px]:block" />}
+              {index === 0 && <ToolbarDivider className="hidden min-[450px]:block" />}
               {index === 0 && draft && onApplyTemplate && (
                 <button
                   type="button"
@@ -178,7 +180,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                   <span className={toolButtonLabelClass}>{t('模板')}</span>
                 </button>
               )}
-              {index === 2 && <ToolbarDivider className="hidden min-[360px]:block" />}
+              {index === 2 && <ToolbarDivider className="hidden min-[450px]:block" />}
             </React.Fragment>
           );
         })}
@@ -200,10 +202,12 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
             className={`inline-flex h-10 min-w-10 gap-1 px-2 flex-none items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${inspectorOpen ? activeButtonClass : idleButtonClass}`}
           >
             <SlidersHorizontal className="h-4 w-4 flex-none" aria-hidden="true" />
-            <span className="text-xs font-semibold max-[374px]:hidden">{t('编辑')}</span>
+            <span className="text-xs font-semibold max-[450px]:hidden">{t('编辑')}</span>
           </button>
         </span>
       )}
+
+      {!isToolbar && assistant}
 
       {/* 分镜模板弹层：底栏向上弹出、顶栏向下弹出 */}
       {draft && onApplyTemplate && templatesOpen && (

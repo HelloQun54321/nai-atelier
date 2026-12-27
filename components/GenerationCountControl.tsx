@@ -335,12 +335,12 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       title={selectedKeyOption ? t("生成选项 · 使用密钥：{0}", [selectedKeyOption.name]) : t("生成选项")}
       aria-haspopup="dialog"
       aria-expanded={open}
-      className="appearance-reading-surface mobile-touch !h-11 !gap-1 !px-1 tabular-nums"
+      className="appearance-reading-surface mobile-touch !h-11 !gap-0.5 !px-0.5 tabular-nums md:!gap-1 md:!px-1"
       onClick={() => setOpen(value => !value)}
     >
-      {dockCount < 1000 && <Images aria-hidden="true" />}
-      <span className="truncate" title={t("{0} 张", [dockCount])}>×{dockCount}</span>
-      <ChevronDown aria-hidden="true" className={'!h-3.5 !w-3.5 transition-transform ' + (open ? ' rotate-180' : '')} />
+      {dockCount < 1000 && <Images aria-hidden="true" className="max-md:hidden" />}
+      <span className={'truncate' + (dockCount >= 1000 ? ' max-md:text-xs' : '')} title={t("{0} 张", [dockCount])}>×{dockCount}</span>
+      <ChevronDown aria-hidden="true" className={'!h-3.5 !w-3.5 transition-transform' + (dockCount >= 10 ? ' max-md:hidden' : '') + (open ? ' rotate-180' : '')} />
     </ToolbarButton>}
     {hasRightWing && <div className="generation-count-control__right-wing flex shrink-0 items-stretch gap-2 lg:absolute lg:inset-y-0 lg:left-full lg:ml-2.5">
       {hasMenuContent && <ToolbarButton

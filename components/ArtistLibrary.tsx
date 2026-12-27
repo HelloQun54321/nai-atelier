@@ -919,7 +919,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
                     </ToolbarPopover>
                 </div>
                 {/* 手机顶栏只留分组、筛选、搜索与「更多」；样张模型已收进筛选面板，抽选与画师库设置收进菜单。 */}
-                <MobileOverflowMenu className="md:hidden" items={[
+                <MobileOverflowMenu items={[
                     { label: gachaArtists ? '再选一批' : '随机选画师', icon: <Dice5 />, onClick: () => void drawGacha(), disabled: isGachaLoading || gachaPool.length <= 0 },
                     { label: '画师库设置', icon: <Settings2 />, onClick: () => setMobileSettingsOpen(true) },
                 ]} />

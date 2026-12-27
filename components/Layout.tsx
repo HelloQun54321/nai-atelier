@@ -34,7 +34,7 @@ import { OpusUsageBar } from './OpusUsageBar';
 import { DanbooruIcon, PixivIcon } from './PlatformIcons';
 import { InteractionPopover } from './InteractionPopover';
 import { ImagePreviewPortal } from './ImagePreviewPortal';
-import { useMobileHistoryLayer } from './MobileUI';
+import { MobileAssistantContext, useMobileHistoryLayer } from './MobileUI';
 import { isTopmostModal, useModalA11y } from './useModalA11y';
 import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { useAppUpdateNotice } from '../services/appUpdateNotifier';
@@ -48,14 +48,13 @@ const prefetchGlobalSettings = () => {
   void loadGlobalSettings().catch(() => { settingsPrefetched = false; });
 };
 
-const MobileNavButton: React.FC<{ label: string; active: boolean; icon: React.ElementType; badgeDot?: boolean; onClick: () => void }> = ({ label, active, icon: Icon, badgeDot = false, onClick }) => (
-  <button onClick={onClick} className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-1 ${active ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-500 dark:text-gray-500'}`}>
+const MobileNavButton: React.FC<{ label: string; active: boolean; icon: React.ElementType; ariaLabel?: string; onClick: () => void }> = ({ label, active, icon: Icon, ariaLabel, onClick }) => (
+  <button type="button" aria-label={ariaLabel} onClick={onClick} className={`relative flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-1 ${active ? 'text-indigo-600 dark:text-indigo-400' : 'text-gray-500 dark:text-gray-500'}`}>
     {active && <span className="absolute top-0 h-0.5 w-8 rounded-full bg-indigo-500" />}
     <span className="relative flex h-6 w-6 items-center justify-center">
       <Icon aria-hidden="true" className="h-[19px] w-[19px]" strokeWidth={1.8} />
-      {badgeDot && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-indigo-500 ring-2 ring-white dark:ring-gray-950" />}
     </span>
-    <span className="text-micro font-medium">{t(label)}</span>
+    <span className="max-w-full truncate text-micro font-medium">{label}</span>
   </button>
 );
 
@@ -122,7 +121,6 @@ const icons = {
   history: Clock3,
   footprint: Footprints,
   safe: ShieldCheck,
-  settings: Settings,
 };
 
 const SIDEBAR_COLLAPSED_WIDTH = 68;
@@ -133,9 +131,6 @@ const SIDEBAR_LEGACY_DEFAULT_WIDTH = 216;
 const SIDEBAR_MAX_WIDTH = 320;
 const SIDEBAR_COLLAPSE_SNAP = 112;
 const clampSidebarWidth = (value: number) => Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, value));
-type MobileAgentDock = { side: 'left' | 'right'; y: number };
-type StoredMobileAgentDock = MobileAgentDock & { version?: number };
-const MOBILE_AGENT_DOCK_VERSION = 2;
 const ARTIST_INTRO_SEEN = 'nai_comic_assistant_intro_seen';
 
 const ComicArtistIcon = ({ intro }: { intro: boolean }) => (
@@ -151,21 +146,6 @@ const ComicArtistIcon = ({ intro }: { intro: boolean }) => (
     )}
   </>
 );
-
-// 实验室页（hideNav）底部右侧常驻生成 FAB（bottom ~16px + 48px 高），
-// 上限 0.78 保证悬浮球即使拖到最底也不会压住生成按钮；普通页上限 0.86 让出底部导航。
-const clampMobileAgentY = (value: number, hideNav: boolean) => Math.min(hideNav ? 0.78 : 0.86, Math.max(0.1, value));
-const readMobileAgentDock = (): MobileAgentDock => {
-  try {
-    const stored = JSON.parse(localStorage.getItem('nai_mobile_agent_dock') || '{}') as Partial<StoredMobileAgentDock>;
-    if (stored.version === MOBILE_AGENT_DOCK_VERSION && (stored.side === 'left' || stored.side === 'right') && Number.isFinite(stored.y)) {
-      return { side: stored.side, y: Math.min(0.92, Math.max(0.1, Number(stored.y))) };
-    }
-  } catch {
-    // Ignore malformed local preferences and restore the default position.
-  }
-  return { side: 'left', y: 0.82 };
-};
 
 export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, currentView, activeView = currentView, isDark, themeMode, setThemeMode, appearancePreferences, setAppearancePreferences, safeMode, safeModeStartup, safeModeHideTitles, setSafeModeStartup, setSafeModeHideTitles, toggleSafeMode, toast, onToastPause, onToastResume, onToastDismiss, hideNav, notify, onOpenAgent, onPrefetchView, onPrefetchAgent }) => {
   useLanguage();
@@ -229,13 +209,8 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
     return clampSidebarWidth(Number.isFinite(stored) && stored > 0 && stored !== SIDEBAR_LEGACY_DEFAULT_WIDTH ? stored : SIDEBAR_DEFAULT_WIDTH);
   });
   const [isSidebarResizing, setIsSidebarResizing] = useState(false);
-  const [mobileAgentDock, setMobileAgentDock] = useState<MobileAgentDock>(readMobileAgentDock);
-  const [mobileAgentDrag, setMobileAgentDrag] = useState<{ left: number; y: number } | null>(null);
-  const mobileAgentDragRef = useRef<{ pointerId: number; target: HTMLButtonElement; startX: number; startY: number; offsetX: number; offsetY: number; width: number; height: number; moved: boolean } | null>(null);
   const sidebarResizeFrameRef = useRef<number | null>(null);
-  const mobileDragFrameRef = useRef<number | null>(null);
   const pendingSidebarRef = useRef<{ collapsed: boolean; width: number } | null>(null);
-  const pendingMobileDragRef = useRef<{ left: number; y: number } | null>(null);
   const workspaceRef = useRef<HTMLElement | null>(null);
   const externalItems = [
     { id: 'aitag', label: 'AITag', icon: icons.tag },
@@ -393,76 +368,13 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
     window.addEventListener('pointercancel', handleEnd);
   };
 
-  const startMobileAgentDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
-    if (event.pointerType === 'mouse' && event.button !== 0) return;
-    event.preventDefault();
-    const rect = event.currentTarget.getBoundingClientRect();
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Older mobile browsers can still use the window-level fallback below.
-    }
-    mobileAgentDragRef.current = {
-      pointerId: event.pointerId,
-      target: event.currentTarget,
-      startX: event.clientX,
-      startY: event.clientY,
-      offsetX: event.clientX - rect.left,
-      offsetY: event.clientY - rect.top,
-      width: rect.width,
-      height: rect.height,
-      moved: false,
-    };
-    setMobileAgentDrag({ left: rect.left, y: clampMobileAgentY((rect.top + rect.height / 2) / window.innerHeight, Boolean(hideNav)) });
-
-    const handleMove = (moveEvent: PointerEvent) => {
-      const drag = mobileAgentDragRef.current;
-      if (!drag || moveEvent.pointerId !== drag.pointerId) return;
-      if (!drag.moved && Math.hypot(moveEvent.clientX - drag.startX, moveEvent.clientY - drag.startY) < 5) return;
-      drag.moved = true;
-      moveEvent.preventDefault();
-      const left = Math.min(window.innerWidth - drag.width, Math.max(0, moveEvent.clientX - drag.offsetX));
-      const centerY = moveEvent.clientY - drag.offsetY + drag.height / 2;
-      pendingMobileDragRef.current = { left, y: clampMobileAgentY(centerY / window.innerHeight, Boolean(hideNav)) };
-      if (mobileDragFrameRef.current !== null) return;
-      mobileDragFrameRef.current = window.requestAnimationFrame(() => {
-        mobileDragFrameRef.current = null;
-        if (pendingMobileDragRef.current) setMobileAgentDrag(pendingMobileDragRef.current);
-      });
-    };
-    const finishDrag = (endEvent: PointerEvent, cancelled = false) => {
-      const drag = mobileAgentDragRef.current;
-      if (!drag || endEvent.pointerId !== drag.pointerId) return;
-      window.removeEventListener('pointermove', handleMove);
-      window.removeEventListener('pointerup', handleEnd);
-      window.removeEventListener('pointercancel', handleCancel);
-      try {
-        if (drag.target.hasPointerCapture(drag.pointerId)) drag.target.releasePointerCapture(drag.pointerId);
-      } catch {
-        // The browser may already have released capture after a cancelled gesture.
-      }
-      mobileAgentDragRef.current = null;
-      if (mobileDragFrameRef.current !== null) window.cancelAnimationFrame(mobileDragFrameRef.current);
-      mobileDragFrameRef.current = null;
-      pendingMobileDragRef.current = null;
-      if (drag.moved && !cancelled) {
-        const centerY = endEvent.clientY - drag.offsetY + drag.height / 2;
-        const next: MobileAgentDock = {
-          side: endEvent.clientX < window.innerWidth / 2 ? 'left' : 'right',
-          y: clampMobileAgentY(centerY / window.innerHeight, Boolean(hideNav)),
-        };
-        setMobileAgentDock(next);
-        localStorage.setItem('nai_mobile_agent_dock', JSON.stringify({ ...next, version: MOBILE_AGENT_DOCK_VERSION }));
-      }
-      setMobileAgentDrag(null);
-      if (!drag.moved && !cancelled) openAssistant();
-    };
-    const handleEnd = (endEvent: PointerEvent) => finishDrag(endEvent);
-    const handleCancel = (cancelEvent: PointerEvent) => finishDrag(cancelEvent, true);
-    window.addEventListener('pointermove', handleMove, { passive: false });
-    window.addEventListener('pointerup', handleEnd);
-    window.addEventListener('pointercancel', handleCancel);
-  };
+  const mobileAssistant = hideNav ? (
+    <button type="button" onClick={openAssistant} onFocus={onPrefetchAgent} onMouseEnter={onPrefetchAgent}
+      aria-label={isComic ? t('打开漫画家助手') : t('打开创作助手')} title={assistantLabel}
+      className="mobile-touch relative inline-flex h-[44px] w-[44px] flex-none items-center justify-center rounded-xl text-indigo-600 transition-colors hover:bg-indigo-50 active:bg-indigo-100 dark:text-indigo-300 dark:hover:bg-indigo-950/60 dark:active:bg-indigo-900/60 md:hidden">
+      {isComic ? <ComicArtistIcon intro={showArtistIntro} /> : <Sparkles className="h-5 w-5" aria-hidden="true" />}
+    </button>
+  ) : null;
 
   return (
     <div className="workspace-canvas relative flex h-[100dvh] bg-gray-50 font-sans text-gray-900 transition-colors duration-300 dark:bg-gray-900 dark:text-gray-100">
@@ -611,25 +523,12 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {topBar}
         <main ref={workspaceRef} className={`app-workspace workspace-container relative isolate flex min-w-0 flex-1 flex-col overflow-hidden bg-white transition-colors duration-300 dark:bg-gray-900 ${hideNav ? 'pb-0' : 'pb-[calc(4.25rem+env(safe-area-inset-bottom))]'} md:pb-0`}>
-        {children}</main>
+          <MobileAssistantContext.Provider value={mobileAssistant}>{children}</MobileAssistantContext.Provider>
+        </main>
       </div>
 
       {/* 提示置于 <main> 的 isolate 层叠上下文之外，确保压在 ImagePreviewPortal 弹窗（z-[1250]）之上，同时仍相对除去侧边栏的工作区居中。 */}
       {toast && <div role={toast.type === "error" ? "alert" : "status"} style={{ '--nai-toast-left': `${sidebarCollapsed ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth}px` } as React.CSSProperties} className={`app-workspace-toast pointer-events-none absolute inset-x-0 z-[2300] flex justify-center px-4 md:left-[var(--nai-toast-left)] ${activeView === 'comic' ? 'top-14 md:top-20' : 'top-4 md:top-12'}`}><div onMouseEnter={onToastPause} onMouseLeave={onToastResume} onFocus={onToastPause} onBlur={onToastResume} className={`pointer-events-auto flex max-w-full items-center justify-center gap-2.5 rounded-xl px-5 py-3 text-center shadow-xl ${toast.type === 'error' ? 'bg-red-500 text-white' : 'appearance-contrast bg-gray-800 text-white dark:bg-white dark:text-gray-900'}`}>{toast.type === 'error' ? <XCircle className="h-4 w-4 flex-none" /> : <CheckCircle2 className="h-4 w-4 flex-none" />}<span className="min-w-0 break-words text-sm font-medium">{t(toast.message)}</span>{toast.action && <button type="button" onClick={() => { const action = toast.action; onToastDismiss?.(); void action?.onClick(); }} className={`ml-1 inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${toast.type === 'error' ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-white/15 text-white hover:bg-white/25 dark:bg-gray-900/10 dark:text-gray-900 dark:hover:bg-gray-900/20'}`}>{t(toast.action.label)}</button>}</div></div>}
-
-      {!showResources && !showSettings && <button
-        type="button"
-        onPointerDown={startMobileAgentDrag}
-        onClick={event => { if (event.detail === 0) openAssistant(); }}
-        aria-label={isComic ? t('打开漫画家助手') : t('打开创作助手')}
-        title={isComic ? t('漫画家助手（可拖动）') : t('创作助手（可拖动）')}
-        style={mobileAgentDrag
-          ? { left: mobileAgentDrag.left, right: 'auto', top: `${clampMobileAgentY(mobileAgentDrag.y, Boolean(hideNav)) * 100}dvh` }
-          : { left: mobileAgentDock.side === 'left' ? 0 : 'auto', right: mobileAgentDock.side === 'right' ? 0 : 'auto', top: `${clampMobileAgentY(mobileAgentDock.y, Boolean(hideNav)) * 100}dvh` }}
-        className={`fixed z-[950] flex h-11 w-11 touch-none select-none items-center justify-center border border-indigo-300/70 bg-gradient-to-br from-indigo-500 to-violet-600 text-white shadow-md shadow-indigo-950/20 outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 focus-visible:ring-offset-2 dark:border-indigo-400/40 dark:from-indigo-600 dark:to-violet-700 md:hidden ${mobileAgentDrag ? 'cursor-grabbing rounded-xl transition-none' : `cursor-grab transition-all duration-200 hover:from-indigo-400 hover:to-violet-500 ${mobileAgentDock.side === 'left' ? 'rounded-r-xl border-l-0' : 'rounded-l-xl border-r-0'}`} -translate-y-1/2`}
-      >
-        {isComic ? <ComicArtistIcon intro={showArtistIntro && !mobileAgentDrag} /> : <Sparkles className="h-4 w-4" aria-hidden="true" />}
-      </button>}
 
       {!hideNav && <>
         {showResources && <div className="fixed inset-0 z-[950] bg-black/35 backdrop-blur-[2px] md:hidden" onClick={requestResourcesClose}><div ref={resourceMenuRef} role="dialog" aria-modal="true" aria-label={t("资源库菜单")} className="appearance-panel appearance-overlay absolute bottom-[calc(var(--mobile-bottom-inset)+0.5rem)] left-3 right-3 rounded-3xl border border-gray-200 bg-white p-3 shadow-2xl dark:border-gray-800 dark:bg-gray-900" onClick={event => event.stopPropagation()}><div className="mx-auto mb-2 h-1.5 w-12 rounded-full bg-gray-300 dark:bg-gray-600" /><div className="mb-2 flex items-center justify-between gap-2 px-2"><div className="flex min-w-0 items-center gap-1.5">{resourceLevel === 'external' && <button type="button" onClick={() => setResourceLevel('root')} className="appearance-group mobile-touch flex items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800" aria-label={t("返回资源库")}><ChevronLeft className="h-[18px] w-[18px]" /></button>}<span className="min-w-0 truncate text-sm font-bold">{t(resourceLevel === 'external' ? "素材浏览" : "资源库")}</span></div><button onClick={requestResourcesClose} className="appearance-group mobile-touch flex items-center justify-center rounded-full bg-gray-100 dark:bg-gray-800" aria-label={t("关闭资源库菜单")}><X className="h-[18px] w-[18px]" /></button></div><div className={`grid gap-2 ${resourceLevel === 'external' ? 'grid-cols-2' : 'grid-cols-3'}`}>{(resourceLevel === 'external' ? externalItems : [...resourceLibraryItems, externalBrowseItem]).map(item => { const ResourceIcon = item.icon; const external = item.id === 'external-browse'; const active = external ? Boolean(externalActiveItem) : activeView === item.id; return <button key={item.id} onClick={() => external ? setResourceLevel('external') : navigateMobile(item.id)} className={`flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl px-1 ${active ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'appearance-group bg-gray-50 text-gray-600 dark:bg-gray-800 dark:text-gray-300'}`}><span className="flex h-6 w-6 items-center justify-center"><ResourceIcon className="h-[18px] w-[18px]" strokeWidth={1.8} /></span><span className="max-w-full truncate text-meta font-medium leading-none">{t(item.label)}</span></button>; })}</div></div></div>}
@@ -638,7 +537,7 @@ export const Layout: React.FC<LayoutProps> = ({ children, topBar, onNavigate, cu
           <MobileNavButton label={t("资源库")} active={resourceActive || showResources} icon={icons.resources} onClick={() => { if (showResources) requestResourcesClose(); else setShowResources(true); }} />
           <MobileNavButton label={t("实验室")} active={activeView === 'playground' || activeView === 'comic'} icon={icons.lab} onClick={() => navigateMobile('playground')} />
           <MobileNavButton label={t("历史")} active={activeView === 'history' || activeView === 'footprint'} icon={icons.history} onClick={() => navigateMobile('history')} />
-          <MobileNavButton label={t("设置")} active={showSettings} icon={icons.settings} badgeDot={updateNotice.hasUnreadUpdate} onClick={() => { setSettingsSection('home'); setShowSettings(true); }} />
+          <MobileNavButton label={t("助手")} ariaLabel={t("打开创作助手")} active={false} icon={Sparkles} onClick={openAssistant} />
         </div>
       </>}
 

@@ -29,6 +29,8 @@ import {
 } from '../DesignSystem';
 import { SETTINGS_BTN_NEUTRAL, SETTINGS_BTN_PRIMARY } from '../SettingsUI';
 import { AnchoredToolbarPopover } from '../ToolbarPopover';
+import { MobileOverflowMenu } from '../MobileUI';
+import { useMobileLayout } from '../TouchActionMenu';
 import { ComicPageThumbVisual } from './ComicPageStrip';
 import { ComicCanvasAssistPopover } from './ComicSettingsPopover';
 
@@ -97,6 +99,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   onUpdateDraft,
 }) => {
   useLanguage();
+  const mobile = useMobileLayout();
   const [activePopover, setActivePopover] = useState<null | 'breadcrumb' | 'export' | 'assist'>(null);
   const togglePopover = (kind: 'breadcrumb' | 'export' | 'assist') =>
     setActivePopover(cur => (cur === kind ? null : kind));
@@ -211,7 +214,13 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
             <span className="hidden sm:max-md:inline @[64rem]:inline">{exporting ? t('导出中…') : t('导出')}</span>
           </ToolbarButton>
         </span>
-        {preferences && onUpdatePreferences && bookSpec && onLiveBookLayoutChange && (
+        {mobile ? (
+          <span ref={assistBtnRef} className="inline-flex flex-none">
+            <MobileOverflowMenu items={preferences && onUpdatePreferences && bookSpec && onLiveBookLayoutChange
+              ? [{ label: '画布与版式设置', icon: <Settings2 />, onClick: () => setActivePopover('assist') }]
+              : []} />
+          </span>
+        ) : preferences && onUpdatePreferences && bookSpec && onLiveBookLayoutChange && (
           <span ref={assistBtnRef} className="inline-flex flex-none">
             <IconButton
               tone="ghost"

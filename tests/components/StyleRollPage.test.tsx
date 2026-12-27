@@ -279,25 +279,17 @@ const details = () => {};
 
 type SeriesState = { series: { running: boolean; rounds: number; stopReason: string; lastError: string } };
 
-it('手机390px工具栏禁止横滑，主操作与更多可达并保持触控尺寸，设置通过Portal显示且预览不单独放大', async () => {
+it('手机从更多菜单分别访问 Roll 串设置与全局设置，切换到本页设置时保留当前权重', async () => {
   mocks.mobile = true; vi.stubGlobal('innerWidth', 390);
-  const { container } = await setup();
-  const header = container.querySelector<HTMLElement>('header')!;
-  expect(header).toBeTruthy();
-  const roll = screen.getByRole('button', { name: '再 Roll 一轮' });
-  expect(header.contains(roll)).toBe(true);
-  expect(roll.className).not.toContain('!h-7');
-  // 手机不再常驻英文 “Roll” 短标签；完整文案仅在 md+ 的隐藏跨度里保留无障碍名称。
-  expect([...roll.querySelectorAll('span')].some(span => span.textContent === 'Roll')).toBe(false);
-  const preview = screen.getByAltText('候选 1');
-  expect(preview.classList.contains('object-contain')).toBe(true);
-  expect(preview.className).not.toMatch(/(?:group-hover:|hover:)scale/);
-  // 手机端设置统一收进「更多操作」，避免顶栏右侧并排出现两个菜单图标。
+  await setup();
+  expect(screen.getByRole('button', { name: '再 Roll 一轮' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: '更多操作' })).getByRole('button', { name: '设置' }));
-  const menu = screen.getByRole('dialog', { name: '设置' });
-  expect(header.contains(menu)).toBe(false);
-  expect(menu.closest('[data-roll-page]')).toBeNull();
+  const actions = within(screen.getByRole('dialog', { name: '更多操作' }));
+  expect(actions.getByRole('button', { name: '全局设置' })).toBeTruthy();
+  fireEvent.click(actions.getByRole('button', { name: 'Roll 串设置' }));
+  await screen.findByRole('dialog', { name: 'Roll 串设置' });
+  expect(screen.queryByRole('dialog', { name: '更多操作' })).toBeNull();
+  expect(screen.queryByRole('dialog', { name: '全局设置' })).toBeNull();
   expect(screen.getByRole('spinbutton', { name: '最低权重' })).toHaveProperty('value', '0.7');
   expect(screen.getByRole('spinbutton', { name: '最高权重' })).toHaveProperty('value', '1.4');
 });
