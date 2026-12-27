@@ -114,9 +114,18 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
     (candidate: RollCandidate) => ratios[candidate.id] || (images.get(candidate.id)?.params.width ?? experiment.template.params.width) / (images.get(candidate.id)?.params.height ?? experiment.template.params.height),
     [ratios, images, experiment.template.params.width, experiment.template.params.height],
   );
+  const errorId = generationState?.error && !generationState?.running ? generationState.nextId : undefined;
+  const minimumHeight = useCallback((id: string) => {
+    if (id === errorId && !selecting) return pendingBatchCount > 1 ? 264 : 220;
+    if (id === generationState?.nextId && (generationState?.awaiting || generationState?.paused)) return 224;
+    return 192;
+  }, [errorId, selecting, pendingBatchCount, generationState?.nextId, generationState?.awaiting, generationState?.paused]);
   const estimateCandidateHeight = useCallback(
-    (candidate: RollCandidate, width: number) => width / ratio(candidate) + (frosted ? 2 : 80),
-    [ratio, frosted],
+    (candidate: RollCandidate, width: number) => {
+      const height = width / ratio(candidate);
+      return images.has(candidate.id) ? height + (frosted ? 2 : 80) : Math.max(minimumHeight(candidate.id), height) + 42;
+    },
+    [ratio, frosted, images, minimumHeight],
   );
 
   const renderCard = (candidate: RollCandidate) => {
@@ -136,7 +145,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
  data-gallery-work-id={candidate.id} data-safe-mode-work="true" data-generating={isActiveGenerating ? 'true' : undefined}
       aria-label={t(selecting ? '选择候选 {0}' : '查看候选 {0}', [index])} aria-checked={selecting ? selected : undefined} aria-pressed={selecting ? undefined : selected} aria-disabled={selecting ? busy : undefined}
       onClick={activate} onKeyDown={event => { if (event.target === event.currentTarget && ['Enter', ' '].includes(event.key)) { event.preventDefault(); activate(); } }}
-      className={`appearance-group mobile-gallery-item gallery-image-card gallery-card-visual group relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border bg-white shadow-sm text-left transition-[transform,opacity,background-color,border-color] duration-200 dark:bg-gray-850 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${isActiveGenerating ? 'roll-card-generating' : ''} ${selected ? '!border-indigo-500 ring-2 ring-indigo-500/25 shadow-md shadow-indigo-500/10' : 'border-gray-200/90 hover:border-indigo-400 hover:shadow-md dark:border-gray-800/80 dark:hover:border-indigo-500/50'} ${!selecting && selectionFocusEnabled && selectedId && !selected ? 'brightness-[.7]' : ''}`}>
+      className={`appearance-group mobile-gallery-item gallery-image-card ${item ? 'gallery-card-visual' : ''} group relative flex min-w-0 cursor-pointer flex-col overflow-hidden rounded-lg border bg-white shadow-sm text-left transition-[transform,opacity,background-color,border-color] duration-200 dark:bg-gray-850 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${isActiveGenerating ? 'roll-card-generating' : ''} ${selected ? '!border-indigo-500 ring-2 ring-indigo-500/25 shadow-md shadow-indigo-500/10' : 'border-gray-200/90 hover:border-indigo-400 hover:shadow-md dark:border-gray-800/80 dark:hover:border-indigo-500/50'} ${!selecting && selectionFocusEnabled && selectedId && !selected ? 'brightness-[.7]' : ''}`}>
 
       {isActiveGenerating && <span aria-hidden="true" className="roll-card-orbit-glow" />}
 
@@ -148,16 +157,10 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
         </div>
       </div>}
 
-      <div className="appearance-media mobile-gallery-frame relative w-full overflow-hidden border-b border-gray-100 bg-gray-50 dark:border-gray-800 dark:bg-gray-950" style={{ '--mobile-image-ratio': String(ratio(candidate)) } as React.CSSProperties}>
+      <div className="appearance-media mobile-gallery-frame relative w-full overflow-hidden border-b border-gray-100 bg-gray-50 dark:border-gray-800 dark:bg-gray-950" style={{ '--mobile-image-ratio': String(ratio(candidate)), '--roll-frame-min': item ? undefined : `${minimumHeight(candidate.id)}px`, minHeight: 'var(--roll-frame-min, 0px)' } as React.CSSProperties}>
         {item ? <SmartImage src={item.imageUrl} alt={t('候选 {0}', [index])} className="h-full w-full object-contain" onLoad={event => { const image = event.currentTarget; if (image.naturalWidth > 0 && image.naturalHeight > 0) updateRatio(candidate.id, image.naturalWidth, image.naturalHeight); }} />
-          : preview?.id === candidate.id ? <div className="relative h-full w-full">
-            <img src={preview.image} alt={t('生成预览')} className="h-full w-full object-contain" />
-            <span className="pointer-events-none absolute inset-x-0 bottom-2 mx-auto inline-flex w-fit items-center gap-1.5 rounded-full bg-black/55 px-2.5 py-0.5 text-micro text-white">
-              <span>{generationState?.status?.label || (generationState?.saving ? t('正在保存…') : t('生成中…'))}</span>
-              <LiveRollElapsed active={liveTimerActive} resetKey={liveTimerResetKey} fixedLabel={liveElapsedLabel} className="tabular-nums opacity-85" />
-            </span>
-          </div>
-            : <div className="flex h-full min-h-48 flex-col items-center justify-center gap-2 px-4 text-center">
+          : preview?.id === candidate.id ? <img src={preview.image} alt={t('生成预览')} className="absolute inset-0 h-full w-full object-contain" />
+            : <div className="flex h-full min-w-0 flex-col items-center justify-center gap-1.5 px-2 pb-3 pt-10 text-center">
               {selecting ? <span className="text-xs font-medium text-gray-500">{t('待生成')}</span> : !historyReady && !generationState?.running ? (historyLoading ? <InlineSpinner label={t('加载中…')} className="text-xs" /> : <div className="text-xs font-medium">{t('历史暂不可用')}</div>) : (() => {
                 const state = generationState, position = positions?.get(candidate.id);
                 const isNext = state?.nextId === candidate.id;
@@ -174,7 +177,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
                   const retryTone = error.tone === 'warning' ? 'bg-amber-500 hover:bg-amber-600 focus-visible:ring-amber-500' : 'bg-red-500 hover:bg-red-600 focus-visible:ring-red-500';
                   const retryLabel = canResumeBatch ? t('重试并继续（{0} 张）', [pendingBatchCount]) : t('重试');
                   return <>
-                    <p className={`line-clamp-3 max-w-full break-words text-xs font-medium ${error.tone === 'warning' ? 'text-amber-700 dark:text-amber-300' : 'text-red-600 dark:text-red-300'}`} title={error.message}>{error.message}</p>
+                    <p className={`line-clamp-3 max-w-full shrink-0 break-words text-xs font-medium ${error.tone === 'warning' ? 'text-amber-700 dark:text-amber-300' : 'text-red-600 dark:text-red-300'}`} title={error.message}>{error.message}</p>
                     {(canResumeBatch ? onGeneratePending : onGenerate) && (
                       <button type="button" disabled={busy} aria-label={retryLabel} title={retryLabel} onClick={fire(canResumeBatch ? onGeneratePending : () => onGenerate?.(candidate.id))} className={`mobile-touch inline-flex h-12 w-12 items-center justify-center rounded-full text-white shadow-md transition-[transform,opacity,background-color,border-color] hover:scale-105 active:scale-95 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${retryTone}`}>
                         <RotateCw className="h-5 w-5" />
@@ -280,7 +283,10 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
       </div>
 
       {/* 卡片底栏：按权重优先展示前 2 位主画师与剩余数量；出图完成后在正下方居左永久保留生成耗时。 */}
-      <div className="gallery-card-caption flex flex-col items-stretch justify-center px-3 py-2 gap-1 bg-white/95 dark:bg-gray-850/95 border-t border-gray-100 dark:border-gray-800">
+      {!item && preview?.id === candidate.id ? <div className="flex min-h-10 items-center justify-center gap-1.5 px-2 py-1 text-xs text-gray-700 dark:text-gray-200">
+        <span>{generationState?.status?.label || (generationState?.saving ? t('正在保存…') : t('生成中…'))}</span>
+        <LiveRollElapsed active={liveTimerActive} resetKey={liveTimerResetKey} fixedLabel={liveElapsedLabel} className="shrink-0 tabular-nums opacity-85" />
+      </div> : <div className={`${item ? 'gallery-card-caption' : 'min-h-10'} flex flex-col items-stretch justify-center px-3 py-2 gap-1 bg-white/95 dark:bg-gray-850/95 border-t border-gray-100 dark:border-gray-800`}>
         <div className="flex w-full flex-nowrap items-center gap-1 overflow-hidden min-w-0" title={candidate.tags.map(entry => `${entry.tag} (${entry.weight.toFixed(1)})`).join(', ')}>
           {candidate.tags
             .map((entry, originalIndex) => ({ entry, originalIndex }))
@@ -302,7 +308,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
             {durationLabel}
           </div>
         )}
-      </div>
+      </div>}
     </PressRevealSurface>;
   };
 

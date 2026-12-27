@@ -461,8 +461,9 @@ it('强制清空种子对 Roll 生效：配置窗口同步状态，生成按随�
 });
 it.each([['', '1.4'], ['1.5', '1.4'], ['0.7', '3.1'], ['0.75', '1.4']])('无效权重范围 %s～%s 不保存、不提交出图', async (min, max) => {
   await setup(); configure('最低权重', min); configure('最高权重', max);
-  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
-  expect(await screen.findByText(/请检查画师数量和权重范围/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '再 Roll 一轮' })).toHaveProperty('disabled', true);
+  fireEvent.click(screen.getByRole('button', { name: '设置' }));
+  expect(screen.getByText(/请检查画师数量和权重范围/)).toBeTruthy();
   expect(mocks.save).not.toHaveBeenCalled(); expect(mocks.generate).not.toHaveBeenCalled();
 });
 it('取消费用确认不创建新轮，也不执行已开启的上一轮清理', async () => {
@@ -527,8 +528,13 @@ it('保存轮次冲突不提交生图，保留现有图片和候选', async () =
 it('词库读取失败禁止抽取，重试后恢复；关闭连续生成不提交多张', async () => {
   mocks.dictionary.mockRejectedValueOnce(new Error('合成词库读取失败')); const view = await setup({ continuousGenerationEnabled: false });
   expect(await screen.findByText('合成词库读取失败')).toBeTruthy(); expect((screen.getByRole('button', { name: '再 Roll 一轮' }) as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: '重新加载' })); await waitFor(() => expect((screen.getByRole('button', { name: '再 Roll 一轮' }) as HTMLButtonElement).disabled).toBe(false));
-  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' })); await screen.findByText('连续生成已关闭，请开启后生成本轮'); expect(mocks.generate).not.toHaveBeenCalled(); view.unmount();
+  fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
+  const start = screen.getByRole('button', { name: '再 Roll 一轮' });
+  await waitFor(() => expect(start.title).toBe('连续生成已关闭，请开启后生成本轮'));
+  expect(start).toHaveProperty('disabled', true);
+  configure('本轮生成张数', '1');
+  expect(start).toHaveProperty('disabled', false);
+  expect(mocks.generate).not.toHaveBeenCalled(); view.unmount();
 });
 it('记录读取期间禁用发起，失败后弹窗报错不崩页', async () => {
   let reject!: (reason: Error) => void;
@@ -1106,13 +1112,13 @@ it('设置里直接提取抽样来源，不打开管理、不生成或保存参�
   const closeSettings = () => fireEvent.keyDown(window, { key: 'Escape' });
   const open = () => { openSettings(); fireEvent.click(chainButton()); };
   openSettings();
-  expect(within(chainButton()).getByText('画师库')).toBeTruthy();
+  expect(screen.getByText('画师库')).toBeTruthy();
   closeSettings();
   open(); expect(screen.getByRole('dialog', { name: '提取接线' })).toBeTruthy();
   expect(screen.queryByRole('dialog', { name: 'Roll 画师' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '确认提取接线' }));
   openSettings();
-  expect(within(chainButton()).getByText('已选 2 串')).toBeTruthy();
+  expect(screen.getByText('已选 2 串')).toBeTruthy();
   closeSettings();
   open(); expect(screen.getByRole('dialog', { name: '提取接线' }).getAttribute('data-source')).toContain('beta');
   view.rerender(<StyleRollPage {...view.props} active={false} />);
@@ -1530,4 +1536,41 @@ it('跨窗口未携带新名单时先重读，无法取得名单时不允许覆�
   expect(screen.getByRole('button', { name: '再 Roll 一轮' })).toHaveProperty('disabled', true);
   fireEvent.click(screen.getByRole('button', { name: '查看候选 1' }));
   expect(screen.getByRole('button', { name: '屏蔽画师 alpha' })).toHaveProperty('disabled', true);
+});
+
+it.each([false, true])('组合只有一组时按钮、设置、费用与实际提交一致，手机=%s', async mobile => {
+  mocks.mobile = mobile;
+  experiment.artists = experiment.artists.slice(0, 4);
+  experiment.rules.dedupeByArtists = true;
+  mocks.dictionary.mockResolvedValue(experiment.artists.map(({ tag: name }) => ({ name })));
+  mocks.cost = 7;
+  await setup();
+  const start = screen.getByRole('button', { name: '再 Roll 一轮' });
+  expect(start.textContent).toContain('×1');
+  fireEvent.click(screen.getByRole('button', { name: mobile ? 'Roll 串设置' : '设置' }));
+  expect(screen.getByText('可用 4 位')).toBeTruthy();
+  expect(screen.getByText('仅剩 1 组，本轮生成 1 张')).toBeTruthy();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  fireEvent.click(start);
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
+  expect(mocks.confirm.mock.calls[0][0].message).toContain('本轮生成 1 张，预计共消耗 7 Anlas');
+  expect(mocks.generate.mock.calls[0][1].tags).toHaveLength(4);
+  await waitFor(() => expect(start.title).toMatch(/没有新的组合/));
+  expect(start).toHaveProperty('disabled', true);
+});
+
+it('仅样张为空与收藏不足时展示精确原因且不会自动放宽范围', async () => {
+  experiment.sampledOnly = true;
+  mocks.sampled.mockResolvedValue(new Set());
+  await setup();
+  const start = screen.getByRole('button', { name: '再 Roll 一轮' });
+  expect(start.title).toBe('没有可用的画师样张');
+  fireEvent.click(screen.getByRole('button', { name: '设置' }));
+  fireEvent.click(screen.getByRole('button', { name: /偏好与画师范围/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '只从有样张的画师中抽取' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '只抽取收藏画师' }));
+  expect(start.title).toMatch(/可用收藏画师不足/);
+  expect(screen.getByText('可用 0 位')).toBeTruthy();
+  expect(start).toHaveProperty('disabled', true);
+  expect(mocks.generate).not.toHaveBeenCalled();
 });
