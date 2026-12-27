@@ -54,6 +54,8 @@ it('只按实验与历史里的候选 ID 归位图片：改提示词或 Seed 后
   expect([...rollCandidateImages(e, [first, duplicate]).values()]).toEqual([first]);
   expect(rollCandidateImages(e, [{ ...first, sourceChainId: 'other' }]).size).toBe(0);
   expect(rollCandidateImages(e, [{ ...first, modules: [] }]).size).toBe(0);
+  const legacy = { ...first, modules: first.modules!.map(module => ({ ...module, id: module.id.replace('style-roll:', 'roll-candidate:') })) };
+  expect([...rollCandidateImages(e, [legacy]).values()]).toEqual([legacy]);
 });
 it('读取全部候选历史时复用轻量索引分页，超过旧入口 200 张上限仍能完整恢复', async () => {
   const ids = Array.from({ length: 240 }, (_, index) => `image-${index}`); mocks.getBrowseOrder.mockResolvedValue({ ids });

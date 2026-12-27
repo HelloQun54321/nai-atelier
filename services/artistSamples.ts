@@ -3,17 +3,14 @@ import { ApiError, notifyLanAccessRequired, parseErrorResponse } from './api';
 import { t } from './i18n';
 import { getArtistDictionaryEntriesAt, getArtistDictionaryPage, type ArtistDictionaryEntry } from './tagDictionary';
 
+import { isArtistSampleSourceForPack, getArtistSampleCatalogImageIndices } from './artistSampleAvailability.mjs';
+export { isArtistSampleModelForPack, isArtistSampleSourceForPack, isArtistOwnSampleForPack, isArtistOwnSampleRemoved, getArtistSampleCatalogImageIndices, getAvailableArtistSampleCatalogTags } from './artistSampleAvailability.mjs';
+
 export type ArtistSamplePack = 'v45' | 'v5';
-export const isArtistSampleModelForPack = (pack: ArtistSamplePack, model = '') =>
-  pack === 'v45' ? /^nai-diffusion-4-5-/.test(model) && !model.endsWith('-inpainting') : /^nai-diffusion-5-full(?:-medium)?$/.test(model);
-export const isArtistSampleSourceForPack = (pack: ArtistSamplePack, source?: { model?: string } | null) =>
-  pack === 'v45' || source?.model === 'nai-diffusion-5-full';
 export type ArtistSampleRemoval = { source: 'own'; pack: ArtistSamplePack; tag: string; id: string }
   | { source: 'pack'; pack: ArtistSamplePack; tag: string; revision: string; index: number; imageCount: number };
 export interface ArtistSampleTemplate { prompt: string; negativePrompt: string; characterPrompt?: string; params: NAIParams }
 export interface ArtistOwnSample extends ArtistSampleTemplate { id: string; tag: string; pack: ArtistSamplePack; imageUrl: string; createdAt: number }
-export const isArtistOwnSampleForPack = (sample: ArtistOwnSample, pack: ArtistSamplePack = sample.pack) =>
-  sample.pack === pack && (pack === 'v45' || isArtistSampleModelForPack(pack, sample.params?.model));
 export interface ArtistSampleDownloadStatus {
   stage: 'missing' | 'downloading' | 'verifying' | 'paused' | 'error' | 'ready';
   receivedBytes: number;
@@ -368,9 +365,6 @@ export interface ArtistSampleControlResult {
 }
 
 export const normalizeArtistSampleTag = (tag: string) => tag.replace(/_/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
-export const isArtistOwnSampleRemoved = (sample: ArtistOwnSample, removedSamples: ArtistSampleRemoval[] = []) =>
-  removedSamples.some(item => item.source === 'own' && item.pack === sample.pack && item.id === sample.id);
-
 export function getAvailableArtistSampleIndices(pack: ArtistSamplePack, tag: string, revision: string, imageCount: number, removedSamples: ArtistSampleRemoval[] = []): number[] {
   const removed = new Set(removedSamples.filter(item => item.source === 'pack' && item.pack === pack && item.tag === tag && item.revision === revision)
     .map(item => item.source === 'pack' ? item.index : -1));
@@ -384,22 +378,6 @@ export function getArtistSampleCatalogImageIndex(catalog: ArtistSampleCatalog, t
   return getArtistSampleCatalogImageIndices(catalog, removedSamples).get(matches[0]);
 }
 
-export function getArtistSampleCatalogImageIndices(catalog: ArtistSampleCatalog, removedSamples: ArtistSampleRemoval[] = []): Map<string, number> {
-  const removals = new Map<string, { count: number; indices: Set<number> }>();
-  for (const item of removedSamples) if (item.source === 'pack' && item.pack === catalog.pack && item.revision === catalog.revision) {
-    const entry = removals.get(item.tag) || { count: 1, indices: new Set<number>() };
-    entry.count = Math.max(entry.count, item.imageCount); entry.indices.add(item.index); removals.set(item.tag, entry);
-  }
-  const available = new Map<string, number>();
-  for (const tag of catalog.tags) {
-    const removal = removals.get(tag); let index = 0;
-    while (removal?.indices.has(index)) index++;
-    if (!removal || index < removal.count) available.set(tag, index);
-  }
-  return available;
-}
-export const getAvailableArtistSampleCatalogTags = (catalog: ArtistSampleCatalog, removedSamples: ArtistSampleRemoval[] = []) =>
-  [...getArtistSampleCatalogImageIndices(catalog, removedSamples).keys()];
 let dictionaryPromise: Promise<ArtistDictionaryEntry[]> | undefined;
 /** 一次读取轻量目录，底层仍复用词库分片缓存；样张交集不受列表已加载页数限制。 */
 export const getArtistSampleDictionary = () => {

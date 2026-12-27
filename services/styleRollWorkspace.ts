@@ -1,6 +1,8 @@
 import type { LocalGenItem } from '../types';
 import type { RollCandidate, RollExperiment } from './styleRoll';
 import { currentRollRound } from './styleRollWorkflow';
+import { rollPendingCandidates } from './styleRollCore.mjs';
+export { rollPendingCandidates };
 
 export interface RollWorkspaceView { filter: string; roundId: string; query: string; sort: string }
 
@@ -37,19 +39,6 @@ export function rollWorkspaceCandidates(experiment: RollExperiment, images: Map<
     if (left || right) return left ? direction : -direction;
     return direction * (a.createdAt - b.createdAt || original.get(a.id)! - original.get(b.id)!);
   });
-}
-
-/** 展示按钮与实际提交使用同一范围，不把历史缺图冒充成本轮待生成。 */
-export function rollPendingCandidates(experiment: RollExperiment, images: Map<string, LocalGenItem>, ids?: readonly string[]) {
-  const round = currentRollRound(experiment);
-  const scope = ids ?? (round && !round.closedAt ? round.candidateIds : []);
-  const byId = new Map(experiment.candidates.map(candidate => [candidate.id, candidate]));
-  const pending: RollCandidate[] = [];
-  for (const id of new Set(scope)) {
-    const candidate = byId.get(id);
-    if (candidate && !candidate.archived && !images.has(id)) pending.push(candidate);
-  }
-  return pending;
 }
 
 /** 任务批次独立于抽取轮次。补图可以跨轮，失败或中断后只继续原提交中未完成的部分。 */

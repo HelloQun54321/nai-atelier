@@ -2,10 +2,11 @@ import type { CharacterParams, NAIParams, PromptChain, PromptSections } from '..
 import type { LabSectionLayout } from './labSections';
 import { createUuid } from './id';
 import { applyNaiModelSettings, DEFAULT_NAI_MODEL } from './naiModels';
+import type { GenerationJobDescriptorInput } from './naiService';
 import type { NaiRuntimeConfig } from './naiRuntime';
 import {
   DEFAULT_ROLL_CHARACTER_PROMPT, DEFAULT_ROLL_NEGATIVE, DEFAULT_ROLL_PROMPT, ROLL_MAX_ARTISTS,
-  drawRollCandidates, legacyRollArtistKey, normalizeRollArtistKey, prepareRollPool, rollGenerationParams, rollPrompt,
+  drawRollCandidates, formatRollStyle, rollCandidateModuleId, rollSourceId, legacyRollArtistKey, normalizeRollArtistKey, prepareRollPool, rollGenerationParams, rollPrompt,
   validTag, validWeight, validateRollChainArtistSource, validateRollPinnedArtists, validateRuleRanges, type RollPoolOptions,
 } from './styleRollCore.mjs';
 export { DEFAULT_ROLL_RULES, DEFAULT_NEW_ROLL_RULES, DEFAULT_ROLL_CHARACTER_PROMPT, DEFAULT_ROLL_NEGATIVE, DEFAULT_ROLL_PROMPT, formatRollStyle, getRollArtistRange, getRollPinnedArtists, resolveRollArtists, ROLL_MAX_ARTISTS, rollCandidateModuleId, rollGenerationParams, rollHasCharacters, rollPrompt, rollSignature, rollSourceId, rollTemplateSignature, validateRollChainArtistSource, validateRollPinnedArtists } from './styleRollCore.mjs';
@@ -180,6 +181,17 @@ export function mergeRollArtists(current: RollArtist[], incoming: RollArtist[]):
   const added = incoming.filter(artist => { const key = normalizeRollArtistKey(artist.tag); if (keys.has(key)) return false; keys.add(key); return true; });
   if (current.length + added.length > 1000) throw new Error('每个画风记录最多指定 1000 位画师');
   return [...current, ...added];
+}
+
+/** 画师仅替换全局画风，历史标记跟随候选 ID，补图时不借用其他候选的身份。 */
+export function rollGenerationInput(experiment: RollExperiment, candidate: RollCandidate, params = rollGenerationParams(experiment.template)): GenerationJobDescriptorInput {
+  const prompt = rollPrompt(experiment.template, candidate.tags);
+  return {
+    operation: 'text-to-image', prompt, negative: experiment.template.negativePrompt, params, approvedCost: 0,
+    history: { basePrompt: prompt, subjectPrompt: '',
+      modules: [{ id: rollCandidateModuleId(candidate.id), name: 'Roll 串', content: formatRollStyle(candidate.tags), isActive: false }],
+      sourceChainId: rollSourceId(experiment.id), sourceChainName: experiment.name, sourceChainType: 'style' },
+  };
 }
 
 export function validateRollTemplate(template: RollTemplate): void {

@@ -1,4 +1,6 @@
-import { compactRollExperiment, rollExperimentSummary, rollPrompt, rollRoundConditionKey, rollSourceId, rollCandidateModuleId, ROLL_EXPERIMENT_MAX_CHARS, validateRollBlocklist, validateRollExperiment, validateRollPreset, type RollExperiment, type RollPreset } from '../../services/styleRoll';
+import { compactRollExperiment, rollExperimentSummary, rollGenerationInput, rollGenerationParams, rollRoundConditionKey, rollSourceId, rollCandidateModuleId, ROLL_EXPERIMENT_MAX_CHARS, validateRollBlocklist, validateRollExperiment, validateRollPreset, type RollExperiment, type RollPreset } from '../../services/styleRoll';
+import { buildTextGenerationDescriptor } from '../../services/naiTextGeneration';
+import { resolveRuntimePayload } from '../../services/naiRuntime';
 import { error, json, type RouteContext } from './types';
 import { ensureHistoryRecycleSchema, newRollReferenceConflict, rollExperimentKeyPrefix } from './historyRecycleSchema';
 
@@ -6,10 +8,11 @@ const blocklistKey = (userId: string) => `style_roll_blocklist_v1:${userId}`;
 
 /** 复用私人 settings，无表结构变更；版本比较避免两端静默覆盖同一次实验。 */
 export async function handleStyleRollRoute({ path, method, request, db, currentUser }: RouteContext): Promise<Response | null> {
+  const prepareJob = path.match(/^\/api\/style-roll\/([a-zA-Z0-9_-]{1,100})\/prepare-generation$/);
   const presetCollection = path === '/api/style-roll/presets';
   const presetItem = path.match(/^\/api\/style-roll\/presets\/([^/]+)$/);
   const experimentItem = path.match(/^\/api\/style-roll\/([^/]+)$/);
-  if (path !== '/api/style-roll' && path !== '/api/style-roll/blocklist' && !presetCollection && !presetItem && !experimentItem) return null;
+  if (path !== '/api/style-roll' && path !== '/api/style-roll/blocklist' && !presetCollection && !presetItem && !experimentItem && !prepareJob) return null;
   if (currentUser.role === 'guest') return error('访客无法访问 Roll 串实验', 403);
 
   if (presetCollection || presetItem) {
@@ -77,6 +80,32 @@ export async function handleStyleRollRoute({ path, method, request, db, currentU
   }
 
   const prefix = rollExperimentKeyPrefix(currentUser.id);
+  // 这里只编译已保存的模板，不读取 Key、不保存、不发起生成。授权与费用复核留给本机队列。
+  if (prepareJob) {
+    if (method !== 'POST') return error('Method not allowed', 405);
+    const id = prepareJob[1];
+    const row = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(prefix + id).first<{ value: string }>();
+    if (!row) return error('Roll 记录不存在', 404);
+    try {
+      const experiment: unknown = JSON.parse(row.value);
+      validateRollExperiment(experiment);
+      const input = await request.json() as { revision: number; candidateId?: string; quoteOnly?: boolean; runtime?: unknown };
+      if (experiment.archived || input.revision !== experiment.revision) return error('记录已更新，请重新确认后继续', 409);
+      const runtime = resolveRuntimePayload(input.runtime);
+      if (!runtime || !runtime.models.includes(experiment.template.params.model || '')) return error('当前模型或生成规则不可用', 400);
+      if (input.quoteOnly === true) {
+        // 画师词不参与计费。预估只返回计费参数，不构造或保存临时候选。
+        const { payload } = buildTextGenerationDescriptor({
+          operation: 'text-to-image', prompt: experiment.template.prompt, negative: experiment.template.negativePrompt,
+          params: rollGenerationParams(experiment.template), history: {}, approvedCost: 0,
+        }, runtime);
+        return json({ payload });
+      }
+      const candidate = experiment.candidates.find(item => item.id === input.candidateId && !item.archived);
+      if (!candidate) return error('找不到指定的 Roll 候选', 404);
+      return json({ descriptor: buildTextGenerationDescriptor(rollGenerationInput(experiment, candidate), runtime) });
+    } catch (cause) { return error(cause instanceof Error ? cause.message : 'Roll 生成参数无效', 400); }
+  }
   // 记录删除与候选一致：二次确认后彻底移除，不再保留可恢复的回收站。
   if (experimentItem && method === 'DELETE') {
     const id = experimentItem[1], revisionText = new URL(request.url).searchParams.get('revision');
@@ -126,7 +155,7 @@ export async function handleStyleRollRoute({ path, method, request, db, currentU
       const itemId = query.get('itemId');
       const select = <T extends { id: string },>(items: T[]) => itemId ? { items: items.filter(item => item.id === itemId), total: items.some(item => item.id === itemId) ? 1 : 0, offset: 0, limit: 1, nextOffset: null } : page(items);
       if (section === 'rounds') return json({ kind: 'rounds', experiment: summary, ...select(experiment.rounds) });
-      return json({ kind: 'candidates', experiment: summary, ...select(experiment.candidates.map(candidate => ({ ...candidate, expectedHistory: { sourceChainId: rollSourceId(experiment.id), moduleId: rollCandidateModuleId(candidate.id), prompt: rollPrompt(experiment.template, candidate.tags), seed: experiment.template.params.seed } }))) });
+      return json({ kind: 'candidates', experiment: summary, ...select(experiment.candidates.map(candidate => ({ ...candidate, expectedHistory: { sourceChainId: rollSourceId(experiment.id), moduleId: rollCandidateModuleId(candidate.id) } }))) });
     } catch { return error('Roll 串资料读取失败，请保留资料并检查备份', 500); }
   }
   if (method === 'GET') {

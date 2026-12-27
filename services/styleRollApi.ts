@@ -1,7 +1,9 @@
 import type { LocalGenItem } from '../types';
 import { api } from './api';
 import { localHistory } from './localHistory';
-import { rollCandidateModuleId, rollSourceId, validateRollBlocklist, validateRollExperiment, validateRollExperimentSummary, validateRollPreset, type RollExperiment, type RollExperimentSummary, type RollPreset } from './styleRoll';
+import { rollSourceId, validateRollBlocklist, validateRollExperiment, validateRollExperimentSummary, validateRollPreset, type RollExperiment, type RollExperimentSummary, type RollPreset } from './styleRoll';
+
+export { rollCandidateImages } from './styleRollCore.mjs';
 
 export async function loadRollPresets(): Promise<RollPreset[]> {
   const result = await api.get('/style-roll/presets', { cache: 'no-store' });
@@ -83,18 +85,4 @@ export async function loadRollHistory(experimentId: string): Promise<LocalGenIte
   const result: LocalGenItem[] = [];
   for (let page = 0; page * 100 < order.ids.length; page++) result.push(...(await localHistory.getPage(page, 100, { orderIds: order.ids }, false)).items);
   return result;
-}
-
-export function rollCandidateImages(experiment: RollExperiment, history: LocalGenItem[]): Map<string, LocalGenItem> {
-  const images = new Map<string, LocalGenItem>();
-  const byModule = new Map(experiment.candidates.map(candidate => [rollCandidateModuleId(candidate.id), candidate]));
-  for (const item of [...history].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))) {
-    if (item.sourceChainId !== rollSourceId(experiment.id) || item.edit) continue;
-    const candidate = item.modules?.map(module => byModule.get(module.id)).find(Boolean);
-    if (!candidate || images.has(candidate.id)) continue;
-    // 候选与图片由历史记录 modules 里的候选 ID 唯一关联（uuid），这就是最强归属依据：
-    // 旧记录没有模板指纹，改过提示词也不能靠 prompt 比对把旧图丢掉；configKey 仅作来源信息保留。
-    images.set(candidate.id, item);
-  }
-  return images;
 }

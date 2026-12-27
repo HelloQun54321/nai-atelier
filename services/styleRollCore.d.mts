@@ -1,4 +1,4 @@
-import type { NAIParams } from '../types';
+import type { LocalGenItem, NAIParams } from '../types';
 import type { RollArtist, RollCandidate, RollChainArtistSource, RollExperiment, RollRules, RollTag, RollTemplate } from './styleRoll';
 
 export const ROLL_MAX_ARTISTS: 64;
@@ -39,3 +39,5 @@ export interface PreparedRollPool { summary: RollPoolSummary }
 export function prepareRollPool(experiment: RollExperiment, library?: string[] | Map<string, string>, options?: RollPoolOptions): PreparedRollPool;
 export function drawRollCandidates(pool: PreparedRollPool, count: number, createId: () => string, random?: () => number): RollCandidate[];
 export function appendRollRound(experiment: RollExperiment, candidates: RollCandidate[], sampledOnly: boolean, createId: () => string): RollExperiment;
+export function rollCandidateImages(experiment: RollExperiment, history: LocalGenItem[]): Map<string, LocalGenItem>;
+export function rollPendingCandidates(experiment: RollExperiment, images: ReadonlyMap<string, LocalGenItem>, ids?: readonly string[]): RollCandidate[];

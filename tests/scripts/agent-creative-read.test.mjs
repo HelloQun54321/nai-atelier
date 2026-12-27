@@ -22,17 +22,17 @@ test('Roll 省略 ID 只列持久记录，不导航；模板正文按 JSON 游�
   assert.deepEqual(JSON.parse(chunks.join('')), template);
 });
 
-test('Roll 候选关联复用 Worker 提供的精确条件，跨历史分页且不把编辑/错seed当成功', async () => {
+test('Roll 跨页认最早的同来源原图，改词或换 Seed 后仍能匹配，排除编辑图和别的记录', async () => {
   const ids = Array.from({ length: 103 }, (_, index) => `history-${index}`), expectedHistory = { sourceChainId: 'style-roll:one', moduleId: 'style-roll:candidate', prompt: '1.2::artist:test::', seed: 42 };
   let pages = 0;
   const read = createAgentCreativeRead({ requestJson: async (path, options) => {
     if (path.startsWith('/api/style-roll?')) return { kind: 'candidates', experiment: { id: 'one', template: {} }, items: [{ id: 'candidate', expectedHistory }], nextOffset: null };
     if (path.startsWith('/api/local-history/browse?')) return { ids };
     assert.equal(path, '/api/local-history/browse-page'); pages++;
-    return { items: options.body.ids.map(id => ({ id, imageUrl: `/images/${id}`, prompt: expectedHistory.prompt, sourceChainId: expectedHistory.sourceChainId, modules: [{ id: expectedHistory.moduleId }], params: { seed: id === 'history-102' ? 42 : 43 }, ...(id === 'history-0' ? { edit: { operation: 'inpaint' }, params: { seed: 42 } } : {}) })) };
+    return { items: options.body.ids.map(id => ({ id, imageUrl: `/images/${id}`, createdAt: Number(id.slice(8)), prompt: '历史旧词', sourceChainId: id === 'history-0' || Number(id.slice(8)) >= 100 ? expectedHistory.sourceChainId : 'style-roll:other', modules: [{ id: expectedHistory.moduleId }], params: { seed: 43 }, ...(id === 'history-0' ? { edit: { operation: 'inpaint' }, params: { seed: 42 } } : {}) })) };
   } });
   const result = await read.getRollState({ experimentId: 'one' });
-  assert.equal(pages, 2); assert.equal(result.items[0].hasImage, true); assert.equal(result.items[0].history.id, 'history-102');
+  assert.equal(pages, 2); assert.equal(result.items[0].hasImage, true); assert.equal(result.items[0].history.id, 'history-100');
   assert.equal(result.items[0].expectedHistory, undefined);
 });
 

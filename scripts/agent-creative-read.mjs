@@ -1,3 +1,26 @@
+import { rollCandidateImages, rollSourceId } from '../services/styleRollCore.mjs';
+
+/** 只在完整读到原图列表后才判断缺图。分页中途丢记录或读取异常不能触发付费补图。 */
+export async function readRollCandidateImages(requestJson, experiment) {
+  if (!experiment.id || !Array.isArray(experiment.candidates)) throw new Error('Roll 候选历史条件缺失');
+  const source = rollSourceId(experiment.id);
+  const order = await requestJson(`/api/local-history/browse?${new URLSearchParams({ source, sort: 'oldest' })}`);
+  if (!Array.isArray(order?.ids)) throw new Error('Roll 历史读取回执无效');
+  const history = [];
+  for (let offset = 0; offset < order.ids.length; offset += 100) {
+    const ids = order.ids.slice(offset, offset + 100);
+    const page = await requestJson('/api/local-history/browse-page', { method: 'POST', body: { ids } });
+    if (!Array.isArray(page?.items)) throw new Error('Roll 历史读取回执无效');
+    const byId = new Map(page.items.map(item => [item.id, item]));
+    for (const id of ids) {
+      const item = byId.get(id);
+      if (!item) throw new Error('Roll 历史已变化，请刷新后重试');
+      history.push(item);
+    }
+  }
+  return rollCandidateImages(experiment, history);
+}
+
 const pageNumber = (value, fallback, maximum) => {
   const number = value === undefined ? fallback : Number(value);
   if (!Number.isSafeInteger(number) || number < 0 || number > maximum) throw new Error('读取分页无效');
@@ -36,25 +59,11 @@ export const createAgentCreativeRead = ({ requestJson }) => ({
       return readField(value, args);
     }
     if (result.kind === 'candidates' && result.items.length) {
-      const source = result.items[0].expectedHistory?.sourceChainId;
-      if (!source) throw new Error('Roll 候选历史条件缺失');
-      const order = await requestJson(`/api/local-history/browse?${new URLSearchParams({ source, sort: 'oldest' })}`);
-      if (!Array.isArray(order.ids)) throw new Error('Roll 历史读取回执无效');
-      const matched = new Map();
-      for (let offset = 0; offset < order.ids.length; offset += 100) {
-        const page = await requestJson('/api/local-history/browse-page', { method: 'POST', body: { ids: order.ids.slice(offset, offset + 100) } });
-        if (!Array.isArray(page.items)) throw new Error('Roll 历史读取回执无效');
-        const byId = new Map(page.items.map(item => [item.id, item]));
-        for (const id of order.ids.slice(offset, offset + 100)) {
-          const item = byId.get(id);
-          if (!item || item.edit) continue;
-          for (const candidate of result.items) {
-            const expected = candidate.expectedHistory;
-            if (!matched.has(candidate.id) && item.sourceChainId === expected.sourceChainId && item.prompt === expected.prompt && item.params?.seed === expected.seed && item.modules?.some(module => module.id === expected.moduleId)) matched.set(candidate.id, { id: item.id, imageUrl: item.imageUrl, createdAt: item.createdAt });
-          }
-        }
-      }
-      result.items = result.items.map(({ expectedHistory, ...candidate }) => ({ ...candidate, hasImage: matched.has(candidate.id), history: matched.get(candidate.id) || null }));
+      const matched = await readRollCandidateImages(requestJson, { id: result.experiment?.id || args.experimentId, candidates: result.items });
+      result.items = result.items.map(({ expectedHistory, ...candidate }) => {
+        const image = matched.get(candidate.id);
+        return { ...candidate, hasImage: Boolean(image), history: image ? { id: image.id, imageUrl: image.imageUrl, createdAt: image.createdAt } : null };
+      });
     }
     if (result.experiment) {
       const { template, ...summary } = result.experiment;

@@ -407,3 +407,32 @@ export function appendRollRound(experiment, added, sampledOnly, createId) {
     ...(experiment.recentArtistCounts ? { recentArtistCounts: [countArtists(added), ...experiment.recentArtistCounts.slice(0, 1)] } : {}),
   };
 }
+
+/** 页面和助手按原图的候选标记归位。旧助手标记只读，改模板或 Seed 不影响已出图候选。 */
+export function rollCandidateImages(experiment, history) {
+  const images = new Map();
+  const byModule = new Map();
+  for (const candidate of experiment.candidates) {
+    byModule.set(rollCandidateModuleId(candidate.id), candidate.id);
+    byModule.set(`roll-candidate:${candidate.id}`, candidate.id);
+  }
+  for (const item of [...history].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))) {
+    if (item.sourceChainId !== rollSourceId(experiment.id) || item.edit) continue;
+    const id = item.modules?.map(module => byModule.get(module.id)).find(Boolean);
+    if (id && !images.has(id)) images.set(id, item);
+  }
+  return images;
+}
+
+/** 展示按钮与实际提交使用同一范围，不把历史缺图冒充成本轮待生成。 */
+export function rollPendingCandidates(experiment, images, ids) {
+  const round = experiment.rounds.at(-1);
+  const scope = ids ?? (round && !round.closedAt ? round.candidateIds : []);
+  const byId = new Map(experiment.candidates.map(candidate => [candidate.id, candidate]));
+  const pending = [];
+  for (const id of new Set(scope)) {
+    const candidate = byId.get(id);
+    if (candidate && !candidate.archived && !images.has(id)) pending.push(candidate);
+  }
+  return pending;
+}

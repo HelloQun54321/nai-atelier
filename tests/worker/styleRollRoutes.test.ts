@@ -4,7 +4,9 @@ import { handleStyleRollRoute } from '../../worker/routes/styleRollRoutes';
 import { INIT_SQL, type D1Database, type RouteContext } from '../../worker/routes/types';
 import { candidateFixture, rollFixture } from '../fixtures/styleRoll';
 import { beginRollRound } from '../../services/styleRollWorkflow';
-import { ROLL_MAX_ARTISTS, rollRoundSourceChainIds, type RollPreset } from '../../services/styleRoll';
+import { DEFAULT_NAI_RUNTIME } from '../../services/naiRuntime';
+import { buildTextGenerationDescriptor } from '../../services/naiTextGeneration';
+import { ROLL_MAX_ARTISTS, rollGenerationInput, rollRoundSourceChainIds, type RollPreset } from '../../services/styleRoll';
 
 const databases: DatabaseSync[] = [];
 afterEach(() => { databases.splice(0).forEach(db => db.close()); });
@@ -272,7 +274,7 @@ it('助手直接读取分页记录、轮次和候选精确历史条件，原接�
   expect(list.items[0].template).toBeUndefined();
   const first = await (await read('experimentId=' + experiment.id + '&limit=1')).json() as any;
   expect(first.nextOffset).toBe(1); expect(first.total).toBe(2);
-  expect(first.items[0].expectedHistory).toEqual({ sourceChainId: 'style-roll:' + experiment.id, moduleId: 'style-roll:first', prompt: '1.0::artist:alpha ::, synthetic subject', seed: 0 });
+  expect(first.items[0].expectedHistory).toEqual({ sourceChainId: 'style-roll:' + experiment.id, moduleId: 'style-roll:first' });
   const second = await (await read('experimentId=' + experiment.id + '&offset=1&limit=1')).json() as any;
   expect(second.items[0].id).toBe('second'); expect(second.nextOffset).toBeNull();
   const byId = await (await read('experimentId=' + experiment.id + '&itemId=second')).json() as any;
@@ -369,4 +371,36 @@ it('删除记录是彻底的：按版本移除后列表不再返回，版本不�
   // 删除后同名记录可以重新创建，不会被旧键拦住。
   const recreated = await f.invoke({ ...rollFixture(), revision: 0 });
   expect(recreated!.status).toBe(200);
+});
+
+it.each(['nai-diffusion-4-5-full', 'nai-diffusion-5-full', 'nai-diffusion-5-full-medium'])('助手只读编译与页面共用 %s 的文生图请求，保留角色和 Seed 0', async model => {
+  const f = fixture(), e = rollFixture(), candidate = candidateFixture('alpha');
+  e.revision = 0;
+  e.candidates = [candidate];
+  e.template.params.model = model;
+  e.template.characterPrompt = '不应混入全局';
+  e.template.characters = [{ id: 'role', prompt: 'independent', negativePrompt: 'sad', x: 0.3, y: 0.6 }];
+  expect((await f.invoke(e))?.status).toBe(200);
+  const path = `/api/style-roll/${e.id}/prepare-generation`;
+  const prepare = (changes: object = {}, user = 'owner') => f.invoke({ runtime: { ...DEFAULT_NAI_RUNTIME, health: { ok: true } }, revision: 1, candidateId: candidate.id, ...changes }, user, 'admin', 'POST', path);
+  const res = await prepare();
+  expect(res?.status).toBe(200);
+  const { descriptor } = await res!.json() as any;
+  expect(descriptor).toEqual(JSON.parse(JSON.stringify(buildTextGenerationDescriptor(rollGenerationInput(e, candidate), DEFAULT_NAI_RUNTIME))));
+  expect(descriptor.history).toMatchObject({ sourceChainId: 'style-roll:' + e.id, modules: [{ id: 'style-roll:alpha' }], params: { seed: 0 } });
+  expect(descriptor.payload.parameters).toMatchObject({ seed: 0, n_samples: 1, v4_prompt: { caption: { char_captions: [{ char_caption: 'independent' }] } } });
+  expect(descriptor.payload.input).not.toContain(e.template.characterPrompt);
+  expect(descriptor.randomSeed).toBe(false);
+  if (model.endsWith('medium')) {
+    expect(descriptor.history.negativePrompt).toBe('');
+    expect(descriptor.payload.parameters.steps).toBe(14);
+  }
+  const quote = await (await prepare({ quoteOnly: true, candidateId: undefined }))!.json() as any;
+  expect(quote.payload.parameters.steps).toBe(descriptor.payload.parameters.steps);
+  expect(quote.descriptor).toBeUndefined();
+  expect((await prepare({ revision: 0 }))?.status).toBe(409);
+  expect((await prepare({ candidateId: 'other' }))?.status).toBe(404);
+  expect((await prepare({}, 'other'))?.status).toBe(404);
+  expect((await prepare({ runtime: null }))?.status).toBe(400);
+  expect((await f.readExperiment(e.id)).revision).toBe(1);
 });

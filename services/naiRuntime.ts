@@ -298,7 +298,7 @@ const stopRuntimeDriver = () => {
 
 // 网关 /api/novelai-runtime 正常与降级响应都可能携带完整运行时；
 // 响应体只要带健康记录就视为可信任的状态，替换当前缓存（含同步失效状态）。
-const resolveRuntimePayload = (payload: unknown): NaiRuntimeConfig | null => {
+export const resolveRuntimePayload = (payload: unknown): NaiRuntimeConfig | null => {
   const next = payload as NaiRuntimeConfig | null;
   if (!next || !Array.isArray(next.models) || !next.models.length || !next.health) return null;
   if (!isNaiBillingRules(next.billing)) return {

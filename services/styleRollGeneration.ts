@@ -3,7 +3,7 @@ import { applyForceFreeResolution, OPUS_FREE_PIXEL_LIMIT } from './aspectRatio';
 import { getNaiRuntimeConfig } from './naiRuntime';
 import { buildGenerationJobDescriptor } from './naiService';
 import { beginGenerationSeries } from './generationSeries';
-import { formatRollStyle, rollCandidateModuleId, rollGenerationParams, rollPrompt, rollSourceId, validateRollTemplate, type RollCandidate, type RollExperiment } from './styleRoll';
+import { rollGenerationInput, rollGenerationParams, rollSourceId, validateRollTemplate, type RollCandidate, type RollExperiment } from './styleRoll';
 
 export const readRollApiKey = () => (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
 
@@ -22,13 +22,8 @@ export async function beginRollGeneration(experiment: RollExperiment, candidate:
   const effectiveParams = applyForceFreeResolution(rollGenerationParams(experiment.template), forceFreeResolution, runtime.freeMaxArea || OPUS_FREE_PIXEL_LIMIT);
   const descriptors = [];
   for (const item of candidates) {
-    const prompt = rollPrompt(experiment.template, item.tags);
     const descriptor = await buildGenerationJobDescriptor({
-      operation: 'text-to-image', prompt, negative: experiment.template.negativePrompt,
-      params: effectiveParams, forceEmptySeed, stream, approvedCost, apiKey: key,
-      history: { basePrompt: prompt, subjectPrompt: '',
-        modules: [{ id: rollCandidateModuleId(item.id), name: 'Roll 串', content: formatRollStyle(item.tags), isActive: false }],
-        sourceChainId: rollSourceId(experiment.id), sourceChainName: experiment.name, sourceChainType: 'style' },
+      ...rollGenerationInput(experiment, item, effectiveParams), forceEmptySeed, stream, approvedCost, apiKey: key,
     });
     descriptors.push(descriptor);
   }
