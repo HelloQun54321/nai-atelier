@@ -302,6 +302,7 @@ describe('角色副本、详情面板与封面工具链', () => {
 
     const ocCard = await screen.findByRole('button', { name: '查看角色：艾莉娅' });
     expect(ocCard.querySelector('[data-character-card-text-stage="true"]')?.textContent).toContain('silver hair');
+    expect(within(ocCard).queryByRole('button', { name: '封面生成设置' })).toBeNull();
     fireEvent.click(within(ocCard).getByRole('button', { name: '生成封面' }));
     expect(mocks.requestCover).toHaveBeenCalledWith(expect.objectContaining({ id: 'oc-aria' }), false);
 
@@ -317,6 +318,10 @@ describe('角色副本、详情面板与封面工具链', () => {
     // 点击顶栏「多选」后进入多选并出现批量生成封面按钮
     fireEvent.click(screen.getByRole('button', { name: '多选' }));
     fireEvent.click(screen.getByRole('checkbox', { name: '选择角色：便服版' }));
+    fireEvent.click(screen.getByRole('button', { name: '批量操作 · 已选 1 个角色' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '封面生成设置' }));
+    expect(mocks.openCoverSettings).toHaveBeenCalledTimes(2);
+    expect(mocks.requestCoversBatch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '批量操作 · 已选 1 个角色' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '生成封面' }));
     expect(mocks.requestCoversBatch).toHaveBeenCalledWith([expect.objectContaining({ id: '2b-casual' })]);

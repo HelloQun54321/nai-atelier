@@ -14,16 +14,13 @@ import { SmartImage } from '../SmartImage';
 import { IMAGE_CARD_ACTION_CLASS, IMAGE_CARD_ACTION_TONE, ImageShareActions } from '../ImageShareActions';
 import { ImageCardActions } from '../ImageCardActions';
 import { CardBookmarkActionButton } from '../ReadingBookmarkButton';
-import { EmptyState, InlineSpinner, ToolbarButton } from '../DesignSystem';
+import { EmptyState, InlineSpinner } from '../DesignSystem';
 import type { NotifyFn } from '../Layout';
 
 export interface RollGalleryEmptyState {
   title: string;
   hint?: string;
-  actionLabel?: string;
-  actionPrimary?: boolean;
-  actionDisabled?: boolean;
-  onAction?: () => void;
+  action?: React.ReactNode;
 }
 
 interface Props {
@@ -312,7 +309,7 @@ export const StyleRollGallery: React.FC<Props> = React.memo(({ experiment, candi
         icon={<Dice5 aria-hidden="true" />}
         title={emptyState?.title ?? t('暂无匹配候选')}
         hint={emptyState?.hint}
-        action={emptyState?.actionLabel && emptyState.onAction ? <ToolbarButton tone={emptyState.actionPrimary ? 'primary' : 'neutral'} disabled={emptyState.actionDisabled} onClick={emptyState.onAction}>{emptyState.actionLabel}</ToolbarButton> : undefined}
+        action={emptyState?.action}
       />}
   </section>;
 });

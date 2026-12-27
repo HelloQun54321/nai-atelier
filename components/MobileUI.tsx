@@ -1,3 +1,4 @@
+import type { GenerationOptionsAction } from './GenerationOptions';
 import { t, useLanguage } from '../services/i18n';
 import React, { useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -12,11 +13,13 @@ export const MobileAssistantContext = React.createContext<React.ReactNode>(null)
 /** 接替当前面板的操作由面板本身在退栈时执行，避免按钮卸载导致跳转丢失。 */
 const SheetActionContext = React.createContext<((action: () => void, requiresUserGesture?: boolean) => void) | null>(null);
 
+export const useSheetAction = () => useContext(SheetActionContext);
+
 export const MobileSheetActionButton = ({ onAction, requiresUserGesture, ...props }: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick'> & {
   onAction: () => void;
   requiresUserGesture?: boolean;
 }) => {
-  const closeThen = useContext(SheetActionContext);
+  const closeThen = useSheetAction();
   return <button type="button" {...props} onClick={() => closeThen ? closeThen(onAction, requiresUserGesture) : onAction()} />;
 };
 
@@ -60,6 +63,7 @@ export const MobileIconButton: React.FC<React.ButtonHTMLAttributes<HTMLButtonEle
 );
 
 export type ToolbarOverflowItem = {
+  generationOptions?: GenerationOptionsAction;
   label: string;
   icon?: React.ReactNode;
   onClick: () => void;

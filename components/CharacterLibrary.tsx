@@ -1639,6 +1639,7 @@ export const CharacterLibrary: React.FC<CharacterLibraryProps> = ({
                  icon: <ImagePlus />,
                  disabled: !selectedCustomChains.length,
                  onClick: () => coverActions.requestCoversBatch(selectedCustomChains),
+                 generationOptions: { label: '封面生成设置', onClick: coverActions.openCoverSettings },
                }] : []),
              ]}
            />

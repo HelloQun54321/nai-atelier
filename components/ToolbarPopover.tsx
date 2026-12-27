@@ -100,7 +100,7 @@ export const AnchoredToolbarPopover: React.FC<{
   anchorRef: React.RefObject<HTMLElement | null>;
   title: string;
   width?: number;
-  above?: boolean;
+  above?: boolean | 'auto';
   compact?: boolean;
   initialFocus?: 'first' | 'container';
   allowMobile?: boolean;
@@ -110,18 +110,19 @@ export const AnchoredToolbarPopover: React.FC<{
 }> = ({ anchorRef, title, width = 384, above = false, compact = false, initialFocus = 'first', allowMobile = false, zIndex, onClose, children }) => {
   useLanguage();
   const requestClose = useMobileHistoryLayer(allowMobile, onClose, 'anchored-popover');
-  const [position, setPosition] = useState({ left: 0, top: 0, width: 0, maxHeight: 0, transformOrigin: 'center top' });
+  const [{ placeAbove, ...position }, setPosition] = useState({ left: 0, top: 0, width: 0, maxHeight: 0, transformOrigin: 'center top', placeAbove: above === true });
   useLayoutEffect(() => {
     const update = () => {
       if (!allowMobile && window.innerWidth < 768) { onClose(); return; }
       const anchor = anchorRef.current;
       if (!anchor) return;
       const rect = anchor.getBoundingClientRect();
-      const toolbarBottom = !above ? anchor.closest('.workspace-command-bar')?.getBoundingClientRect().bottom : undefined;
+      const openAbove = above === 'auto' ? rect.top > window.innerHeight - rect.bottom : above;
+      const toolbarBottom = !openAbove ? anchor.closest('.workspace-command-bar')?.getBoundingClientRect().bottom : undefined;
       const effectiveRect = toolbarBottom && toolbarBottom > rect.bottom
         ? { left: rect.left, width: rect.width, top: rect.top, bottom: toolbarBottom }
         : rect;
-      const next = getToolbarPopoverPosition(effectiveRect, width, window.innerWidth, window.innerHeight, above);
+      const next = { ...getToolbarPopoverPosition(effectiveRect, width, window.innerWidth, window.innerHeight, openAbove), placeAbove: openAbove };
       setPosition(previous => Object.keys(next).every(key => previous[key as keyof typeof next] === next[key as keyof typeof next]) ? previous : next);
     };
     update();
@@ -140,7 +141,7 @@ export const AnchoredToolbarPopover: React.FC<{
   }, [anchorRef, width, above, allowMobile, onClose]);
   return <ImagePreviewPortal>
     <div className="fixed inset-0 z-[2100]" style={{ zIndex }} onClick={requestClose} />
-    <PopoverSurface title={title} position={position} above={above} compact={compact} initialFocus={initialFocus} zIndex={zIndex} onClose={requestClose}>{children}</PopoverSurface>
+    <PopoverSurface title={title} position={position} above={placeAbove} compact={compact} initialFocus={initialFocus} zIndex={zIndex} onClose={requestClose}>{children}</PopoverSurface>
   </ImagePreviewPortal>;
 };
 
@@ -152,7 +153,7 @@ export const ToolbarPopover: React.FC<{
   count?: number | ((mobile: boolean) => number);
   active?: boolean;
   width?: number;
-  above?: boolean;
+  above?: boolean | 'auto';
   compact?: boolean;
   iconOnly?: boolean;
   iconTone?: React.ComponentProps<typeof IconButton>['tone'];
@@ -161,8 +162,12 @@ export const ToolbarPopover: React.FC<{
   className?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** 同一面板由另一处入口打开时，跟随实际触发位置。 */
+  anchorOverride?: React.RefObject<HTMLElement | null>;
+  renderTrigger?: (open: boolean, toggle: () => void) => React.ReactNode;
+  initialFocus?: 'first' | 'container';
   children: React.ReactNode | ((close: () => void, mobile: boolean) => React.ReactNode);
-}> = ({ label = '筛选', title, icon = <Filter />, count = 0, active, width, above, compact, iconOnly, iconTone, zIndex, disabled, className = '', open: controlledOpen, onOpenChange, children }) => {
+}> = ({ label = '筛选', title, icon = <Filter />, count = 0, active, width, above, compact, iconOnly, iconTone, zIndex, disabled, className = '', open: controlledOpen, onOpenChange, anchorOverride, renderTrigger, initialFocus, children }) => {
   useLanguage();
   const anchorRef = useRef<HTMLDivElement>(null);
   const [internalOpen, setInternalOpen] = useState(false);
@@ -184,7 +189,7 @@ export const ToolbarPopover: React.FC<{
   const accessibleLabel = `${t(label)}${countValue > 0 ? ` ${countValue}` : ''}`;
   // 仅在展开时计算弹层内容，避免列表页大量收起的筛选/设置弹层在父级重渲染时白做 React 工作。
   return <div ref={anchorRef} className={`flex-none ${className}`}>
-    {iconOnly ? <IconButton label={accessibleLabel} title={title} tone={iconTone} active={triggerActive} disabled={disabled} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" className="relative">
+    {renderTrigger ? renderTrigger(open, () => setOpen(!open)) : iconOnly ? <IconButton label={accessibleLabel} title={title} tone={iconTone} active={triggerActive} disabled={disabled} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" className="relative">
       {icon}
       {countValue > 0 && <span aria-hidden="true" data-filter-count={countValue} className="pointer-events-none absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-mini font-bold leading-4 text-white ring-2 ring-white tabular-nums dark:ring-gray-900">{countValue}</span>}
     </IconButton> : <ToolbarButton disabled={disabled} active={triggerActive} onClick={() => setOpen(!open)} aria-label={accessibleLabel} aria-expanded={open} aria-haspopup="dialog" title={title} className="mobile-touch relative !px-2.5 md:!px-3">
@@ -193,6 +198,6 @@ export const ToolbarPopover: React.FC<{
     </ToolbarButton>}
     {open && (mobile
       ? <ImagePreviewPortal><MobileBottomSheet open title={title} zIndex={zIndex} onClose={close}>{typeof children === 'function' ? children(close, mobile) : children}</MobileBottomSheet></ImagePreviewPortal>
-      : <AnchoredToolbarPopover anchorRef={anchorRef} title={title} width={width} above={above} compact={compact} zIndex={zIndex} onClose={close}>{typeof children === 'function' ? children(close, mobile) : children}</AnchoredToolbarPopover>)}
+      : <AnchoredToolbarPopover anchorRef={anchorOverride ?? anchorRef} title={title} width={width} above={above} compact={compact} initialFocus={initialFocus} zIndex={zIndex} onClose={close}>{typeof children === 'function' ? children(close, mobile) : children}</AnchoredToolbarPopover>)}
   </div>;
 };

@@ -7,6 +7,7 @@ import { candidateFixture, rollFixture, rollImageFixture } from '../fixtures/sty
 import { DEFAULT_ROLL_CHARACTER_PROMPT, DEFAULT_ROLL_PROMPT, DEFAULT_ROLL_NEGATIVE, type RollExperiment, type RollRules } from '../../services/styleRoll';
 import type { PromptChain } from '../../types';
 import { StyleRollPage } from '../../components/StyleRollPage';
+import { naiKeyVault } from '../../services/naiKeyVault';
 import { setLanguage } from '../../services/i18n';
 import { emitCloudQueueStatus } from '../../services/cloudQueue';
 import { clearImageDisplayPageOverride, setMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
@@ -21,11 +22,11 @@ vi.mock('../../services/artistSampleDrafts', async original => ({ ...await origi
 vi.mock('../../services/styleRollApi', async original => ({ ...await original<typeof import('../../services/styleRollApi')>(), loadRollExperiments: mocks.load, loadRollExperiment: mocks.loadOne, saveRollExperiment: mocks.save, deleteRollExperiment: mocks.remove, loadRollHistory: mocks.history, loadRollBlocklist: async () => [], saveRollBlocklist: async (tags: string[]) => tags }));
 vi.mock('../../services/styleRollGeneration', () => ({ beginRollGeneration: mocks.generate, readRollApiKey: () => mocks.key }));
 vi.mock('../../services/localHistory', () => ({ localHistory: { subscribe: () => () => {} } }));
-vi.mock('../../services/generationSeries', () => ({ getGenerationSeriesSession: () => mocks.session, subscribeGenerationSeries: () => () => {}, stopGenerationSeriesSession: mocks.stop, approveGenerationSeries: mocks.approve, restoreGenerationSeriesSessions: mocks.restore, listInterruptedGenerationSeries: () => mocks.interrupted, clearInterruptedGenerationSeries: mocks.clearInterrupted }));
+vi.mock('../../services/generationSeries', () => ({ getActiveGenerationKeys: () => new Set(), getGenerationSeriesSession: () => mocks.session, subscribeGenerationSeries: () => () => {}, stopGenerationSeriesSession: mocks.stop, approveGenerationSeries: mocks.approve, restoreGenerationSeriesSessions: mocks.restore, listInterruptedGenerationSeries: () => mocks.interrupted, clearInterruptedGenerationSeries: mocks.clearInterrupted }));
 vi.mock('../../services/generationTask', () => ({ setGenerationQueuePaused: mocks.pause, getGenerationQueue: mocks.getQueue, setGenerationInterval: mocks.setIntervalPref }));
 vi.mock('../../services/naiRuntime', async original => { const actual = await original<typeof import('../../services/naiRuntime')>(); return { ...actual, useNaiRuntime: () => actual.DEFAULT_NAI_RUNTIME }; });
-vi.mock('../../services/naiUsage', () => ({ useNovelaiUsage: () => ({ info: { tier: 3 }, refreshIfStale: vi.fn() }), isActiveOpusSubscription: () => true }));
-vi.mock('../../services/anlasBudget', () => ({ useAnlasBudget: () => ({ remaining: 100 }), applyEstimatorRuntime: () => {}, estimateV45GenerationCost: () => mocks.cost, formatGenerationCostLabel: (cost: number) => cost > 0 ? `${cost} Anlas` : '免费' }));
+vi.mock('../../services/naiUsage', () => ({ getCachedNovelaiSubscription: () => null, useNovelaiUsage: () => ({ info: { tier: 3 }, refreshIfStale: vi.fn() }), isActiveOpusSubscription: () => true }));
+vi.mock('../../services/anlasBudget', () => ({ useAnlasBudget: () => ({ remaining: 100 }), applyEstimatorRuntime: () => {}, estimateV45GenerationCost: () => mocks.cost, formatGenerationCostLabel: (cost: number, _model?: string, perUse?: boolean) => perUse ? '按渠道计费' : cost > 0 ? `${cost} Anlas` : '免费' }));
 vi.mock('../../services/api', async original => ({ ...await original<typeof import('../../services/api')>(), api: { uploadFile: mocks.upload } }));
 vi.mock('../../components/ConfirmDialog', () => ({
   useConfirmDialog: () => mocks.confirm,
@@ -279,19 +280,95 @@ const details = () => {};
 
 type SeriesState = { series: { running: boolean; rounds: number; stopReason: string; lastError: string } };
 
-it('手机从更多菜单分别访问 Roll 串设置与全局设置，切换到本页设置时保留当前权重', async () => {
+it('手机更多菜单保留全局设置，与 Roll 的选项入口分开', async () => {
   mocks.mobile = true; vi.stubGlobal('innerWidth', 390);
   await setup();
-  expect(screen.getByRole('button', { name: '再 Roll 一轮' })).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   const actions = within(screen.getByRole('dialog', { name: '更多操作' }));
   expect(actions.getByRole('button', { name: '全局设置' })).toBeTruthy();
-  fireEvent.click(actions.getByRole('button', { name: 'Roll 串设置' }));
+  expect(actions.queryByRole('button', { name: 'Roll 串设置' })).toBeNull();
+});
+
+it('手机直接打开生成选项保留权重，不触发 Roll 或全局设置', async () => {
+  mocks.mobile = true; vi.stubGlobal('innerWidth', 390);
+  await setup();
+  expect(screen.getByRole('button', { name: '再 Roll 一轮' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Roll 串设置' }));
+  expect(mocks.generate).not.toHaveBeenCalled();
+  expect(mocks.save).not.toHaveBeenCalled();
   await screen.findByRole('dialog', { name: 'Roll 串设置' });
   expect(screen.queryByRole('dialog', { name: '更多操作' })).toBeNull();
   expect(screen.queryByRole('dialog', { name: '全局设置' })).toBeNull();
   expect(screen.getByRole('spinbutton', { name: '最低权重' })).toHaveProperty('value', '0.7');
   expect(screen.getByRole('spinbutton', { name: '最高权重' })).toHaveProperty('value', '1.4');
+});
+
+it.each([true, false])('空白页和清空候选后的第一轮可直接配置，不开始抽取，新记录 %s', async fresh => {
+  experiment.candidates = [];
+  if (fresh) mocks.load.mockResolvedValue([]);
+  await setup();
+  fireEvent.click(await screen.findByRole('button', { name: '生成选项' }));
+  fireEvent.change(screen.getByRole('spinbutton', { name: '本轮生成张数' }), { target: { value: '5' } });
+  fireEvent.keyDown(window, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: '设置' }));
+  expect(screen.getByRole('spinbutton', { name: '本轮生成张数' })).toHaveProperty('value', '5');
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.generate).not.toHaveBeenCalled();
+});
+
+it('候选详情和批量菜单都能单独改生成配置，返回保留选择和已抽取的配方', async () => {
+  mocks.history.mockResolvedValue([]);
+  await setup();
+  const card = screen.getByRole('button', { name: '查看候选 1' });
+  expect(within(card).queryByRole('button', { name: '提示词与生成设置' })).toBeNull();
+  fireEvent.click(card);
+  const openAndClose = () => {
+    fireEvent.click(screen.getByRole('button', { name: '提示词与生成设置' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消草稿' }));
+  };
+  openAndClose();
+  expect(card.getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '批量选择候选' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择候选 1' }));
+  openSelectionMenu();
+  openAndClose();
+  expect(screen.getByRole('checkbox', { name: '选择候选 1' }).getAttribute('aria-checked')).toBe('true');
+  expect(mocks.generate).not.toHaveBeenCalled();
+  expect(mocks.save).not.toHaveBeenCalled();
+  openSelectionMenu();
+  fireEvent.click(screen.getByRole('button', { name: '生成所选 · 1' }));
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
+  expect(mocks.generate.mock.calls[0][1]).toMatchObject(experiment.candidates[0]);
+});
+
+it('手选按次密钥后，间隔、费用和生成都使用本页选项，不切换全局密钥', async () => {
+  const list = vi.spyOn(naiKeyVault, 'list').mockResolvedValue([
+    { id: 'default', name: '主用', key: mocks.key, createdAt: 1 },
+    { id: 'secondary', name: '备用', key: 'synthetic-alt', createdAt: 2, billingMode: 'per-use' },
+  ]);
+  try {
+    mocks.history.mockResolvedValue([]);
+    mocks.cost = 9;
+    await setup();
+    fireEvent.click(screen.getByRole('button', { name: '设置' }));
+    await waitFor(() => expect(mocks.getQueue).toHaveBeenCalledWith('synthetic-key'));
+    fireEvent.change(await screen.findByRole('combobox', { name: '使用密钥' }), { target: { value: 'secondary' } });
+    await waitFor(() => expect(mocks.getQueue).toHaveBeenCalledWith('synthetic-alt'));
+    fireEvent.click(screen.getByRole('button', { name: /生成间隔/ }));
+    const interval = screen.getByRole('spinbutton', { name: '生成间隔' });
+    fireEvent.change(interval, { target: { value: '4.5' } });
+    fireEvent.blur(interval);
+    await waitFor(() => expect(mocks.setIntervalPref).toHaveBeenCalledWith('synthetic-alt', 4.5, undefined));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: '查看候选 1' }));
+    expect(mocks.generate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /生成图片.*按渠道计费/ }));
+    await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
+    expect(mocks.confirm).not.toHaveBeenCalled();
+    const [, candidate, key, cost, , , , , id] = mocks.generate.mock.calls[0];
+    expect({ candidate, key, cost, id }).toMatchObject({ candidate: { id: 'a' }, key: 'synthetic-alt', cost: 0, id: 'secondary' });
+    expect(mocks.key).toBe('synthetic-key');
+  } finally { list.mockRestore(); }
 });
 
 it('首次使用直接设置人数、张数和权重范围开始一轮，无需先建实验；多配方一次提交', async () => {
@@ -380,7 +457,6 @@ it('强制清空种子对 Roll 生效：配置窗口同步状态，生成按随�
   fireEvent.click(screen.getByRole('button', { name: '取消草稿' }));
   fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
   await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
-  expect(mocks.generate.mock.calls[0]).toHaveLength(8);
   expect(mocks.generate.mock.calls[0][6]).toBe(true);
 });
 it.each([['', '1.4'], ['1.5', '1.4'], ['0.7', '3.1'], ['0.75', '1.4']])('无效权重范围 %s～%s 不保存、不提交出图', async (min, max) => {

@@ -1,3 +1,4 @@
+import { naiKeyVault } from './naiKeyVault';
 import { agentGenerationFailure, agentOperationError, normalizeAgentGenerationResult, validateGenerationCount } from './agentOperation.mjs';
 import { parseHttpError } from './httpErrors.mjs';
 import type { LocalGenItem, PromptAgentGenerationResult } from '../types';
@@ -17,7 +18,7 @@ import { createUuid } from './id';
 export interface GenerationSeriesProgress { current: number; total: number; stopping: boolean; position?: number }
 
 /** 可恢复会话的来源标记：Roll 串用它定位中断后剩余的候选。 */
-export interface GenerationSeriesMeta { experimentId?: string; roundId?: string }
+export interface GenerationSeriesMeta { experimentId?: string; roundId?: string; keyId?: string }
 
 /** 已确认的有限后台任务的本地归属：只用于界面通知与归属，执行与保存由后端完成。 */
 export interface GenerationSeriesSession {
@@ -445,10 +446,15 @@ export const restoreGenerationSeriesSessions = (): Promise<void> => {
     restoreTask = (async () => {
         const records = readPersisted().filter(item => item.state === 'running');
         if (!records.length) return;
-        const key = (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
-        if (!key) return;
+        const activeKey = (sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '').trim();
+        if (!activeKey) return;
+        // 本地只记保管箱条目编号。手动选用的条目失效时不可改用全局密钥接管。
+        const entries = records.some(record => record.meta?.keyId) ? await naiKeyVault.list().catch(() => []) : [];
         for (const record of records) {
             if ((groups.get(record.scope) || []).some(entry => entry.session.token === record.token)) continue;
+            const keyId = record.meta?.keyId;
+            const key = keyId ? entries.find(entry => entry.id === keyId)?.key.trim() : activeKey;
+            if (!key) continue;
             let snapshot: GenerationJobSnapshot;
             try { snapshot = await getGenerationJob(key, record.token); }
             catch (error) {
@@ -461,7 +467,7 @@ export const restoreGenerationSeriesSessions = (): Promise<void> => {
                 ...(record.model ? { model: record.model } : {}), ...(record.operation ? { operation: record.operation } : {}),
                 agent: record.agent, progress: { current: 0, total: record.count, stopping: false }, stopped: false, queued: false,
                 state: isGenerationJobState(snapshot.state) ? snapshot.state : 'waiting', historyIds: [],
-                resumable: true, ...(record.meta ? { meta: record.meta } : {}),
+                resumable: true, ...(record.meta ? { meta: record.meta } : {}), ...(keyId ? { isolatedKey: true } : {}),
             };
             const entry: SupervisedSeries = { session, wake: null };
             groups.set(record.scope, [...(groups.get(record.scope) || []), entry]);

@@ -1,3 +1,4 @@
+import { GenerationOptionsButton } from './GenerationOptions';
 /**
  * 提示词库条目详情编辑器（供 PromptLibraryEntryEditor 的侧栏 panel 与弹窗 dialog 两种形态复用）。
  *
@@ -446,6 +447,7 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
       icon: detail.cover ? <RefreshCw /> : <ImagePlus />,
       disabled: savingDetail || coverBusy || !detail.prompt.trim(),
       onClick: () => triggerCoverGenerate(Boolean(detail.cover)),
+      generationOptions: { label: '封面生成设置', onClick: coverActions.openCoverSettings },
     },
     {
       label: '上传本地图片',
@@ -568,9 +570,12 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
           <span className={DETAIL_LABEL_CLASS}>{t('封面')}</span>
           <div className="mt-1.5">{coverStage}</div>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            <ToolbarButton disabled={coverBusy || !detail.prompt.trim()} onClick={() => triggerCoverGenerate(true)} className="mobile-touch flex-1">
-              <RefreshCw /><span>{t('重新生成封面')}</span>
-            </ToolbarButton>
+            <div className="flex flex-1 items-stretch gap-1.5">
+              <ToolbarButton disabled={coverBusy || !detail.prompt.trim()} onClick={() => triggerCoverGenerate(true)} className="mobile-touch flex-1">
+                <RefreshCw /><span>{t('重新生成封面')}</span>
+              </ToolbarButton>
+              <GenerationOptionsButton compact label="封面生成设置" disabled={savingDetail} onClick={coverActions.openCoverSettings} />
+            </div>
             <ToolbarButton disabled={savingDetail} onClick={() => coverFileInputRef.current?.click()} className="mobile-touch flex-1">
               <Upload /><span>{t('上传本地图片')}</span>
             </ToolbarButton>
@@ -582,9 +587,12 @@ const PromptLibraryDetailEditor: React.FC<PromptLibraryInternalProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200/80 bg-gray-50/70 px-3 py-2 dark:border-gray-800 dark:bg-gray-900/60">
           <span className="text-xs text-gray-500 dark:text-gray-400">{t('暂无封面')}</span>
           <div className="flex flex-wrap items-center gap-1.5">
-            <ToolbarButton disabled={coverBusy || !detail.prompt.trim()} onClick={() => triggerCoverGenerate(false)} className="mobile-touch">
-              <ImagePlus /><span>{t('生成封面')}</span>
-            </ToolbarButton>
+            <div className="flex flex-1 items-stretch gap-1.5">
+              <ToolbarButton disabled={coverBusy || !detail.prompt.trim()} onClick={() => triggerCoverGenerate(false)} className="mobile-touch flex-1">
+                <ImagePlus /><span>{t('生成封面')}</span>
+              </ToolbarButton>
+              <GenerationOptionsButton compact label="封面生成设置" disabled={savingDetail} onClick={coverActions.openCoverSettings} />
+            </div>
             <ToolbarButton disabled={savingDetail} onClick={() => coverFileInputRef.current?.click()} className="mobile-touch">
               <Upload /><span>{t('上传本地图片')}</span>
             </ToolbarButton>

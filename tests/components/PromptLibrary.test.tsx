@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderView, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PromptLibraryBrowser } from '../../components/PromptLibraryBrowser';
 import * as libraries from '../../components/PromptLibrary';
 import type { PromptChain } from '../../types';
 import { PromptLibraryContext } from '../../components/PromptLibraryAccess';
 import { ConfirmDialogProvider } from '../../components/ConfirmDialog';
+import * as naiRuntime from '../../services/naiRuntime';
+import * as coverApi from '../../services/promptLibraryCoverApi';
+import * as coverGeneration from '../../services/promptLibraryCoverGeneration';
+import * as tagDictionary from '../../services/tagDictionary';
 import * as tagTranslations from '../../services/tagTranslations';
 
 beforeEach(() => {
@@ -427,6 +431,32 @@ it('侧栏无封面空辅助字段时不占位，可点轻触发按钮展开负�
   fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
   expect(screen.getByRole('button', { name: '生成封面' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '清除封面' })).toBeNull();
+});
+
+it.each([390, 1280])('详情菜单的封面生成设置只保存配置，保留提示词草稿（宽度 %i）', async width => {
+  vi.spyOn(tagDictionary, 'searchTagDictionary').mockResolvedValue([]);
+  const save = vi.spyOn(coverApi, 'savePromptLibraryCoverTemplate').mockResolvedValue();
+  vi.spyOn(coverApi, 'getPromptLibraryCoverTemplate').mockResolvedValue(null);
+  vi.spyOn(naiRuntime, 'getNaiRuntimeConfig').mockResolvedValue(naiRuntime.DEFAULT_NAI_RUNTIME);
+  const generate = vi.spyOn(coverGeneration, 'beginPromptLibraryCoverGeneration');
+  vi.stubGlobal('innerWidth', width);
+  try {
+    render(<libraries.PromptLibraryEntryEditor panel {...props()} entry={chains[0]} onClose={vi.fn()} />);
+    const prompt = screen.getByRole('combobox', { name: '英文提示词' });
+    fireEvent.change(prompt, { target: { value: 'edited prompt' } });
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    const menu = await screen.findByRole('dialog', { name: '更多操作' });
+    fireEvent.click(within(menu).getByRole('button', { name: '封面生成设置' }));
+    const settings = await screen.findByRole('dialog', { name: '封面生成设置' });
+    expect(screen.queryByRole('dialog', { name: '更多操作' })).toBeNull();
+    const button = within(settings).getByRole('button', { name: '保存配置' });
+    await waitFor(() => expect(button).toHaveProperty('disabled', false));
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '封面生成设置' })).toBeNull());
+    expect(save).toHaveBeenCalledOnce();
+    expect(generate).not.toHaveBeenCalled();
+    expect(prompt).toHaveProperty('value', 'edited prompt');
+  } finally { vi.unstubAllGlobals(); }
 });
 
 it('就地编辑切换条目先处理未保存内容；取消与保存失败保留草稿', async () => {

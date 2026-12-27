@@ -1,7 +1,9 @@
+import { GenerationKeySelect, type GenerationKeySelectProps } from './GenerationKeySelect';
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ChevronDown, Clock, Image as ImageIcon, Images, KeyRound, ListEnd, ListStart, LoaderCircle, Minus, Pause, Play, Plus, Shuffle, Timer, X } from 'lucide-react';
 import { AnchoredToolbarPopover, TOOLBAR_MENU_CLASS } from './ToolbarPopover';
 import { ToolbarButton } from './DesignSystem';
+import { GenerationOptionsButton } from './GenerationOptions';
 import { CloudQueueButton, useCloudQueueEnabled, useCloudQueueStatus } from './CloudQueueStatus';
 import { isRealCloudQueueWaiting, resolveGenerationStatus } from '../services/generationStatus';
 import { formatGenerationDuration } from '../services/generationDuration';
@@ -24,15 +26,9 @@ const compactDockLabel = (label: string) => {
   }
 };
 
-export interface GenerationKeyOption {
-  id: string;
-  name: string;
-  busy?: boolean;
-  perUse?: boolean;
-  remainingPercent?: number | null;
-}
+export type { GenerationKeyOption } from './GenerationKeySelect';
 
-export interface GenerationCountControlProps {
+export interface GenerationCountControlProps extends GenerationKeySelectProps {
   count: number; onCountChange: (count: number) => void;
   series: GenerationSeriesProgress | null; onStop: () => void;
   disabled?: boolean; onGenerate?: () => void; costLabel?: string; unavailableLabel?: string;
@@ -46,12 +42,6 @@ export interface GenerationCountControlProps {
   intervalSeconds?: number; onIntervalChange?: (seconds: number) => void; intervalPending?: boolean;
   /** 0 = 固定间隔；>0 时每次在该百分比内随机浮动。 */
   intervalJitterPercent?: number; onIntervalJitterChange?: (percent: number) => void;
-  /** 本页手动指定生成密钥（仅多 Key 时展示）。 */
-  keyOptions?: GenerationKeyOption[];
-  selectedKeyId?: string;
-  onSelectKeyId?: (id: string) => void;
-  autoKeyLabel?: string;
-  keySelectorDisabled?: boolean;
   /** 手机实验室底栏：主按钮只留短文案；费用与暂停收进「生成选项」。 */
   layout?: 'default' | 'dock';
 }
@@ -63,7 +53,6 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
   const countId = React.useId();
   const intervalId = React.useId();
   const jitterId = React.useId();
-  const keySelectId = React.useId();
   const [value, setValue] = useState(String(count));
   const [intervalValue, setIntervalValue] = useState(intervalSeconds.toFixed(1));
   const [open, setOpen] = useState(false);
@@ -195,34 +184,8 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       <span>{pauseLabel}</span>
       {dockProgressLabel && <span className="tabular-nums opacity-70">{dockProgressLabel}</span>}
     </button>}
-    {hasKeySelector && <div className="flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 py-1 text-sm text-gray-700 dark:text-gray-200">
-      <KeyRound aria-hidden="true" className="h-4 w-4 flex-none text-gray-400 dark:text-gray-500" />
-      <label htmlFor={keySelectId} className="w-14 shrink-0">{t("使用密钥")}</label>
-      <div className="relative w-40 shrink-0">
-        <select
-          id={keySelectId}
-          aria-label={t("使用密钥")}
-          title={selectedKeyOption ? selectedKeyOption.name : (autoKeyLabel || t("默认密钥"))}
-          value={selectedKeyOption ? selectedKeyOption.id : ''}
-          disabled={keySelectorDisabled}
-          onChange={event => onSelectKeyId?.(event.target.value)}
-          className="mobile-touch h-8 w-full appearance-none truncate rounded-lg border border-gray-200 bg-gray-50 pl-2.5 pr-8 text-sm font-semibold outline-none focus-visible:border-indigo-500 disabled:opacity-50 dark:border-gray-700 dark:bg-gray-950"
-        >
-          <option value="">{autoKeyLabel || t("默认密钥")}</option>
-          {keyOptions!.map(item => {
-            const suffix = item.busy
-              ? ` · ${t("生成中")}`
-              : item.perUse
-                ? ` · ${t("按次")}`
-                : item.remainingPercent !== null && item.remainingPercent !== undefined
-                  ? ` · ${Math.round(item.remainingPercent)}%`
-                  : '';
-            return <option key={item.id} value={item.id}>{item.name}{suffix}</option>;
-          })}
-        </select>
-        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-500 dark:text-gray-400" />
-      </div>
-    </div>}
+    <GenerationKeySelect keyOptions={keyOptions} selectedKeyId={selectedKeyId} onSelectKeyId={onSelectKeyId}
+      autoKeyLabel={autoKeyLabel} keySelectorDisabled={keySelectorDisabled} />
     {continuousGenerationEnabled && <div className="flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 py-1 text-sm text-gray-700 dark:text-gray-200">
       <Images aria-hidden="true" className="h-4 w-4 flex-none text-gray-400 dark:text-gray-500" />
       <label htmlFor={countId} className="w-14 shrink-0">{t("生成张数")}</label>
@@ -329,30 +292,13 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       </span>
     </button>
     </div>
-    {dock && hasMenuContent && <ToolbarButton
-      aria-label={t("生成选项")}
-      aria-description={t("{0} 张", [dockCount])}
-      title={selectedKeyOption ? t("生成选项 · 使用密钥：{0}", [selectedKeyOption.name]) : t("生成选项")}
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      className="appearance-reading-surface mobile-touch !h-11 !gap-0.5 !px-0.5 tabular-nums md:!gap-1 md:!px-1"
-      onClick={() => setOpen(value => !value)}
-    >
-      {dockCount < 1000 && <Images aria-hidden="true" className="max-md:hidden" />}
-      <span className={'truncate' + (dockCount >= 1000 ? ' max-md:text-xs' : '')} title={t("{0} 张", [dockCount])}>×{dockCount}</span>
-      <ChevronDown aria-hidden="true" className={'!h-3.5 !w-3.5 transition-transform' + (dockCount >= 10 ? ' max-md:hidden' : '') + (open ? ' rotate-180' : '')} />
-    </ToolbarButton>}
+    {dock && hasMenuContent && <GenerationOptionsButton dockCount={dockCount} expanded={open}
+      title={selectedKeyOption ? t("生成选项 · 使用密钥：{0}", [selectedKeyOption.name]) : undefined}
+      onClick={() => setOpen(value => !value)} />}
     {hasRightWing && <div className="generation-count-control__right-wing flex shrink-0 items-stretch gap-2 lg:absolute lg:inset-y-0 lg:left-full lg:ml-2.5">
-      {hasMenuContent && <ToolbarButton
-        aria-label={t("生成选项")}
-        title={selectedKeyOption ? t("生成选项 · 使用密钥：{0}", [selectedKeyOption.name]) : t("生成选项")}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        className="appearance-reading-surface mobile-touch !h-auto min-h-10 !w-11 !px-0 justify-center rounded-full lg:rounded-xl shrink-0"
-        onClick={() => setOpen(value => !value)}
-      >
-        <ChevronDown aria-hidden="true" className={'h-4 w-4 transition-transform ' + (open ? ' rotate-180' : '')} />
-      </ToolbarButton>}
+      {hasMenuContent && <GenerationOptionsButton expanded={open}
+        title={selectedKeyOption ? t("生成选项 · 使用密钥：{0}", [selectedKeyOption.name]) : undefined}
+        onClick={() => setOpen(value => !value)} />}
       {showQueueStatus && <CloudQueueButton generationProgress={generationProgress} />}
     </div>}
     {open && hasMenuContent && (mobile || dock ? <ImagePreviewPortal><MobileBottomSheet open allowWide={dock} title={t("生成选项")} onClose={close}>{panel}</MobileBottomSheet></ImagePreviewPortal> : <AnchoredToolbarPopover anchorRef={anchorRef} title={t("生成选项")} above compact initialFocus="container" width={280} onClose={close}>{panel}</AnchoredToolbarPopover>)}

@@ -51,6 +51,7 @@ interface ComicInspectorProps extends ComicPanelActionsProps {
   generatingPanelId: string | null;
   generationStageText: string;
   estimatedCost: number;
+  generationOptions?: React.ReactNode;
   breakoutCost?: number;
   forceEmptySeed?: boolean;
   onForceEmptySeedChange?: (enabled: boolean) => void;
@@ -119,6 +120,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
   generatingPanelId,
   generationStageText,
   estimatedCost,
+  generationOptions,
   breakoutCost = 0,
   forceEmptySeed = false,
   onForceEmptySeedChange,
@@ -395,6 +397,7 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
             onDeletePanel={onDeletePanel}
             onBringPanelOrder={onBringPanelOrder}
             onRedrawPanel={onRedrawPanel}
+            generationOptions={generationOptions}
             redrawPreviewEvents={activePanel && hasPageImage ? previewEvents({ panelId: activePanel.id }) : undefined}
             onClearPreview={clearPreview}
             onUploadPageImage={onUploadPageImage}
@@ -452,10 +455,11 @@ export const ComicInspector: React.FC<ComicInspectorProps> = ({
 
       <ComicGenerateBar
         primaryLabel={primaryLabel}
+        generationOptions={generationOptions}
         requestCount={requestCount}
         primaryIcon={<PrimaryIcon className="h-4 w-4 flex-none" aria-hidden="true" />}
         cost={primaryCost}
-        costLabel={primaryCost > 0 ? formatGenerationCostLabel(primaryCost, draft.v5Model) : undefined}
+        costLabel={primaryCost > 0 ? formatGenerationCostLabel(primaryCost, draft.v5Model, false) : undefined}
         generating={generating}
         progressText={generateProgressText}
         disabled={generateDisabled}

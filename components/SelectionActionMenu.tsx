@@ -1,3 +1,4 @@
+import { GenerationMenuRow, type GenerationOptionsAction } from './GenerationOptions';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ListChecks, LoaderCircle, X } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
@@ -15,6 +16,7 @@ export interface SelectionMenuQuickItem {
 }
 
 export interface SelectionMenuAction {
+  generationOptions?: GenerationOptionsAction;
   label: string;
   ariaLabel?: string;
   title?: string;
@@ -166,24 +168,25 @@ export const SelectionActionMenu: React.FC<SelectionActionMenuProps> = ({
       {normalActions.length > 0 && (
         <div className="space-y-0.5 border-t border-gray-200/80 pt-1.5 dark:border-gray-800">
           {normalActions.map(action => (
-            <button
-              key={action.ariaLabel || action.label}
-              type="button"
-              aria-label={t(action.ariaLabel || action.label)}
-              title={t(action.title || action.ariaLabel || action.label)}
-              disabled={action.disabled}
-              onClick={() => {
-                if (!action.keepOpen) setOpen(false);
-                action.onClick();
-              }}
-              className={SELECTION_MENU_ITEM_CLASS}
-            >
-              {action.icon}
-              <span className="min-w-0 flex-1 truncate">{t(action.label)}</span>
-              {action.badge !== undefined && action.badge !== '' && (
-                <span className="shrink-0 text-xs text-gray-400 tabular-nums">{action.badge}</span>
-              )}
-            </button>
+            <GenerationMenuRow key={action.ariaLabel || action.label} options={action.generationOptions} mobile={mobile} close={() => setOpen(false)}>
+              <button
+                type="button"
+                aria-label={t(action.ariaLabel || action.label)}
+                title={t(action.title || action.ariaLabel || action.label)}
+                disabled={action.disabled}
+                onClick={() => {
+                  if (!action.keepOpen) setOpen(false);
+                  action.onClick();
+                }}
+                className={SELECTION_MENU_ITEM_CLASS}
+              >
+                {action.icon}
+                <span className="min-w-0 flex-1 truncate">{t(action.label)}</span>
+                {action.badge !== undefined && action.badge !== '' && (
+                  <span className="shrink-0 text-xs text-gray-400 tabular-nums">{action.badge}</span>
+                )}
+              </button>
+            </GenerationMenuRow>
           ))}
         </div>
       )}

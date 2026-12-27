@@ -1,3 +1,4 @@
+import { GenerationOptionsPopover } from '../GenerationOptions';
 import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import { ChevronRight, Layers, MapPin, MessageCircle, Palette, Plus, Search, User, UserPlus, type LucideIcon } from 'lucide-react';
 import { t } from '../../services/i18n';
@@ -218,6 +219,7 @@ export const ComicMiniIconButton = forwardRef<HTMLButtonElement, ComicMiniIconBu
 ComicMiniIconButton.displayName = 'ComicMiniIconButton';
 
 export interface ComicGenerateBarProps {
+  generationOptions?: React.ReactNode;
   /** 主按钮文案：「生成」或「重新生成」 */
   primaryLabel: string;
   requestCount?: number;
@@ -249,9 +251,10 @@ export interface ComicGenerateBarProps {
   className?: string;
 }
 
-/** 漫画检查器底部固定生成栏：对齐实验室单颗主生成按钮（内联费用徽标、阶段进度与停止交互）。 */
+/** 漫画检查器底部固定生成栏：空闲时显示生成选项，生成时原位切换为停止。 */
 export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
   primaryLabel,
+  generationOptions,
   requestCount = 1,
   primaryIcon,
   cost,
@@ -307,6 +310,9 @@ export const ComicGenerateBar: React.FC<ComicGenerateBarProps> = ({
               </span>
             )}
           </button>
+        )}
+        {!generating && generationOptions && (
+          <GenerationOptionsPopover above width={360} zIndex={2120}>{generationOptions}</GenerationOptionsPopover>
         )}
         {showStop && (
           <button

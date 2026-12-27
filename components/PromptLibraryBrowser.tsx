@@ -1080,6 +1080,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
           icon: selected.chain.previewImage ? <RefreshCw /> : <ImagePlus />,
           disabled: coverActions.isBusy(selected.chain.id) || !promptLibraryCoverContent(selected.chain),
           onClick: () => coverActions.requestCover(selected.chain, Boolean(selected.chain.previewImage)),
+          generationOptions: { label: '封面生成设置', onClick: coverActions.openCoverSettings },
         },
         ...(onSelectCoverFromHistory ? [{
           label: '上传本地图片',
@@ -1373,6 +1374,7 @@ export const PromptLibraryBrowser: React.FC<PromptLibraryBrowserProps> = ({
               icon: <ImagePlus />,
               disabled: bulkBusy || !selectedEntries.length,
               onClick: () => coverActions.requestCoversBatch(selectedEntries),
+              generationOptions: { label: '封面生成设置', onClick: coverActions.openCoverSettings },
             },
             ...(onBulkDelete ? [{
               label: '删除',

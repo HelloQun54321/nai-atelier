@@ -110,35 +110,6 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
     : draft.v5Model === 'nai-diffusion-5-curated'
       ? 'V5 Curated'
       : 'V5 Full';
-  const runtime = useNaiRuntime();
-  const modelCapability = getNaiRuntimeModelCapability(runtime, draft.v5Model);
-  const officialQualityOptions = (modelCapability?.qualityPresets ?? []).filter(item => item.id !== 'none');
-  const qualityOptions = officialQualityOptions.length > 0
-    ? [{ id: 'none', name: 'none' }, ...officialQualityOptions]
-    : [
-      { id: 'none', name: 'none' },
-      { id: 'standard', name: 'standard' },
-      { id: 'light', name: 'light' },
-    ];
-  const qualityPresetValue = qualityOptions.some(item => item.id === draft.qualityPresetId)
-    ? draft.qualityPresetId
-    : qualityOptions[0].id;
-  const officialUcOptions = modelCapability?.ucPresets ?? [];
-  const ucOptions = officialUcOptions.length > 0
-    ? [
-      officialUcOptions.find(item => item.id === 'none') ?? { id: 'none', name: 'none' },
-      ...officialUcOptions.filter(item => item.id !== 'none'),
-    ]
-    : [
-      { id: 'none', name: 'none' },
-      { id: 'heavy', name: 'heavy' },
-      { id: 'light', name: 'light' },
-      { id: 'furryFocus', name: 'furryFocus' },
-      { id: 'humanFocus', name: 'humanFocus' },
-    ];
-  const ucPresetValue = isMedium
-    ? 'heavy'
-    : (ucOptions.some(item => item.id === draft.ucPresetId) ? draft.ucPresetId : ucOptions[0].id);
   const advancedMeta = `${modelSummaryLabel} · ${isMedium ? 14 : draft.steps}${t('步')} · CFG ${draft.scale.toFixed(1)}${!forceEmptySeed && draft.seed !== undefined ? ` · #${draft.seed}` : ''}${draft.variety ? ' · Variety+' : ''}`;
 
   return (
@@ -266,243 +237,282 @@ export const ComicInspectorStyleTab: React.FC<ComicInspectorStyleTabProps> = ({
           open={advancedOpen}
           onOpenChange={onAdvancedOpenChange}
         >
-          <div className="space-y-2.5">
-            <div className="space-y-1">
-              <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('V5 模型档位')}</span>
-              <SegmentedControl<ComicV5ModelId>
-                mode="buttons"
-                size="sm"
-                ariaLabel={t('V5 模型档位')}
-                value={draft.v5Model}
-                onChange={modelId => onUpdateDraft(cur => ({
-                  ...cur,
-                  v5Model: modelId,
-                  steps: modelId === 'nai-diffusion-5-full-medium' ? 14 : 23,
-                }), true)}
-                className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
-                options={COMIC_V5_MODELS.map(model => ({
-                  value: model.id,
-                  label: shortModelLabel(model.id),
-                }))}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block min-w-0">
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('质量预设')}</span>
-                <SettingsSelect
-                  containerClassName="w-full"
-                  className="whitespace-nowrap"
-                  aria-label={t('质量预设')}
-                  value={qualityPresetValue}
-                  onChange={e => onUpdateDraft(cur => ({ ...cur, qualityPresetId: e.target.value }), true)}
-                >
-                  {qualityOptions.map(item => (
-                    <option key={item.id} value={item.id}>{item.name || item.id}</option>
-                  ))}
-                </SettingsSelect>
-              </label>
-              <label className="block min-w-0" title={isMedium ? t('Medium 固定此设置') : undefined}>
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('负面预设')}</span>
-                <SettingsSelect
-                  containerClassName="w-full"
-                  className="whitespace-nowrap"
-                  aria-label={t('负面预设')}
-                  disabled={isMedium}
-                  value={ucPresetValue}
-                  onChange={e => onUpdateDraft(cur => ({ ...cur, ucPresetId: e.target.value }), true)}
-                >
-                  {ucOptions.map(item => (
-                    <option key={item.id} value={item.id}>{item.name || item.id}</option>
-                  ))}
-                </SettingsSelect>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block min-w-0">
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('采样器')}</span>
-                <SettingsSelect
-                  containerClassName="w-full"
-                  className="whitespace-nowrap"
-                  aria-label={t('采样器')}
-                  disabled={isMedium}
-                  value={isMedium ? 'k_euler_ancestral' : draft.sampler}
-                  onChange={e => onUpdateDraft(cur => ({ ...cur, sampler: e.target.value }), true)}
-                >
-                  <option value="k_euler_ancestral">Euler a</option>
-                  <option value="k_euler">Euler</option>
-                  <option value="k_dpmpp_2s_ancestral">DPM++ 2S a</option>
-                  <option value="k_dpmpp_2m_sde">DPM++ 2M SDE</option>
-                  <option value="k_dpmpp_sde">DPM++ SDE</option>
-                </SettingsSelect>
-              </label>
-              <label className="block min-w-0">
-                <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('噪声调度')}</span>
-                <SettingsSelect
-                  containerClassName="w-full"
-                  className="whitespace-nowrap"
-                  aria-label={t('噪声调度')}
-                  value={draft.noiseSchedule}
-                  onChange={e => onUpdateDraft(cur => ({ ...cur, noiseSchedule: e.target.value as ComicPageDraft['noiseSchedule'] }), true)}
-                >
-                  <option value="karras">Karras</option>
-                  <option value="exponential">Exponential</option>
-                  <option value="polyexponential">Polyexp</option>
-                  <option value="native">Native</option>
-                </SettingsSelect>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block min-w-0">
-                <span className={`mb-1 flex min-h-6 items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('生成步数')}</span>
-                <input
-                  type="number"
-                  aria-label={t('生成步数')}
-                  min={10}
-                  max={28}
-                  disabled={isMedium}
-                  value={isMedium ? 14 : draft.steps}
-                  onChange={e => onUpdateDraft(cur => ({
-                    ...cur,
-                    steps: Math.max(10, Math.min(28, Math.floor(Number(e.target.value) || 10))),
-                  }), false)}
-                  onBlur={() => onUpdateDraft(cur => cur, true)}
-                  data-appearance="control"
-                  data-tone="neutral"
-                  className={COMPACT_NUMBER_INPUT_CLASS}
-                />
-                {isMedium && <span className="mt-1 block text-micro font-normal text-gray-400">{t('Medium 固定此设置')}</span>}
-              </label>
-
-              <div className="min-w-0">
-                <div className="mb-1 flex min-h-6 items-center justify-between gap-1">
-                  <span className={`flex items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('种子')}</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-label={t('强制置空')}
-                    aria-checked={forceEmptySeed}
-                    disabled={!onForceEmptySeedChange}
-                    onClick={() => onForceEmptySeedChange?.(!forceEmptySeed)}
-                    className="flex shrink-0 items-center gap-1 rounded-md py-0.5 text-micro font-normal text-gray-500 transition-colors hover:text-[var(--nai-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--nai-accent)_40%,transparent)] disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
-                  >
-                    <span>{t('强制置空')}</span>
-                    <span aria-hidden="true" className={`relative h-5 w-11 flex-none rounded-full transition-colors ${forceEmptySeed ? 'bg-[var(--nai-accent)]' : 'bg-gray-300 dark:bg-gray-700'}`}>
-                      <span className={`absolute inset-y-0 flex items-center text-micro font-medium ${forceEmptySeed ? 'left-1 text-white' : 'right-1 text-gray-600 dark:text-gray-300'}`}>{forceEmptySeed ? 'ON' : 'OFF'}</span>
-                      <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${forceEmptySeed ? 'translate-x-6' : 'translate-x-0'}`} />
-                    </span>
-                  </button>
-                </div>
-                <input
-                  type="number"
-                  min={0}
-                  max={4294967295}
-                  aria-label={t('种子')}
-                  disabled={forceEmptySeed}
-                  value={forceEmptySeed ? '' : (draft.seed ?? '')}
-                  onChange={e => {
-                    const raw = e.target.value.trim();
-                    onUpdateDraft(cur => ({
-                      ...cur,
-                      seed: raw === '' ? undefined : Math.max(0, Math.min(4294967295, Math.floor(Number(raw) || 0))),
-                    }), false);
-                  }}
-                  onBlur={() => onUpdateDraft(cur => cur, true)}
-                  placeholder={forceEmptySeed ? t('已强制置空 (随机)') : t('留空随机')}
-                  data-appearance="control"
-                  data-tone="neutral"
-                  className={COMPACT_NUMBER_INPUT_CLASS}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2 border-t border-gray-200/70 pt-2.5 dark:border-gray-800/70">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="flex-none text-xs font-semibold text-gray-600 dark:text-gray-300">{t('引导控制')}</h4>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={draft.variety === true}
-                  aria-label={t('Variety+（多样性）')}
-                  onClick={() => onUpdateDraft(cur => ({ ...cur, variety: !cur.variety }), true)}
-                  title={t('Variety+（多样性）')}
-                  className="appearance-group flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left transition hover:border-[color-mix(in_srgb,var(--nai-accent)_40%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--nai-accent)_40%,transparent)] dark:border-gray-700 dark:bg-gray-900 max-w-[18rem]"
-                >
-                  <span className="truncate text-xs font-medium text-gray-700 dark:text-gray-200">{t('Variety+（多样性）')}</span>
-                  <span aria-hidden="true" className={`relative h-5 w-9 flex-none rounded-full transition-colors ${draft.variety ? 'bg-[var(--nai-accent)]' : 'bg-gray-300 dark:bg-gray-700'}`}>
-                    <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${draft.variety ? 'translate-x-4' : ''}`} />
-                  </span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="min-w-0">
-                  <div className="mb-1 flex items-center justify-between gap-1">
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400" htmlFor="comic-cfg-scale-number">CFG Scale</label>
-                    <input
-                      id="comic-cfg-scale-number"
-                      type="number"
-                      min={1}
-                      max={12}
-                      step={0.5}
-                      aria-label={t('CFG Scale 数值')}
-                      value={draft.scale}
-                      onChange={e => onUpdateDraft(cur => ({ ...cur, scale: Math.max(1, Math.min(12, Number(e.target.value) || 1)) }), false)}
-                      onBlur={() => onUpdateDraft(cur => cur, true)}
-                      data-appearance="control"
-                      data-tone="neutral"
-                      className={CFG_NUMBER_INPUT_CLASS}
-                    />
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="CFG Scale"
-                    min={1}
-                    max={12}
-                    step={0.5}
-                    value={draft.scale}
-                    onChange={e => onUpdateDraft(cur => ({ ...cur, scale: Number(e.target.value) }), false)}
-                    className="w-full cursor-pointer accent-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-50"
-                  />
-                </div>
-                <div className="min-w-0" title={isMedium ? t('Medium 不支持 CFG Rescale') : undefined}>
-                  <div className="mb-1 flex items-center justify-between gap-1">
-                    <label className="block text-xs font-medium text-gray-500 dark:text-gray-400" htmlFor="comic-cfg-rescale-number">CFG Rescale</label>
-                    <input
-                      id="comic-cfg-rescale-number"
-                      type="number"
-                      min={0}
-                      max={1}
-                      step={0.05}
-                      aria-label={t('CFG Rescale 数值')}
-                      disabled={isMedium}
-                      value={isMedium ? 0 : draft.cfgRescale}
-                      onChange={e => onUpdateDraft(cur => ({ ...cur, cfgRescale: Math.max(0, Math.min(1, Number(e.target.value) || 0)) }), false)}
-                      onBlur={() => onUpdateDraft(cur => cur, true)}
-                      data-appearance="control"
-                      data-tone="neutral"
-                      className={CFG_NUMBER_INPUT_CLASS}
-                    />
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="CFG Rescale"
-                    min={0}
-                    max={1}
-                    step={0.05}
-                    disabled={isMedium}
-                    value={isMedium ? 0 : draft.cfgRescale}
-                    onChange={e => onUpdateDraft(cur => ({ ...cur, cfgRescale: Number(e.target.value) }), false)}
-                    className="w-full cursor-pointer accent-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
+          <ComicGenerationFields draft={draft} forceEmptySeed={forceEmptySeed}
+            onForceEmptySeedChange={onForceEmptySeedChange} onUpdateDraft={onUpdateDraft} />
         </ComicInspectorSection>
       </div>
     </>
   );
 };
+
+/** 设定页与所有生图入口直接编辑同一页参数，V5 档位限制也随之同步。 */
+export function ComicGenerationFields({ draft, forceEmptySeed, onForceEmptySeedChange, onUpdateDraft }:
+  Pick<ComicInspectorStyleTabProps, 'draft' | 'forceEmptySeed' | 'onForceEmptySeedChange' | 'onUpdateDraft'>) {
+  const isMedium = draft.v5Model === 'nai-diffusion-5-full-medium';
+  const runtime = useNaiRuntime();
+  const modelCapability = getNaiRuntimeModelCapability(runtime, draft.v5Model);
+  const officialQualityOptions = (modelCapability?.qualityPresets ?? []).filter(item => item.id !== 'none');
+  const qualityOptions = officialQualityOptions.length > 0
+    ? [{ id: 'none', name: 'none' }, ...officialQualityOptions]
+    : [
+      { id: 'none', name: 'none' },
+      { id: 'standard', name: 'standard' },
+      { id: 'light', name: 'light' },
+    ];
+  const qualityPresetValue = qualityOptions.some(item => item.id === draft.qualityPresetId)
+    ? draft.qualityPresetId
+    : qualityOptions[0].id;
+  const officialUcOptions = modelCapability?.ucPresets ?? [];
+  const ucOptions = officialUcOptions.length > 0
+    ? [
+      officialUcOptions.find(item => item.id === 'none') ?? { id: 'none', name: 'none' },
+      ...officialUcOptions.filter(item => item.id !== 'none'),
+    ]
+    : [
+      { id: 'none', name: 'none' },
+      { id: 'heavy', name: 'heavy' },
+      { id: 'light', name: 'light' },
+      { id: 'furryFocus', name: 'furryFocus' },
+      { id: 'humanFocus', name: 'humanFocus' },
+    ];
+  const ucPresetValue = isMedium
+    ? 'heavy'
+    : (ucOptions.some(item => item.id === draft.ucPresetId) ? draft.ucPresetId : ucOptions[0].id);
+  return (
+    <div className="space-y-2.5">
+      <div className="space-y-1">
+        <span className={`block ${COMIC_FIELD_LABEL_CLASS}`}>{t('V5 模型档位')}</span>
+        <SegmentedControl<ComicV5ModelId>
+          mode="buttons"
+          size="sm"
+          ariaLabel={t('V5 模型档位')}
+          value={draft.v5Model}
+          onChange={modelId => onUpdateDraft(cur => ({
+            ...cur,
+            v5Model: modelId,
+            steps: modelId === 'nai-diffusion-5-full-medium' ? 14 : 23,
+          }), true)}
+          className="w-full [&>button]:min-w-0 [&>button]:flex-1 [&>button]:px-1.5"
+          options={COMIC_V5_MODELS.map(model => ({
+            value: model.id,
+            label: shortModelLabel(model.id),
+          }))}
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block min-w-0">
+          <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('质量预设')}</span>
+          <SettingsSelect
+            containerClassName="w-full"
+            className="whitespace-nowrap"
+            aria-label={t('质量预设')}
+            value={qualityPresetValue}
+            onChange={e => onUpdateDraft(cur => ({ ...cur, qualityPresetId: e.target.value }), true)}
+          >
+            {qualityOptions.map(item => (
+              <option key={item.id} value={item.id}>{item.name || item.id}</option>
+            ))}
+          </SettingsSelect>
+        </label>
+        <label className="block min-w-0" title={isMedium ? t('Medium 固定此设置') : undefined}>
+          <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('负面预设')}</span>
+          <SettingsSelect
+            containerClassName="w-full"
+            className="whitespace-nowrap"
+            aria-label={t('负面预设')}
+            disabled={isMedium}
+            value={ucPresetValue}
+            onChange={e => onUpdateDraft(cur => ({ ...cur, ucPresetId: e.target.value }), true)}
+          >
+            {ucOptions.map(item => (
+              <option key={item.id} value={item.id}>{item.name || item.id}</option>
+            ))}
+          </SettingsSelect>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block min-w-0">
+          <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('采样器')}</span>
+          <SettingsSelect
+            containerClassName="w-full"
+            className="whitespace-nowrap"
+            aria-label={t('采样器')}
+            disabled={isMedium}
+            value={isMedium ? 'k_euler_ancestral' : draft.sampler}
+            onChange={e => onUpdateDraft(cur => ({ ...cur, sampler: e.target.value }), true)}
+          >
+            <option value="k_euler_ancestral">Euler a</option>
+            <option value="k_euler">Euler</option>
+            <option value="k_dpmpp_2s_ancestral">DPM++ 2S a</option>
+            <option value="k_dpmpp_2m_sde">DPM++ 2M SDE</option>
+            <option value="k_dpmpp_sde">DPM++ SDE</option>
+          </SettingsSelect>
+        </label>
+        <label className="block min-w-0">
+          <span className={`mb-1 block ${COMIC_FIELD_LABEL_CLASS}`}>{t('噪声调度')}</span>
+          <SettingsSelect
+            containerClassName="w-full"
+            className="whitespace-nowrap"
+            aria-label={t('噪声调度')}
+            value={draft.noiseSchedule}
+            onChange={e => onUpdateDraft(cur => ({ ...cur, noiseSchedule: e.target.value as ComicPageDraft['noiseSchedule'] }), true)}
+          >
+            <option value="karras">Karras</option>
+            <option value="exponential">Exponential</option>
+            <option value="polyexponential">Polyexp</option>
+            <option value="native">Native</option>
+          </SettingsSelect>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block min-w-0">
+          <span className={`mb-1 flex min-h-6 items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('生成步数')}</span>
+          <input
+            type="number"
+            aria-label={t('生成步数')}
+            min={10}
+            max={28}
+            disabled={isMedium}
+            value={isMedium ? 14 : draft.steps}
+            onChange={e => onUpdateDraft(cur => ({
+              ...cur,
+              steps: Math.max(10, Math.min(28, Math.floor(Number(e.target.value) || 10))),
+            }), false)}
+            onBlur={() => onUpdateDraft(cur => cur, true)}
+            data-appearance="control"
+            data-tone="neutral"
+            className={COMPACT_NUMBER_INPUT_CLASS}
+          />
+          {isMedium && <span className="mt-1 block text-micro font-normal text-gray-400">{t('Medium 固定此设置')}</span>}
+        </label>
+
+        <div className="min-w-0">
+          <div className="mb-1 flex min-h-6 items-center justify-between gap-1">
+            <span className={`flex items-center ${COMIC_FIELD_LABEL_CLASS}`}>{t('种子')}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-label={t('强制置空')}
+              aria-checked={forceEmptySeed}
+              disabled={!onForceEmptySeedChange}
+              onClick={() => onForceEmptySeedChange?.(!forceEmptySeed)}
+              className="flex shrink-0 items-center gap-1 rounded-md py-0.5 text-micro font-normal text-gray-500 transition-colors hover:text-[var(--nai-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--nai-accent)_40%,transparent)] disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-400"
+            >
+              <span>{t('强制置空')}</span>
+              <span aria-hidden="true" className={`relative h-5 w-11 flex-none rounded-full transition-colors ${forceEmptySeed ? 'bg-[var(--nai-accent)]' : 'bg-gray-300 dark:bg-gray-700'}`}>
+                <span className={`absolute inset-y-0 flex items-center text-micro font-medium ${forceEmptySeed ? 'left-1 text-white' : 'right-1 text-gray-600 dark:text-gray-300'}`}>{forceEmptySeed ? 'ON' : 'OFF'}</span>
+                <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${forceEmptySeed ? 'translate-x-6' : 'translate-x-0'}`} />
+              </span>
+            </button>
+          </div>
+          <input
+            type="number"
+            min={0}
+            max={4294967295}
+            aria-label={t('种子')}
+            disabled={forceEmptySeed}
+            value={forceEmptySeed ? '' : (draft.seed ?? '')}
+            onChange={e => {
+              const raw = e.target.value.trim();
+              onUpdateDraft(cur => ({
+                ...cur,
+                seed: raw === '' ? undefined : Math.max(0, Math.min(4294967295, Math.floor(Number(raw) || 0))),
+              }), false);
+            }}
+            onBlur={() => onUpdateDraft(cur => cur, true)}
+            placeholder={forceEmptySeed ? t('已强制置空 (随机)') : t('留空随机')}
+            data-appearance="control"
+            data-tone="neutral"
+            className={COMPACT_NUMBER_INPUT_CLASS}
+          />
+        </div>
+      </div>
+
+      <div className="space-y-2 border-t border-gray-200/70 pt-2.5 dark:border-gray-800/70">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="flex-none text-xs font-semibold text-gray-600 dark:text-gray-300">{t('引导控制')}</h4>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draft.variety === true}
+            aria-label={t('Variety+（多样性）')}
+            onClick={() => onUpdateDraft(cur => ({ ...cur, variety: !cur.variety }), true)}
+            title={t('Variety+（多样性）')}
+            className="appearance-group flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-left transition hover:border-[color-mix(in_srgb,var(--nai-accent)_40%,transparent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--nai-accent)_40%,transparent)] dark:border-gray-700 dark:bg-gray-900 max-w-[18rem]"
+          >
+            <span className="truncate text-xs font-medium text-gray-700 dark:text-gray-200">{t('Variety+（多样性）')}</span>
+            <span aria-hidden="true" className={`relative h-5 w-9 flex-none rounded-full transition-colors ${draft.variety ? 'bg-[var(--nai-accent)]' : 'bg-gray-300 dark:bg-gray-700'}`}>
+              <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${draft.variety ? 'translate-x-4' : ''}`} />
+            </span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="min-w-0">
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label className="block text-xs font-medium text-gray-500 dark:text-gray-400" htmlFor="comic-cfg-scale-number">CFG Scale</label>
+              <input
+                id="comic-cfg-scale-number"
+                type="number"
+                min={1}
+                max={12}
+                step={0.5}
+                aria-label={t('CFG Scale 数值')}
+                value={draft.scale}
+                onChange={e => onUpdateDraft(cur => ({ ...cur, scale: Math.max(1, Math.min(12, Number(e.target.value) || 1)) }), false)}
+                onBlur={() => onUpdateDraft(cur => cur, true)}
+                data-appearance="control"
+                data-tone="neutral"
+                className={CFG_NUMBER_INPUT_CLASS}
+              />
+            </div>
+            <input
+              type="range"
+              aria-label="CFG Scale"
+              min={1}
+              max={12}
+              step={0.5}
+              value={draft.scale}
+              onChange={e => onUpdateDraft(cur => ({ ...cur, scale: Number(e.target.value) }), false)}
+              className="w-full cursor-pointer accent-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            />
+          </div>
+          <div className="min-w-0" title={isMedium ? t('Medium 不支持 CFG Rescale') : undefined}>
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label className="block text-xs font-medium text-gray-500 dark:text-gray-400" htmlFor="comic-cfg-rescale-number">CFG Rescale</label>
+              <input
+                id="comic-cfg-rescale-number"
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                aria-label={t('CFG Rescale 数值')}
+                disabled={isMedium}
+                value={isMedium ? 0 : draft.cfgRescale}
+                onChange={e => onUpdateDraft(cur => ({ ...cur, cfgRescale: Math.max(0, Math.min(1, Number(e.target.value) || 0)) }), false)}
+                onBlur={() => onUpdateDraft(cur => cur, true)}
+                data-appearance="control"
+                data-tone="neutral"
+                className={CFG_NUMBER_INPUT_CLASS}
+              />
+            </div>
+            <input
+              type="range"
+              aria-label="CFG Rescale"
+              min={0}
+              max={1}
+              step={0.05}
+              disabled={isMedium}
+              value={isMedium ? 0 : draft.cfgRescale}
+              onChange={e => onUpdateDraft(cur => ({ ...cur, cfgRescale: Number(e.target.value) }), false)}
+              className="w-full cursor-pointer accent-[var(--nai-accent)] disabled:cursor-not-allowed disabled:opacity-40"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

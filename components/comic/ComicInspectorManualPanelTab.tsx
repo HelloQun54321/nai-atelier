@@ -1,3 +1,4 @@
+import { GenerationOptionsPopover } from '../GenerationOptions';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownToLine,
@@ -80,6 +81,7 @@ interface ComicInspectorManualPanelTabProps extends ComicPanelActionsProps {
   onRedrawPanel: (panelId: string, strength: number) => void;
   deletePreviewEvents?: React.DOMAttributes<HTMLButtonElement>;
   redrawPreviewEvents?: React.DOMAttributes<HTMLButtonElement>;
+  generationOptions?: React.ReactNode;
   onClearPreview: () => void;
   onUploadPageImage: (file: File) => void;
   onOpenPageHistoryPicker: () => void;
@@ -118,6 +120,7 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
   onRedrawPanel,
   deletePreviewEvents,
   redrawPreviewEvents,
+  generationOptions,
   onClearPreview,
   onUploadPageImage,
   onOpenPageHistoryPicker,
@@ -509,16 +512,21 @@ export const ComicInspectorManualPanelTab: React.FC<ComicInspectorManualPanelTab
                 />
                 <span title={redrawHint} className={clearBeforeRedraw ? "font-semibold tabular-nums text-amber-700 dark:text-amber-300" : "font-medium tabular-nums"}>{redrawStrength.toFixed(2)}</span>
               </label>
-              <ToolbarButton
-                {...redrawPreviewEvents}
-                title={redrawHint}
-                disabled={generating}
-                className="!px-2"
-                onClick={() => onRedrawPanel(activePanel.id, redrawStrength)}
-              >
-                <RedrawIcon aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
-                <span>{redrawLabel}</span>
-              </ToolbarButton>
+              <div className="flex items-stretch gap-1.5">
+                <ToolbarButton
+                  {...redrawPreviewEvents}
+                  title={redrawHint}
+                  disabled={generating}
+                  className="!px-2"
+                  onClick={() => onRedrawPanel(activePanel.id, redrawStrength)}
+                >
+                  <RedrawIcon aria-hidden="true" className={generatingPanelId === activePanel.id ? 'animate-spin' : undefined} />
+                  <span>{redrawLabel}</span>
+                </ToolbarButton>
+                {generationOptions && <GenerationOptionsPopover label="高级生图参数" compactButton above="auto" width={360} zIndex={2120} disabled={generating}>
+                  {generationOptions}
+                </GenerationOptionsPopover>}
+              </div>
             </div>
           )}
         </ComicInspectorSection>

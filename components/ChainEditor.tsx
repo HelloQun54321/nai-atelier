@@ -44,14 +44,13 @@ import { ReferenceWorkspace } from './reference/ReferenceWorkspace';
 import { buildImageEditMetadataPatch, buildPromptFragmentPatch, canSaveLabModeToLibrary, placeCharactersInSlots, placeTagsInCharacterSlot } from '../services/labModeTools';
 import { normalizeVibeSelections } from '../services/vibeUtils';
 import { DEFAULT_GENERATION_MEMORY_PREFERENCES, type GenerationMemoryPreferences, type LabPageLayouts } from '../services/appearancePreferences';
-import { getCachedNovelaiSubscription, isActiveOpusSubscription, usageRemainingPercent, useNovelaiUsage } from '../services/naiUsage';
+import { isActiveOpusSubscription, useNovelaiUsage } from '../services/naiUsage';
 import { applyNaiModelSettings, getRuntimeNaiModelInfo, getSelectableNaiModels, isNaiMediumModel } from '../services/naiModels';
 import { filterEffectiveCharacterReferences } from '../services/preciseReferenceProtocol.mjs';
 import { estimateImageEditCost, estimateV45GenerationCost, applyEstimatorRuntime, formatGenerationCostLabel, useAnlasBudget } from '../services/anlasBudget';
-import { prepareGenerationWithPool, reportPoolKeyCooldown, useNaiKeyPool } from '../services/naiKeyPool';
-import { naiKeyVault, type NaiKeyEntry } from '../services/naiKeyVault';
+import { prepareGenerationWithPool, reportPoolKeyCooldown } from '../services/naiKeyPool';
+import { useGenerationKeySelection } from './useGenerationKeySelection';
 import { formatGenerationDuration, readGenerationDurationMs } from '../services/generationDuration';
-import { useNaiChannelMode } from '../services/naiChannel';
 import { cleanupLabWorkspaceAssets, consumeEditorSessionDiscarded, createBlankLabCharacter, createLabImageEditDraft, createLabWorkspaceSession, dataUrlToWorkspaceAsset, deleteLabWorkspaceAsset, getLabWorkspaceAssetId, getLabWorkspaceSessionKey, LAB_DEFAULT_PARAMS, mergePromptSections, openLabWorkspaceSession, readLabWorkspaceAsset, saveLabWorkspaceSession, saveLabWorkspaceAsset, blobToDataUrl, getLabModeLabel, normalizeParams, stripTransientHistoryParams } from '../services/labWorkspace';
 import { DEFAULT_NAI_RUNTIME, useNaiRuntime } from '../services/naiRuntime';
 import { splitNovelAiPrompt } from '../services/promptImport';
@@ -165,39 +164,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const [params, setParams] = useState<NAIParams>(() => normalizeParams(chain.params));
     // --- Per-Tab Key Override & Pool ---
     const [apiKey, setApiKey] = useState(() => sessionStorage.getItem('nai_api_key') || localStorage.getItem('nai_api_key') || '');
-    const [vaultKeys, setVaultKeys] = useState<NaiKeyEntry[]>([]);
-    const [selectedKeyId, setSelectedKeyId] = useState('');
-    const [activeGenerationKeys, setActiveGenerationKeys] = useState<Set<string>>(() => getActiveGenerationKeys());
-    const keyPool = useNaiKeyPool({ loadRemote: true });
-    useEffect(() => {
-        let cancelled = false;
-        const loadVault = () => {
-            void naiKeyVault.list().then(list => {
-                if (cancelled) return;
-                setVaultKeys(list);
-                setSelectedKeyId(current => (current && !list.some(item => item.id === current) ? '' : current));
-            }).catch(() => {});
-        };
-        loadVault();
-        window.addEventListener('nai-key-vault-changed', loadVault);
-        return () => {
-            cancelled = true;
-            window.removeEventListener('nai-key-vault-changed', loadVault);
-        };
-    }, []);
-    useEffect(() => {
-        const syncKeys = () => setActiveGenerationKeys(getActiveGenerationKeys());
-        syncKeys();
-        return subscribeGenerationSeries(syncKeys);
-    }, []);
-    const selectedKeyEntry = useMemo(
-        () => (selectedKeyId ? vaultKeys.find(item => item.id === selectedKeyId) || null : null),
-        [selectedKeyId, vaultKeys],
-    );
-    const effectiveApiKey = selectedKeyEntry?.key || apiKey;
-    const globalPerUseChannel = useNaiChannelMode() === 'per-use';
-    // 按次渠道不估算官方点数与额度，也不做费用确认；本页手动选 Key 时以该 Key 的计费方式为准。
-    const perUseChannel = selectedKeyEntry ? selectedKeyEntry.billingMode === 'per-use' : globalPerUseChannel;
+    const { keyPool, activeGenerationKeys, selectedKeyEntry, effectiveApiKey, perUseChannel, keyControl } = useGenerationKeySelection(apiKey);
     // Opus 限额透支后，受限额模型（V5）的小图不再免费，费用估算需同步。
     const novelaiStatus = useNovelaiUsage(selectedKeyEntry?.key || undefined, { perUse: perUseChannel });
     const { info: novelaiSubscription, usage: novelaiUsage, loading: novelaiSubscriptionLoading, refreshIfStale: refreshUsageIfStale } = novelaiStatus;
@@ -569,38 +536,12 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const generationStage: GenerationJobStage | undefined = generationSession
         ? generationSession.stage
         : (preparingStage && preparingStage !== 'preparing' ? preparingStage : undefined);
-    const generationKeyOptions = useMemo(() => vaultKeys.map(entry => {
-        const trimmed = entry.key.trim();
-        const poolMember = keyPool.members.find(member => member.entry.id === entry.id);
-        const cached = entry.billingMode !== 'per-use' ? getCachedNovelaiSubscription(trimmed) : null;
-        const info = poolMember?.info ?? cached;
-        const remainingPercent = info?.usage ? usageRemainingPercent(info.usage) : null;
-        return {
-            id: entry.id,
-            name: entry.name,
-            busy: activeGenerationKeys.has(trimmed),
-            perUse: entry.billingMode === 'per-use',
-            remainingPercent,
-        };
-    }), [vaultKeys, keyPool.members, activeGenerationKeys]);
-    const activeGlobalKeyEntry = useMemo(
-        () => vaultKeys.find(item => item.key.trim() === apiKey.trim()) || null,
-        [vaultKeys, apiKey],
-    );
-    const autoKeyLabel = keyPool.config.enabled
-        ? t('自动（Key 池）')
-        : activeGlobalKeyEntry
-            ? t('默认（{0}）', [activeGlobalKeyEntry.name])
-            : t('默认密钥');
     const generationCountControl = { continuousGenerationEnabled, count: effectiveGenerationCount, onCountChange: setGenerationCount, series: generationSeries, onStop: stopGenerationSeries, queueState, onTogglePause: () => { void toggleQueuePause(); }, pausePending,
         generationState, generationStage,
         intervalSeconds: queueState?.intervalSeconds, onIntervalChange: (seconds: number) => { void changeGenerationInterval(seconds); }, intervalPending: intervalPending || !effectiveApiKey,
         intervalJitterPercent: queueState?.intervalJitterPercent ?? 0,
         onIntervalJitterChange: (percent: number) => { void changeGenerationInterval(queueState?.intervalSeconds ?? 2, percent); },
-        keyOptions: generationKeyOptions,
-        selectedKeyId,
-        onSelectKeyId: setSelectedKeyId,
-        autoKeyLabel,
+        ...keyControl,
         keySelectorDisabled: isGenerating,
         onQueue: continuousGenerationEnabled ? (placement: GenerationPlacement) => { void (activeEditOperation ? imageEditQueueFnRef.current?.(placement) : handleGenerate(placement)); } : undefined,
         queued: queueState ? queueState.waiting.map(task => ({ id: task.token, progress: { current: task.completed, total: task.total, position: task.position, stopping: false }, onCancel: () => { const local = queuedGenerations.find(session => session.token === task.token); if (local) stopGenerationSeriesSession(local); else void cancelGenerationJob(effectiveApiKey, task.token).catch(error => notify(error.message, 'error')); } })) : queuedGenerations.map(session => ({ id: session.token, progress: session.progress, onCancel: () => stopGenerationSeriesSession(session) })),

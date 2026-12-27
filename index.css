@@ -2032,7 +2032,7 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
   /* 左侧额度与右侧「张数、助手」等宽，生成按钮始终对准屏幕中线。 */
   .mobile-lab-actions {
     --dock-gap: clamp(4px, 1.5vw, 8px);
-    --dock-count: clamp(48px, 14vw, 68px);
+    --dock-count: clamp(54px, 14vw, 68px);
     --dock-assistant: max(44px, var(--mobile-touch));
     gap: var(--dock-gap);
     padding-inline: var(--dock-gap);

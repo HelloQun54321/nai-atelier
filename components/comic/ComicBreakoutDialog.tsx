@@ -1,3 +1,4 @@
+import { GenerationOptionsPopover } from '../GenerationOptions';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronRight, ImagePlus, Square, UserRoundPlus, WandSparkles } from 'lucide-react';
 import { t } from '../../services/i18n';
@@ -19,6 +20,7 @@ interface ComicBreakoutDialogProps {
   busy: boolean;
   progress: string;
   costLabel?: string;
+  generationOptions?: React.ReactNode;
   onSubmit: (input: Subject) => void;
   onStop: () => void;
   onClose: () => void;
@@ -39,7 +41,7 @@ function prependCast(value: string, tags?: string) {
 }
 
 export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
-  initial, sourceAnchor, anchors = [], panelNumber, cast, busy, progress, costLabel, onSubmit, onStop, onClose,
+  initial, sourceAnchor, anchors = [], panelNumber, cast, busy, progress, costLabel, generationOptions, onSubmit, onStop, onClose,
 }) => {
   const [prompt, setPrompt] = useState(initial?.prompt ?? sourceAnchor?.prompt ?? '');
   const [negativePrompt, setNegativePrompt] = useState(initial?.negativePrompt ?? sourceAnchor?.negativePrompt ?? '');
@@ -172,16 +174,21 @@ export const ComicBreakoutDialog: React.FC<ComicBreakoutDialogProps> = ({
           ) : (
             <>
               {costLabel && <span className="text-xs tabular-nums text-gray-500 dark:text-gray-400">{costLabel}</span>}
-              <ToolbarButton
-                tone="primary"
-                disabled={!prompt.trim()}
-                onClick={() => onSubmit({ prompt: prompt.trim(), negativePrompt: negativePrompt.trim() || undefined,
-                  ...(candidates.length || initial?.excludeAnchorIdsOnRedraw
-                    ? { excludeAnchorIdsOnRedraw: candidates.filter(a => excluded.includes(a.id)).map(a => a.id) } : {}),
-                })}
-              >
-                <WandSparkles aria-hidden="true" />{t('生成透明前景')}
-              </ToolbarButton>
+              <div className="flex items-stretch gap-1.5">
+                <ToolbarButton
+                  tone="primary"
+                  disabled={!prompt.trim()}
+                  onClick={() => onSubmit({ prompt: prompt.trim(), negativePrompt: negativePrompt.trim() || undefined,
+                    ...(candidates.length || initial?.excludeAnchorIdsOnRedraw
+                      ? { excludeAnchorIdsOnRedraw: candidates.filter(a => excluded.includes(a.id)).map(a => a.id) } : {}),
+                  })}
+                >
+                  <WandSparkles aria-hidden="true" />{t('生成透明前景')}
+                </ToolbarButton>
+                {generationOptions && <GenerationOptionsPopover compactButton above width={360} zIndex={2120}>
+                  {generationOptions}
+                </GenerationOptionsPopover>}
+              </div>
             </>
           )}
         </div>

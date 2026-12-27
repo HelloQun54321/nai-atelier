@@ -1,3 +1,4 @@
+import { GenerationKeySelect, type GenerationKeySelectProps } from '../GenerationKeySelect';
 import GenerationTemplateEditor from '../GenerationTemplateEditor';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
@@ -15,6 +16,7 @@ import { useMobileHistoryLayer } from '../MobileUI';
 
 interface Props {
   initial: RollExperiment;
+  keyControl?: GenerationKeySelectProps;
   enforceFreeStepLimit: boolean;
   forceEmptySeed?: boolean;
   onForceEmptySeedChange?: (enabled: boolean) => void;
@@ -26,7 +28,7 @@ interface Props {
 
 export const StyleRollSetup: React.FC<Props> = props => <ImagePreviewPortal><SetupForm {...props} /></ImagePreviewPortal>;
 
-const SetupForm: React.FC<Props> = ({ initial, enforceFreeStepLimit, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, onSave, onClose }) => {
+const SetupForm: React.FC<Props> = ({ initial, keyControl, enforceFreeStepLimit, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, onSave, onClose }) => {
   useLanguage();
   const [draft, setDraft] = useState(() => structuredClone({ ...initial, drawPlan: undefined, pinnedArtists: getRollPinnedArtists(initial), rules: { ...initial.rules, ...getRollArtistRange(initial) } }));
   const active = useContext(ImageActivityContext);
@@ -47,7 +49,7 @@ const SetupForm: React.FC<Props> = ({ initial, enforceFreeStepLimit, forceEmptyS
     } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); }
   };
   if (!active) return null;
-  return <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/40 p-3 backdrop-blur-sm">
+  return <div className="fixed inset-0 z-[1250] flex items-center justify-center bg-black/40 p-3 backdrop-blur-sm">
     <div ref={dialog} role="dialog" aria-modal="true" aria-label={t('提示词与生成设置')} className="appearance-panel flex max-h-[min(820px,90dvh)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-gray-700 dark:bg-gray-900">
       <header className="flex flex-none items-center gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-800">
         <h2 className="shrink-0 text-base font-semibold text-gray-900 dark:text-gray-100">{t('提示词与生成设置')}</h2>
@@ -56,6 +58,7 @@ const SetupForm: React.FC<Props> = ({ initial, enforceFreeStepLimit, forceEmptyS
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         <div className="space-y-4">
+          {keyControl && <GenerationKeySelect {...keyControl} keySelectorDisabled={editingBusy || keyControl.keySelectorDisabled} />}
           <GenerationTemplateEditor value={draft.template} onChange={template => setDraft(current => ({ ...current, template }))} disabled={busy} enforceFreeStepLimit={enforceFreeStepLimit} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} forceFreeResolution={forceFreeResolution} onForceFreeResolutionChange={onForceFreeResolutionChange} onBusyChange={setPresetBusy}
             characterSlot={<RollCharacterComposer template={draft.template} disabled={editingBusy} onChange={template => setDraft(current => ({ ...current, template }))} />} />
         </div>

@@ -1,3 +1,4 @@
+import { GenerationOptionsButton } from './GenerationOptions';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
@@ -148,7 +149,7 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
   onManageCoverGeneration,
   onUploadCover,
   onClearCover,
-  onOpenCoverSettings: _onOpenCoverSettings,
+  onOpenCoverSettings,
   favoritePending,
   favoriteVariants,
   onFavoriteChange,
@@ -347,6 +348,7 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
       icon: settledCover ? <RefreshCw /> : <ImagePlus />,
       disabled: !canGenerateCover,
       onClick: () => onGenerateCover(chain, Boolean(settledCover)),
+      generationOptions: onOpenCoverSettings ? { label: '封面生成设置', onClick: onOpenCoverSettings } : undefined,
     }] : []),
     ...(isCustom && chain && onUploadCover ? [{
       label: '上传本地封面',
@@ -531,54 +533,59 @@ export const CharacterDetailPanel: React.FC<CharacterDetailPanelProps> = ({
                 )}
               </DetailImageStage>
             ) : (
-              <PressRevealSurface
-                pressResetKey={card.key}
-                className="group relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-gray-200/80 bg-gradient-to-b from-gray-50/95 via-white to-gray-100/90 dark:border-gray-800 dark:from-gray-900/90 dark:via-gray-900/75 dark:to-gray-950/90"
-              >
-                <div data-prompt-card-text-stage="true" className="h-full w-full overflow-hidden px-4 pb-16 pt-4">
-                  <p className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-gray-600 dark:text-gray-300/85">
-                    {normalizedPrompt || t('还没有提示词')}
-                  </p>
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-gray-100 via-gray-100/80 to-transparent dark:from-gray-950 dark:via-gray-950/80"
-                  />
-                </div>
-                <div className="absolute inset-x-3 bottom-3 z-20 flex flex-wrap items-center justify-center gap-2">
+              <>
+                <PressRevealSurface
+                  pressResetKey={card.key}
+                  className="group relative aspect-[2/3] w-full overflow-hidden rounded-2xl border border-gray-200/80 bg-gradient-to-b from-gray-50/95 via-white to-gray-100/90 dark:border-gray-800 dark:from-gray-900/90 dark:via-gray-900/75 dark:to-gray-950/90"
+                >
+                  <div data-prompt-card-text-stage="true" className="h-full w-full overflow-hidden px-4 py-4">
+                    <p className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-gray-600 dark:text-gray-300/85">
+                      {normalizedPrompt || t('还没有提示词')}
+                    </p>
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-gray-100 via-gray-100/80 to-transparent dark:from-gray-950 dark:via-gray-950/80"
+                    />
+                  </div>
+                  {onGenerateCover && onManageCoverGeneration && (
+                    <PromptLibraryCoverGenerationStatus
+                      chainId={chain.id}
+                      generation={coverGeneration}
+                      busy={coverBusy}
+                      hasCover={false}
+                      onRetryGenerate={() => onGenerateCover(chain, false)}
+                      manageGeneration={onManageCoverGeneration}
+                    />
+                  )}
+                </PressRevealSurface>
+                <div className="flex flex-wrap items-stretch justify-center gap-2">
                   {onGenerateCover && (
-                    <button
-                      type="button"
-                      disabled={!canGenerateCover}
-                      onClick={() => onGenerateCover(chain, false)}
-                      className="mobile-touch inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-indigo-200/90 bg-white/95 px-3 text-xs font-semibold text-indigo-700 shadow-sm backdrop-blur transition hover:bg-indigo-50 disabled:opacity-45 dark:border-indigo-800/80 dark:bg-gray-900/95 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
-                    >
-                      <ImagePlus className="h-3.5 w-3.5" />
-                      <span>{t('生成封面')}</span>
-                    </button>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        disabled={!canGenerateCover}
+                        onClick={() => onGenerateCover(chain, false)}
+                        className="mobile-touch inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-indigo-200/90 bg-white/95 px-3 text-xs font-semibold text-indigo-700 shadow-sm transition hover:bg-indigo-50 disabled:opacity-45 dark:border-indigo-800/80 dark:bg-gray-900/95 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        <span>{t('生成封面')}</span>
+                      </button>
+                      {onOpenCoverSettings && <GenerationOptionsButton compact label="封面生成设置" onClick={onOpenCoverSettings} />}
+                    </div>
                   )}
                   {onUploadCover && (
                     <button
                       type="button"
                       disabled={uploadingCover}
                       onClick={handleTriggerUpload}
-                      className="mobile-touch inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-gray-200/90 bg-white/95 px-3 text-xs font-semibold text-gray-700 shadow-sm backdrop-blur transition hover:bg-gray-50 disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900/95 dark:text-gray-200 dark:hover:bg-gray-800"
+                      className="mobile-touch inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-gray-200/90 bg-white/95 px-3 text-xs font-semibold text-gray-700 shadow-sm transition hover:bg-gray-50 disabled:opacity-45 dark:border-gray-700 dark:bg-gray-900/95 dark:text-gray-200 dark:hover:bg-gray-800"
                     >
                       {uploadingCover ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
                       <span>{t('上传封面')}</span>
                     </button>
                   )}
                 </div>
-                {onGenerateCover && onManageCoverGeneration && (
-                  <PromptLibraryCoverGenerationStatus
-                    chainId={chain.id}
-                    generation={coverGeneration}
-                    busy={coverBusy}
-                    hasCover={false}
-                    onRetryGenerate={() => onGenerateCover(chain, false)}
-                    manageGeneration={onManageCoverGeneration}
-                  />
-                )}
-              </PressRevealSurface>
+              </>
             )
           ) : (
             <div className="flex aspect-[2/3] items-center justify-center rounded-2xl bg-black/5 text-sm text-gray-400 dark:bg-black/30">

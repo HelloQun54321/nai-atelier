@@ -1,3 +1,4 @@
+import { GenerationMenuRow } from './GenerationOptions';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { MoreVertical } from 'lucide-react';
 import { t, useLanguage } from '../services/i18n';
@@ -34,19 +35,20 @@ export const ToolbarOverflowMenu: React.FC<{
   const entries = items.filter(Boolean);
   if (!entries.length) return null;
   const list = <div className="space-y-1">
-    {entries.map(item => <button
-      key={item.label}
-      type="button"
-      disabled={item.disabled}
-      onClick={() => { setOpen(false); item.onClick(); }}
-      className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors disabled:opacity-40 ${item.tone === 'danger' ? 'text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
-    >
-      {item.icon && <span className="flex h-5 w-5 flex-none items-center justify-center [&>svg]:h-[18px] [&>svg]:w-[18px]">{item.icon}</span>}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">{t(item.label)}</span>
-        {item.hint && <span className="mt-0.5 block truncate text-xs font-normal text-gray-500 dark:text-gray-400">{t(item.hint)}</span>}
-      </span>
-    </button>)}
+    {entries.map(item => <GenerationMenuRow key={item.label} options={item.generationOptions} mobile={mobile} close={() => setOpen(false)}>
+      <button
+        type="button"
+        disabled={item.disabled}
+        onClick={() => { setOpen(false); item.onClick(); }}
+        className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition-colors disabled:opacity-40 ${item.tone === 'danger' ? 'text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-gray-800'}`}
+      >
+        {item.icon && <span className="flex h-5 w-5 flex-none items-center justify-center [&>svg]:h-[18px] [&>svg]:w-[18px]">{item.icon}</span>}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{t(item.label)}</span>
+          {item.hint && <span className="mt-0.5 block truncate text-xs font-normal text-gray-500 dark:text-gray-400">{t(item.hint)}</span>}
+        </span>
+      </button>
+    </GenerationMenuRow>)}
   </div>;
   return <div ref={anchor} className={`relative flex-none ${className}`}>
     <IconButton

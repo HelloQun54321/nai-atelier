@@ -8,9 +8,14 @@ import {
   estimateV45GenerationCost,
   formatGenerationCostLabel,
   usageForCostEstimate,
+  useAnlasBudget,
 } from '../../services/anlasBudget';
 import { appendComicAnchor } from '../../services/comic/comicAnchorPlacement';
-import { getNaiChannelMode, useNaiChannelMode } from '../../services/naiChannel';
+import { useGenerationKeySelection } from '../useGenerationKeySelection';
+import { GenerationKeySelect } from '../GenerationKeySelect';
+import { ComicGenerationFields } from './ComicInspectorStyleTab';
+import { confirmationCostScope } from '../../services/dailyConfirmation';
+import { naiKeyVault } from '../../services/naiKeyVault';
 import { prepareGenerationWithPool } from '../../services/naiKeyPool';
 import { buildGenerationJobDescriptor } from '../../services/naiService';
 import type { GenerationJobDescriptor } from '../../services/generationJob';
@@ -455,8 +460,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
 }) => {
   useLanguage();
   const confirmAction = useConfirmDialog();
-  const novelaiSubscription = useNovelaiUsage();
-  const channelMode = useNaiChannelMode();
+  const { keyControl, selectedKeyEntry, perUseChannel: perUse } = useGenerationKeySelection(readActiveApiKey());
+  const manualKey = selectedKeyEntry?.key.trim();
+  const manualKeyId = selectedKeyEntry?.id;
+  const novelaiSubscription = useNovelaiUsage(manualKey, { perUse });
+  const budget = useAnlasBudget(manualKey, { perUse });
 
   const [draft, setDraft] = useState<ComicPageDraft>(() => loadComicDraft());
   const draftRef = useRef(draft);
@@ -2358,8 +2366,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     sceneLabel: string,
   ): Promise<ComicSeriesRunResult> => {
     if (cancelRequestedRef.current) return { status: 'cancelled' };
+    if (manualKeyId) {
+      const current = (await naiKeyVault.list()).find(item => item.id === manualKeyId);
+      if (current?.key.trim() !== submitKey) return { status: 'failed', error: t('NovelAI Key 已变化，请重新发起生成') };
+      if (cancelRequestedRef.current) return { status: 'cancelled' };
+    }
     const { session, settle } = beginGenerationSeries({
       scope: COMIC_GEN_SCOPE,
+      isolatedKey: Boolean(manualKeyId),
       key: submitKey,
       count: 1,
       agent: false,
@@ -2398,19 +2412,19 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       unsubApproval();
       activeSessionRef.current = null;
     }
-  }, [confirmAction]);
+  }, [confirmAction, manualKeyId]);
 
   const breakoutCost = useMemo(() => {
     const panelId = breakoutTarget?.pageId === draft.id ? breakoutTarget.panelId
       : selection?.kind === 'breakout' ? draft.aiPage.breakoutLayers?.find(layer => layer.id === selection.id)?.homePanelId
         : undefined;
-    if (!panelId || channelMode === 'per-use') return 0;
+    if (!panelId || perUse) return 0;
     const panel = draft.panels.find(item => item.id === panelId);
     if (!panel) return 0;
     const params = buildComicBreakoutParams(draft, panel);
     const info = novelaiSubscription.info;
     return estimateV45GenerationCost(params, (info?.tier ?? 3) >= 3, info?.usage?.isNegative === true);
-  }, [channelMode, breakoutTarget, draft, selection, novelaiSubscription.info]);
+  }, [perUse, breakoutTarget, draft, selection, novelaiSubscription.info]);
 
   const handleGenerateBreakout = useCallback(async (subject: Pick<ComicBreakoutLayer, 'prompt' | 'negativePrompt' | 'excludeAnchorIdsOnRedraw'>) => {
     if (generationInFlightRef.current || !breakoutTarget) return;
@@ -2428,7 +2442,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const runtime = await getNaiRuntimeConfig().catch(() => null);
       const { params, prompt, negative } = buildComicBreakoutRequest(page, panel, subject, { forceEmptySeed, runtime });
       if (cancelRequestedRef.current) return;
-      const pool = await prepareGenerationWithPool({
+      const pool = manualKey ? { pooled: false as const } : await prepareGenerationWithPool({
         model: params.model,
         estimatedCostWithOpus: estimateV45GenerationCost(params, true, false),
       });
@@ -2436,7 +2450,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         notify(pool.message || t('Key 池当前无可用免费额度'), 'error');
         return;
       }
-      const key = pool.pooled ? pool.key : readActiveApiKey();
+      const key = pool.pooled ? pool.key : manualKey || readActiveApiKey();
       if (!key) {
         notify(t('请先在全局设置中配置 NovelAI API Key'), 'error');
         return;
@@ -2445,13 +2459,13 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const exhausted = pool.pooled
         ? info?.usage?.isNegative === true
         : await usageForCostEstimate(info?.usage, () => novelaiSubscription.refresh(), params.model);
-      const cost = getNaiChannelMode() === 'per-use' ? 0 : estimateV45GenerationCost(params, (info?.tier ?? 3) >= 3, exhausted);
+      const cost = perUse && !pool.pooled ? 0 : estimateV45GenerationCost(params, (info?.tier ?? 3) >= 3, exhausted);
       if (cancelRequestedRef.current) return;
       if (cost > 0 && !await confirmAction({
         rememberKey: 'comic.generation-paid',
-        rememberScope: { cost, model: params.model },
+        rememberScope: confirmationCostScope(key, cost, 1, budget.remaining, params.model),
         title: t('确认消耗 Anlas 生成透明前景'),
-        message: t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(cost, params.model)]),
+        message: t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(cost, params.model, false)]),
         confirmLabel: t('消耗 {0} 点生成', [cost]),
         tone: 'danger',
       })) return;
@@ -2508,11 +2522,11 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       generationInFlightRef.current = false;
       setGeneratingMode(null);
     }
-  }, [breakoutTarget, commitPageUpdate, confirmAction, forceEmptySeed, generationStreamPreview, handleSelectWithTab, notify, novelaiSubscription, runComicGenerationOnce]);
+  }, [breakoutTarget, commitPageUpdate, confirmAction, forceEmptySeed, generationStreamPreview, handleSelectWithTab, notify, novelaiSubscription, runComicGenerationOnce, manualKey, perUse, budget.remaining]);
 
   // 估算当前整页（含自动拆分区）总费用，与工作台生成条保持一致。
   const estimatedCost = useMemo(() => {
-    if (channelMode === 'per-use') return 0;
+    if (perUse) return 0;
     const plan = planComicPageZones(draft);
     const opusTier = novelaiSubscription.info?.tier ?? 3;
     const exhausted = novelaiSubscription.info?.usage?.isNegative === true;
@@ -2524,7 +2538,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         : estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, exhausted);
     }
     return total;
-  }, [channelMode, draft, forceEmptySeed, novelaiSubscription.info]);
+  }, [perUse, draft, forceEmptySeed, novelaiSubscription.info]);
 
   // 核心：整页生成（V5 Infill Variant C+ 精准锁框，超限自动拆双区并无缝拼合）
   const handleGeneratePage = useCallback(async (options?: {
@@ -2612,9 +2626,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           return estimateImageEditCost(compiled.params, 'inpaint', compiled.lockConfig.strength, false, opusTier, usageExhausted);
         };
 
-        let submitKey = readActiveApiKey();
+        let submitKey = manualKey || readActiveApiKey();
         const opusBaseCost = compiledZones.reduce((sum, item) => sum + estimateZoneCost(item.compiled, 3, false), 0);
-        const poolCheck = await prepareGenerationWithPool({
+        const poolCheck = manualKey ? { pooled: false as const } : await prepareGenerationWithPool({
           model: firstCompiled.params.model,
           estimatedCostWithOpus: opusBaseCost,
         });
@@ -2628,7 +2642,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           return fail(t('请先在全局设置中配置 NovelAI API Key'));
         }
 
-        const perUseChannel = getNaiChannelMode() === 'per-use';
+        const perUseChannel = perUse && !poolCheck.pooled;
         const opusTier = poolCheck.pooled ? (poolCheck.info?.tier ?? 3) : (novelaiSubscription.info?.tier ?? 3);
         const exhausted = poolCheck.pooled
           ? poolCheck.info?.usage?.isNegative === true
@@ -2644,14 +2658,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               ...(totalCost > 0
                 ? {
                   rememberKey: 'comic.generation-paid',
-                  rememberScope: { cost: totalCost, model: firstCompiled.params.model },
+                  rememberScope: confirmationCostScope(submitKey, totalCost, 1, budget.remaining, [firstCompiled.params.model, zoneCosts]),
                   tone: 'danger' as const,
                 }
                 : {}),
               title: totalCost > 0 ? t('确认消耗 Anlas 生成漫画整页') : t('确认生成漫画整页'),
               message: t('本次生成分为 {0} 区，预计消耗 {1}。确认后才会向 NovelAI 提交。', [
                 zoneCount,
-                formatGenerationCostLabel(totalCost, firstCompiled.params.model),
+                formatGenerationCostLabel(totalCost, firstCompiled.params.model, perUseChannel),
               ]),
               confirmLabel: totalCost > 0
                 ? t('消耗 {0} 点生成', [totalCost])
@@ -2662,9 +2676,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
         } else if (totalCost > 0) {
           const approved = await confirmAction({
             rememberKey: 'comic.generation-paid',
-            rememberScope: { cost: totalCost, model: firstCompiled.params.model },
+            rememberScope: confirmationCostScope(submitKey, totalCost, 1, budget.remaining, [firstCompiled.params.model, zoneCosts]),
             title: t('确认消耗 Anlas 生成漫画整页'),
-            message: t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model)]),
+            message: t('本次生成预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(totalCost, firstCompiled.params.model, perUseChannel)]),
             confirmLabel: t('消耗 {0} 点生成', [totalCost]),
             tone: 'danger',
           });
@@ -2946,7 +2960,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return promise;
     }
     return runGeneration();
-  }, [commitPageUpdate, confirmAction, forceEmptySeed, generatingMode, generationStreamPreview, notify, novelaiSubscription, revokeRemovedFallbackUrls, runComicGenerationOnce, trackFallbackBlobUrl]);
+  }, [commitPageUpdate, confirmAction, forceEmptySeed, generatingMode, generationStreamPreview, notify, novelaiSubscription, manualKey, perUse, budget.remaining, revokeRemovedFallbackUrls, runComicGenerationOnce, trackFallbackBlobUrl]);
 
   // 保留整页上下文，仅将目标格等比修边后回贴。
   const handleRedrawPanel = useCallback(async (panelId: string, strength: number) => {
@@ -2986,7 +3000,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     }
     const pageWidth = loaded.width;
     const pageHeight = loaded.height;
-    let submitKey = readActiveApiKey();
+    let submitKey = manualKey || readActiveApiKey();
     const opusBaseCost = estimateImageEditCost(
       compiled.params,
       'inpaint',
@@ -2996,7 +3010,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       false,
       { width: pageWidth, height: pageHeight },
     );
-    const poolCheck = await prepareGenerationWithPool({
+    const poolCheck = manualKey ? { pooled: false as const } : await prepareGenerationWithPool({
       model: compiled.params.model,
       estimatedCostWithOpus: opusBaseCost,
     });
@@ -3012,7 +3026,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       return;
     }
 
-    const perUseChannel = getNaiChannelMode() === 'per-use';
+    const perUseChannel = perUse && !poolCheck.pooled;
     const opusTier = poolCheck.pooled ? (poolCheck.info?.tier ?? 3) : (novelaiSubscription.info?.tier ?? 3);
     const exhausted = poolCheck.pooled
       ? poolCheck.info?.usage?.isNegative === true
@@ -3030,9 +3044,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     if (cost > 0) {
       const approved = await confirmAction({
         rememberKey: 'comic.generation-paid',
-        rememberScope: { cost, model: compiled.params.model },
+        rememberScope: confirmationCostScope(submitKey, cost, 1, budget.remaining, compiled.params.model),
         title: t('确认消耗 Anlas 重绘分镜格'),
-        message: t('本次重绘预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(cost, compiled.params.model)]),
+        message: t('本次重绘预计消耗 {0}。确认后才会向 NovelAI 提交。', [formatGenerationCostLabel(cost, compiled.params.model, false)]),
         confirmLabel: t('消耗 {0} 点重绘', [cost]),
         tone: 'danger',
       });
@@ -3132,7 +3146,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     } finally {
       generationInFlightRef.current = false;
     }
-  }, [commitPageUpdate, confirmAction, forceEmptySeed, generatingMode, generationStreamPreview, notify, novelaiSubscription, revokeRemovedFallbackUrls, runComicGenerationOnce]);
+  }, [commitPageUpdate, confirmAction, forceEmptySeed, generatingMode, generationStreamPreview, notify, novelaiSubscription, manualKey, perUse, budget.remaining, revokeRemovedFallbackUrls, runComicGenerationOnce]);
 
   // 整页底图统一落盘：优先上传 R2 获取短 URL，离线/访客环境才退回压缩后的 JPEG data URL
   const persistComicPageBlob = useCallback(async (blob: Blob, filename?: string): Promise<string> => {
@@ -5364,6 +5378,14 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     />
   );
 
+  const generationOptions = (
+    <div className="space-y-3 text-xs">
+      <GenerationKeySelect {...keyControl} keySelectorDisabled={Boolean(generatingMode)} />
+      <ComicGenerationFields draft={draft} forceEmptySeed={forceEmptySeed}
+        onForceEmptySeedChange={onForceEmptySeedChange} onUpdateDraft={applyDraftChange} />
+    </div>
+  );
+
   return (
     <div
       ref={comicAgentScopeRef}
@@ -5429,6 +5451,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
                   generatingPanelId={generatingPanelId}
                   generationStageText={zoneProgressPrefix ? `${zoneProgressPrefix}${describeStage(activeSession)}` : describeStage(activeSession)}
                   estimatedCost={estimatedCost}
+                  generationOptions={generationOptions}
                   breakoutCost={breakoutCost}
                   forceEmptySeed={forceEmptySeed}
                   onForceEmptySeedChange={onForceEmptySeedChange}
@@ -5751,7 +5774,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           cast={bookCastMembers}
           busy={generatingMode === 'breakout'}
           progress={describeStage(activeSession)}
-          costLabel={breakoutCost > 0 ? formatGenerationCostLabel(breakoutCost, draft.v5Model) : undefined}
+          generationOptions={generationOptions}
+          costLabel={breakoutCost > 0 ? formatGenerationCostLabel(breakoutCost, draft.v5Model, false) : undefined}
           onSubmit={subject => void handleGenerateBreakout(subject)}
           onStop={handleCancelGeneration}
           onClose={() => setBreakoutTarget(null)}

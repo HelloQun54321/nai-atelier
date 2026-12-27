@@ -15,6 +15,7 @@ import { api } from '../../services/api';
 import * as comicExporter from '../../services/comic/comicExporter';
 import * as fileDownload from '../../services/fileDownload';
 import * as generationSeries from '../../services/generationSeries';
+import { naiKeyVault } from '../../services/naiKeyVault';
 import * as naiKeyPool from '../../services/naiKeyPool';
 import * as naiService from '../../services/naiService';
 import * as anlasBudget from '../../services/anlasBudget';
@@ -3865,6 +3866,40 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
       fireEvent.keyDown(window, { key: 'Escape' });
       expect((await readSaved()).aiPage.breakoutLayers?.[0]).toMatchObject(page.aiPage.breakoutLayers![0]);
       expect(begin).toHaveBeenCalledTimes(1);
+    });
+
+    it('整页和透明前景共用本页配置，切换模型和密钥不提交，按次生成绕过 Key 池', async () => {
+      const { begin, descriptor, pool } = mockGeneration(8);
+      vi.spyOn(naiKeyVault, 'list').mockResolvedValue([
+        { id: 'primary', name: '主用', key: 'test-key', createdAt: 1 },
+        { id: 'secondary', name: '备用', key: 'test-secondary', createdAt: 2, billingMode: 'per-use' },
+      ]);
+      await renderWithDraftPage(buildPage());
+      click('生成选项');
+      const settings = within(screen.getByRole('dialog', { name: '生成选项' }));
+      fireEvent.change(await settings.findByRole('combobox', { name: '使用密钥' }), { target: { value: 'secondary' } });
+      fireEvent.click(settings.getByRole('button', { name: /Medium/ }));
+      expect(settings.getByLabelText('生成步数')).toHaveProperty('value', '14');
+      expect(settings.getByLabelText('生成步数')).toHaveProperty('disabled', true);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      showPanel();
+      click('添加破格前景');
+      const dialog = within(screen.getByRole('dialog', { name: '添加破格前景' }));
+      fireEvent.change(dialog.getByLabelText('前景提示词'), { target: { value: 'bird' } });
+      fireEvent.click(dialog.getByRole('button', { name: '生成选项' }));
+      const foreground = within(screen.getByRole('dialog', { name: '生成选项' }));
+      expect(foreground.getByLabelText('使用密钥')).toHaveProperty('value', 'secondary');
+      expect(foreground.getByLabelText('生成步数')).toHaveProperty('value', '14');
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(dialog.getByLabelText('前景提示词')).toHaveProperty('value', 'bird');
+      expect(descriptor).not.toHaveBeenCalled();
+      expect(begin).not.toHaveBeenCalled();
+      click('生成透明前景');
+      await waitFor(() => expect(begin).toHaveBeenCalledOnce());
+      expect(begin).toHaveBeenCalledWith(expect.objectContaining({ key: 'test-secondary', isolatedKey: true }));
+      expect(descriptor).toHaveBeenCalledWith(expect.objectContaining({ apiKey: 'test-secondary', approvedCost: 0 }));
+      expect(pool).not.toHaveBeenCalled();
+      expect(localStorage.getItem('nai_api_key')).toBe('test-key');
     });
 
     it('没有可用 Key 时不提交，Key 池选中免费额度后可原样继续', async () => {

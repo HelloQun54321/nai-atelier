@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { naiKeyVault } from '../../services/naiKeyVault';
 import type { LocalGenItem } from '../../types';
 import {
     approveGenerationSeries, beginGenerationSeries, getActiveGenerationKeys, getGenerationSeriesSession, getQueuedGenerationSeries,
@@ -525,6 +526,18 @@ it.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])('拒绝无效�
     expect(job.start).not.toHaveBeenCalled();
 });
 
+it('手选密钥的可恢复会话写入条目编号，浏览器的恢复记录不含密钥正文', async () => {
+    const scope = nextScope();
+    const { session } = beginGenerationSeries({ scope, key: 'synthetic-alt', isolatedKey: true, count: 1, agent: false, resumable: true,
+        meta: { experimentId: 'experiment', keyId: 'secondary' }, descriptor: descriptor() });
+    await vi.advanceTimersByTimeAsync(0);
+    const stored = localStorage.getItem('nai_generation_series_pending')!;
+    expect(stored).not.toContain('synthetic-alt');
+    expect(JSON.parse(stored)).toEqual([expect.objectContaining({ token: session.token, meta: { experimentId: 'experiment', keyId: 'secondary' } })]);
+    stopGenerationSeriesSession(session);
+    await vi.advanceTimersByTimeAsync(1_000);
+});
+
 it('可恢复会话关闭页面只暂停队列并保留记录，不取消后端任务', async () => {
     const scope = nextScope();
     const { session } = beginGenerationSeries({ scope, key: 'synthetic-key', count: 2, agent: false, resumable: true, meta: { experimentId: 'synthetic-experiment', roundId: 'round-1' }, descriptor: descriptor() });
@@ -550,6 +563,27 @@ it('重开页面接回可恢复任务：只查询既有 token，不重复提交�
     expect(job.start).not.toHaveBeenCalled();
     expect(job.get).toHaveBeenCalledWith('synthetic-key', 'restored-token');
     expect(listInterruptedGenerationSeries()).toEqual([]);
+});
+
+it('手选密钥的恢复记录只保存编号，条目不可用时不改用全局密钥', async () => {
+    const scope = nextScope();
+    sessionStorage.setItem('nai_api_key', 'synthetic-key');
+    const record = { scope, token: 'manual-token', count: 2, steps: 28, agent: false, state: 'running', startedAt: 1, meta: { keyId: 'secondary' } };
+    localStorage.setItem('nai_generation_series_pending', JSON.stringify([record]));
+    const list = vi.spyOn(naiKeyVault, 'list').mockResolvedValueOnce([]).mockResolvedValueOnce([
+        { id: 'secondary', name: '备用', key: 'synthetic-alt', createdAt: 1 },
+    ]);
+    try {
+        await restoreGenerationSeriesSessions();
+        expect(job.get).not.toHaveBeenCalled();
+        expect(getGenerationSeriesSession(scope)).toBeNull();
+        job.get.mockResolvedValueOnce(snapshot({ token: record.token, state: 'paused', requestedCount: 2 }));
+        await restoreGenerationSeriesSessions();
+        expect(getGenerationSeriesSession(scope)).toMatchObject({ token: record.token, key: 'synthetic-alt', isolatedKey: true });
+        expect(job.get).toHaveBeenCalledWith('synthetic-alt', record.token);
+        expect(job.start).not.toHaveBeenCalled();
+        expect(localStorage.getItem('nai_generation_series_pending')).not.toContain('synthetic-alt');
+    } finally { list.mockRestore(); }
 });
 
 it('后端任务已随服务重启结束：记录转成中断，供页面继续生成剩余', async () => {
