@@ -9,6 +9,7 @@ import { getLanguage, t, useLanguage } from '../services/i18n';
 import { formatGenerationDuration, readGenerationDurationMs } from '../services/generationDuration';
 import { collectPrunableRollCandidateIds, createDefaultRollTemplate, DEFAULT_NEW_ROLL_RULES, DEFAULT_ROLL_RULES, formatRollStyle, getRollArtistRange, getRollPinnedArtists, makePinnedRollRecordName, nextRollRecordName, normalizeRollAutoPruneKeepRounds, removeRollCandidates, ROLL_MAX_ARTISTS, rollCandidateToChain, rollExperimentSummary, rollSourceId, type RollAutoPruneKeepRounds, type RollChainArtistSource, type RollCandidate, type RollExperiment, type RollExperimentSummary, type RollRepeatCooldown, type RollRules, type RollSourceWeightMode } from '../services/styleRoll';
 import { beginRollRound, currentRollRound } from '../services/styleRollWorkflow';
+import { recentRollArtistCounts } from '../services/styleRollCore.mjs';
 import { getRollSeries, nextRollSeriesStep, ROLL_SERIES_STOP_LABELS, rollSeriesWouldOverflow, startRollSeries, stopRollSeries, type RollSeriesStopReason } from '../services/styleRollSeries';
 import { rollBatchView, rollFavoriteMatches, rollPendingCandidates, rollWorkspaceCandidates, type RollBatch } from '../services/styleRollWorkspace';
 import { ARTIST_SAMPLES_CHANGED, getArtistSampleLibrary, normalizeArtistSampleTag } from '../services/artistSamples';
@@ -243,9 +244,8 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const excludedArtistTags = useMemo(() => artistOverrides.filter(artist => artist.excluded).map(artist => artist.tag), [artistOverrides]);
   const effectiveLibrary = useMemo(() => {
     const source = chainArtistSource?.artists.map(artist => artist.tag) ?? library;
-    const keyOf = chainArtistSource ? normalizeArtistUsageKey : normalizeArtistSampleTag;
-    const available = chainArtistSource && sampledTags ? new Set([...sampledTags].map(keyOf)) : sampledTags;
-    return available ? source.filter(tag => available.has(keyOf(tag))) : source;
+    const available = sampledTags && new Set([...sampledTags].map(normalizeRollArtistKey));
+    return available ? source.filter(tag => available.has(normalizeRollArtistKey(tag))) : source;
   }, [chainArtistSource, library, sampledTags]);
   const chineseNames = useMemo(() => new Map(libraryEntries.map(entry => [normalizeArtistSampleTag(entry.name), entry.chinese || ''])), [libraryEntries]);
   const roundNumbers = useMemo(() => {
@@ -659,7 +659,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     const ids = collectPrunableRollCandidateIds(latest, protectedIds, autoPruneKeepRounds);
     if (!ids.length) return;
     busyRef.current = true; setBusy(true);
-    try { await store(removeRollCandidates(latest, ids)); }
+    try { await store({ ...removeRollCandidates(latest, ids), recentArtistCounts: recentRollArtistCounts(latest) }); }
     catch { notify(t('本轮已生成，旧轮清理失败'), 'error'); }
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }
   };

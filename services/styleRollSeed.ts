@@ -1,7 +1,7 @@
 import { parsePromptTags } from './tagTranslations';
 
-/** 词库匹配键：大小写、下划线与括号前空格不影响裸画师名识别。 */
-export const normalizeRollArtistKey = (tag: string) => tag.trim().replaceAll('_', ' ').replace(/\s*\(/g, ' (').replace(/\s+/g, ' ').toLowerCase();
+import { normalizeRollArtistKey } from './styleRollCore.mjs';
+export { normalizeRollArtistKey } from './styleRollCore.mjs';
 const isArtistToken = (token: { start?: number; end?: number; displayTag: string }, prompt: string, knownArtists?: ReadonlySet<string>) => {
   if (token.start === undefined || token.end === undefined) return false;
   const raw = prompt.slice(token.start, token.end);
