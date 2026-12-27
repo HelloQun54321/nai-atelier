@@ -60,7 +60,7 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$app"
           runtime="$app/Contents/Resources/runtime"
           for file in "$app/Contents/MacOS/NAI Atelier" "$runtime/node" "$runtime/node_modules/@cloudflare/workerd-darwin-arm64/bin/workerd" "$runtime/node_modules/onnxruntime-node/bin/napi-v3/darwin/arm64/onnxruntime_binding.node"; do
-            lipo -verify_arch arm64 "$file"
+            lipo "$file" -verify_arch arm64
           done
           echo "NAI_DESKTOP_TEST_EXE=$app/Contents/MacOS/NAI Atelier" >> "$GITHUB_ENV"
       - name: 验证首屏、窄窗口设置、备份与重启后的数据
