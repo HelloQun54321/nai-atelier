@@ -3,6 +3,8 @@ import { TRANSPARENT_WEIGHT_MAX, TRANSPARENT_WEIGHT_MIN } from '../services/tran
 import { diffAgentClientDraft, normalizeAgentLabDraft } from '../services/agentLabSync.mjs';
 import { restorePromptVersion } from '../services/agentPromptChanges.mjs';
 import { vibeBaseModel, vibeStrength } from '../services/vibeProtocol.mjs';
+import { normalizeRollArtistKey } from '../services/styleRollCore.mjs';
+import { artistTag, executeRollGeneration, readRollBlocklist, readRollRecord, rollExecutionContext, saveArtistBlocklist, writeRollRecord } from './agent-style-roll.mjs';
 import { getNovelAiModelProfile } from './novelai-agent-knowledge.mjs';
 import {
   executeBackendPostprocess,
@@ -518,7 +520,7 @@ export function createCreativeAgentTools(ctx) {
     {
       name: 'manage_style_roll',
       label: '无头管理与执行 Style Roll 串',
-      description: '完全在后端无头执行 Roll 串，无需切换或停留在 Roll 页面：读记录与连续 Roll 状态（get_state）、发起一轮抽取与生图（run_round）、补齐未出图（generate_pending）、后台连续 Roll（run_series/stop_series）、保存候选为风格串（save_candidates）、及增删改 Roll 记录与预设。',
+      description: '完全在后端无头执行 Roll 串，无需切换或停留在 Roll 页面：读记录与连续 Roll 状态（get_state）、发起一轮抽取与生图（run_round）、补齐未出图（generate_pending）、仅在用户明确要求时后台连续 Roll（run_series/stop_series）、保存候选为风格串（save_candidates）、及增删改 Roll 记录与预设。只抽不生成用 run_round 并传 generate=false。补图用 ids 指定，省略时只补本轮，count 为本次补图上限。只更新 payload 中的 template、rules、artists、pinnedArtists、sampledOnly、chainArtistSource 或 name，预设只含名称与模板。',
       parameters: Type.Object({
         action: Type.Union([
           Type.Literal('get_state'), Type.Literal('run_round'), Type.Literal('generate_pending'),
@@ -549,8 +551,8 @@ export function createCreativeAgentTools(ctx) {
         reason: Type.Optional(Type.String()),
       }),
       execute: async (_id, args) => {
-        const id = text(args.id || args.experimentId).trim().slice(0, 200);
-        const encoded = encodeURIComponent(id);
+        const id = text(args.id || args.experimentId).trim();
+        if (args.id && args.experimentId && args.id !== args.experimentId) throw new Error('Roll 记录 ID 不一致');
         const payload = args.payload && typeof args.payload === 'object' ? args.payload : {};
         switch (args.action) {
           case 'get_state': {
@@ -561,77 +563,59 @@ export function createCreativeAgentTools(ctx) {
             const stopped = rollEngine.stopSeries(keyHash(), 'user_stop');
             return { content: jsonText(stopped), details: stopped };
           }
-          case 'run_round': {
-            const shouldGen = args.generate !== false;
-            const roundArgs = {
-              experimentId: id || undefined,
-              count: clamp(args.count, 1, 24, 1),
-              generate: shouldGen,
-              ...(typeof args.sampledOnly === 'boolean' ? { sampledOnly: args.sampledOnly } : {}),
-            };
-            if (shouldGen && !isFullAccess()) {
-              return pending('run_roll_round', id, `发起 Roll 串抽取并生成 ${roundArgs.count} 张？`, [text(args.reason), '将在后端抽取候选并调用当前 NovelAI Key 生成，遇错立即停止。'].filter(Boolean).join('\n'), roundArgs);
-            }
-            const res = await rollEngine.runRound({ ...roundArgs, project, readProject, searchTags: (q, l) => agent.searchTags(q, l), changed, signal: project.signal });
-            return { content: jsonText(res), details: res };
-          }
-          case 'generate_pending': {
-            const genArgs = { experimentId: id || undefined, ids: Array.isArray(args.ids) ? args.ids.slice(0, 24) : undefined };
-            if (!isFullAccess()) {
-              return pending('generate_roll_pending', id, '补齐 Roll 串待生成候选？', [text(args.reason), '将在后端为未出图候选调用当前 NovelAI Key 生成。'].filter(Boolean).join('\n'), genArgs);
-            }
-            const res = await rollEngine.generatePending({ ...genArgs, project, readProject, changed, signal: project.signal });
-            return { content: jsonText(res), details: res };
-          }
+          case 'run_round':
+          case 'generate_pending':
           case 'run_series': {
-            const seriesArgs = {
-              experimentId: id || undefined,
-              count: clamp(args.count, 1, 24, 4),
-              maxRounds: Math.floor(clamp(args.maxRounds, 1, 5000, 500)),
-              stopAtPercent: clamp(args.stopAtPercent, 0, 100, 5),
-              stopAtPoints: Math.max(0, Math.floor(clamp(args.stopAtPoints, 0, 1_000_000_000, 0))),
-            };
-            if (!isFullAccess()) {
-              return pending('run_roll_series', id, `启动后端连续 Roll（最多 ${seriesArgs.maxRounds} 轮）？`, [text(args.reason), `每轮 ${seriesArgs.count} 张，达到 Opus ≤ ${seriesArgs.stopAtPercent}%、点数 ≤ ${seriesArgs.stopAtPoints} 或遇任何报错立即停止。`].filter(Boolean).join('\n'), seriesArgs);
+            const series = args.action === 'run_series', fill = args.action === 'generate_pending';
+            if ((series || fill) && args.generate === false) throw new Error('只抽取不生图请用 run_round 并设置 generate=false');
+            const ctx = rollExecutionContext(project, agent, readProject, changed, isFullAccess());
+            const input = { experimentId: id, count: args.count ?? (series ? 4 : fill ? 24 : 1),
+              ...(typeof args.sampledOnly === 'boolean' ? { sampledOnly: args.sampledOnly } : {}) };
+            if (!series && !fill && args.generate === false) {
+              const result = await rollEngine.runRound({ ...ctx, ...input, generate: false });
+              return { content: jsonText(result), details: result };
             }
-            const res = rollEngine.startSeries({ ...seriesArgs, keyHash: keyHash(), project, readProject, searchTags: (q, l) => agent.searchTags(q, l), changed });
-            return { content: jsonText(res), details: res };
+            const limits = series ? { stopAtPercent: args.stopAtPercent ?? 5, stopAtPoints: args.stopAtPoints ?? 0 } : undefined;
+            const plan = await rollEngine.planGeneration({ ...ctx, ...input, limits, pending: fill,
+              ids: args.ids ?? args.candidateIds ?? (args.candidateId !== undefined ? [args.candidateId] : undefined) });
+            if (plan.result) return { content: jsonText(plan.result), details: plan.result };
+            const operation = series ? 'run_roll_series' : fill ? 'generate_roll_pending' : 'run_roll_round';
+            const bound = { ...plan.bound, ...(series ? { ...limits, maxRounds: args.maxRounds ?? 500 } : {}) };
+            if (!isFullAccess()) {
+              const count = fill ? bound.ids.length : bound.count;
+              const title = series ? `连续 Roll「${plan.name}」最多 ${bound.maxRounds} 轮？`
+                : fill ? `补齐「${plan.name}」的 ${count} 张待生成候选？` : `抽取「${plan.name}」并生成最多 ${count} 张？`;
+              const cost = bound.channel === 'per-use' ? `按次渠道，最多请求 ${count} 次，实际费用由渠道结算。`
+                : `每张预计 ${bound.approvedCost} Anlas，合计最多 ${bound.approvedCost * count * (bound.maxRounds ?? 1)} Anlas。费用上涨或出错立即停止。`;
+              const stop = series ? `每轮最多 ${count} 张。Opus ≤ ${limits.stopAtPercent}%、点数 ≤ ${limits.stopAtPoints} 或无法核实额度时停止。` : '';
+              return pending(operation, bound.experimentId, title, [text(args.reason), cost, stop].filter(Boolean).join('\n'), bound);
+            }
+            const result = await executeRollGeneration(rollEngine, operation, ctx, bound);
+            return { content: jsonText(result), details: result };
           }
           case 'save_candidates': {
-            const res = await rollEngine.saveCandidates({ readProject, experimentId: id || undefined, candidateIds: args.candidateIds || args.ids || [], changed });
-            return { content: jsonText(res), details: res };
-          }
-          case 'create_experiment': {
-            const res = await readProject('/api/style-roll', { method: 'POST', body: { ...payload, ...(args.name ? { name: text(args.name).slice(0, 160) } : {}) } });
-            changed('style_roll');
-            return { content: jsonText(res), details: res };
-          }
-          case 'update_experiment': {
-            if (!id) throw new Error('更新 Roll 记录必须提供 id');
-            const res = await readProject(`/api/style-roll/${encoded}`, { method: 'PUT', body: { ...payload, ...(args.name ? { name: text(args.name).slice(0, 160) } : {}) } });
-            changed('style_roll');
-            return { content: jsonText(res), details: res };
-          }
-          case 'delete_experiment': {
-            if (!id) throw new Error('删除 Roll 记录必须提供 id');
-            return pending('delete_roll_experiment', id, `删除 Roll 串记录「${text(args.name || id).slice(0, 100)}」？`, [text(args.reason), '确认后将移除该 Roll 记录及未保存候选。'].filter(Boolean).join('\n'), { id });
+            const result = await rollEngine.saveCandidates({ readProject, experimentId: id, changed, signal: project.signal,
+              candidateIds: args.candidateIds ?? args.ids ?? (args.candidateId !== undefined ? [args.candidateId] : []) });
+            return { content: jsonText(result), details: result };
           }
           case 'list_presets':
             return { content: jsonText(await readProject('/api/style-roll/presets')) };
-          case 'create_preset': {
-            const res = await readProject('/api/style-roll/presets', { method: 'POST', body: { ...payload, ...(args.name ? { name: text(args.name).slice(0, 120) } : {}) } });
-            changed('style_roll');
-            return { content: jsonText(res), details: res };
-          }
+          case 'create_experiment':
+          case 'update_experiment':
+          case 'create_preset':
           case 'update_preset': {
-            if (!id) throw new Error('更新 Roll 预设必须提供 id');
-            const res = await readProject(`/api/style-roll/presets/${encoded}`, { method: 'PUT', body: { ...payload, ...(args.name ? { name: text(args.name).slice(0, 120) } : {}) } });
-            changed('style_roll');
-            return { content: jsonText(res), details: res };
+            const result = await writeRollRecord({ readProject, project, changed }, { id, name: args.name, payload,
+              preset: args.action.endsWith('_preset'), create: args.action.startsWith('create_') });
+            return { content: jsonText(result), details: result };
           }
+          case 'delete_experiment':
           case 'delete_preset': {
-            if (!id) throw new Error('删除 Roll 预设必须提供 id');
-            return pending('delete_roll_preset', id, `删除 Roll 预设「${text(args.name || id).slice(0, 100)}」？`, [text(args.reason), '确认后将删除该 Roll 预设。'].filter(Boolean).join('\n'), { id });
+            const preset = args.action === 'delete_preset';
+            const record = await readRollRecord(readProject, id, preset);
+            const label = preset ? '预设' : '记录';
+            return pending(preset ? 'delete_roll_preset' : 'delete_roll_experiment', record.id, `删除 Roll ${label}「${record.name}」？`,
+              [text(args.reason), preset ? '将永久删除该预设。' : '将永久删除记录及候选，保留历史原图和已存风格串。'].filter(Boolean).join('\n'),
+              { id: record.id, revision: record.revision });
           }
           default:
             throw new Error('不支持的 Style Roll 操作');
@@ -655,7 +639,7 @@ export function createCreativeAgentTools(ctx) {
         pack: Type.Optional(Type.Union([Type.Literal('v45'), Type.Literal('v5')])),
         favorite: Type.Optional(Type.Boolean()),
         regenerate: Type.Optional(Type.Boolean()),
-        artists: Type.Optional(Type.Array(Type.String(), { maxItems: 5000 })),
+        artists: Type.Optional(Type.Array(Type.String(), { maxItems: 1000 })),
         offset: Type.Optional(Type.Integer({ minimum: 0 })),
         limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 50 })),
         field: Type.Optional(Type.Union([Type.Literal('template'), Type.Literal('sample')])),
@@ -669,14 +653,13 @@ export function createCreativeAgentTools(ctx) {
         const payload = args.payload && typeof args.payload === 'object' ? args.payload : {};
         switch (args.action) {
           case 'search': {
-            const q = text(args.query || args.tag).trim();
+            const q = text(args.query || args.tag).trim().replace(/^artists?\s*:\s*/i, '');
             const limit = Math.floor(clamp(args.limit, 1, 50, 20));
-            const rawTags = await agent.searchTags(q || 'artist:', limit * 2);
-            const artists = (Array.isArray(rawTags) ? rawTags : []).filter(item => item.category === 1 || String(item.tag || '').startsWith('artist:')).slice(0, limit);
-            let blocklist = [];
-            try { const bl = await readProject('/api/style-roll/blocklist'); blocklist = Array.isArray(bl?.artists) ? bl.artists : []; } catch { /* 忽略 */ }
-            const blockedSet = new Set(blocklist.map(v => String(v).toLowerCase()));
-            const res = { query: q, count: artists.length, items: artists.map(item => ({ ...item, blocked: blockedSet.has(String(item.tag || '').toLowerCase()) })) };
+            const rawTags = q ? await agent.searchTags(q, limit * 2)
+              : (await agent.directoryCatalogMembers('artists')).slice(0, limit).map(item => ({ tag: item.name, category: '画师' }));
+            const artists = rawTags.filter(item => item.category === '画师' || item.category === 1 || /^artist:/i.test(item.tag)).slice(0, limit);
+            const blockedSet = new Set((await readRollBlocklist(readProject)).map(normalizeRollArtistKey));
+            const res = { query: q, count: artists.length, items: artists.map(item => ({ ...item, blocked: blockedSet.has(normalizeRollArtistKey(artistTag(item.tag))) })) };
             return { content: jsonText(res), details: res };
           }
           case 'get_favorites': {
@@ -692,17 +675,7 @@ export function createCreativeAgentTools(ctx) {
           case 'get_blocklist':
             return { content: jsonText(await readProject('/api/style-roll/blocklist')) };
           case 'set_blocklist': {
-            const prevRes = await readProject('/api/style-roll/blocklist').catch(() => ({ artists: [] }));
-            const prevSet = new Set((prevRes?.artists || []).map(v => text(v).trim().toLowerCase()));
-            const artists = Array.isArray(args.artists) ? args.artists.map(v => text(v).trim()).filter(Boolean) : Array.isArray(payload.artists) ? payload.artists : [];
-            const res = await readProject('/api/style-roll/blocklist', { method: 'PUT', body: { artists } });
-            // 宪法规则：屏蔽画师成功时单向取消其偏好收藏。
-            for (const tag of artists) {
-              if (!prevSet.has(tag.toLowerCase())) {
-                await setArtistFavoriteBackend(readProject, tag, false, changed).catch(() => {});
-              }
-            }
-            changed('style_roll');
+            const res = await saveArtistBlocklist(readProject, args.artists ?? payload.artists, changed);
             return { content: jsonText(res), details: res };
           }
           case 'get_sample_status':

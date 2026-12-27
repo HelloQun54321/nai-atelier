@@ -7,6 +7,7 @@ export const DEFAULT_NEW_ROLL_RULES: RollRules;
 export const DEFAULT_ROLL_PROMPT: string;
 export const DEFAULT_ROLL_NEGATIVE: string;
 export const DEFAULT_ROLL_CHARACTER_PROMPT: string;
+export function createRollTemplateDefaults(steps: number, model?: string): RollTemplate;
 export function validTag(value: unknown): value is string;
 export function validWeight(value: unknown): value is number;
 export function normalizeRollArtistKey(tag: string): string;
@@ -39,5 +40,8 @@ export interface PreparedRollPool { summary: RollPoolSummary }
 export function prepareRollPool(experiment: RollExperiment, library?: string[] | Map<string, string>, options?: RollPoolOptions): PreparedRollPool;
 export function drawRollCandidates(pool: PreparedRollPool, count: number, createId: () => string, random?: () => number): RollCandidate[];
 export function appendRollRound(experiment: RollExperiment, candidates: RollCandidate[], sampledOnly: boolean, createId: () => string): RollExperiment;
+export function rollCandidateChainName(experiment: RollExperiment, candidate: RollCandidate): string;
+export function validateRollHistoryOrder(order: unknown): asserts order is { ids: string[] };
+export function readRollHistoryPage(ids: string[], items: LocalGenItem[]): LocalGenItem[];
 export function rollCandidateImages(experiment: RollExperiment, history: LocalGenItem[]): Map<string, LocalGenItem>;
 export function rollPendingCandidates(experiment: RollExperiment, images: ReadonlyMap<string, LocalGenItem>, ids?: readonly string[]): RollCandidate[];

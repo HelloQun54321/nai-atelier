@@ -8,6 +8,7 @@ import { ChainList } from './components/ChainList';
 import { useConfirmDialog } from './components/ConfirmDialog';
 import { ImageActivityProvider } from './components/SmartImage';
 import { db } from './services/dbService';
+import { AGENT_ROLL_FINISHED } from './services/agentRollSession';
 import { collectionRevision, collectionSnapshot, subscribeCollection } from './services/collectionFavorites';
 import { getPromptTidyState } from './services/promptTidyPresets';
 import { api, NAI_ACCOUNTING_ERROR_EVENT } from './services/api';
@@ -519,6 +520,16 @@ const App = () => {
     scheduleToastDismiss(durationMs);
   }, [scheduleToastDismiss]);
 
+  useEffect(() => {
+    const finish = (event: Event) => {
+      const { label, error } = (event as CustomEvent).detail;
+      if (error || label) notify(t(error || label), error ? 'error' : 'success');
+      window.dispatchEvent(new CustomEvent('nai-project-data-changed', { detail: { resource: 'style_roll', action: 'finish_roll_series' } }));
+    };
+    window.addEventListener(AGENT_ROLL_FINISHED, finish);
+    return () => window.removeEventListener(AGENT_ROLL_FINISHED, finish);
+  }, [notify]);
+
   const saveLibraryDirectoryState = React.useCallback(async (next: PromptLibraryTreeState) => {
     ++directoryLoadRevision.current;
     const saved = await savePromptLibraryDirectories(next);
@@ -730,7 +741,11 @@ const App = () => {
     };
     if (collectionRevision()) updateCollectionSnapshot();
     const unsubscribe = subscribeCollection(updateCollectionSnapshot);
-    const refreshAgentChanges = () => {
+    const refreshAgentChanges = (event: Event) => {
+      const { resource, action } = (event as CustomEvent).detail || {};
+      if (resource === 'roll_blocklist' || action === 'delete_artist') publishWorkspaceSync('roll-blocklist');
+      if (resource === 'style_roll' || action === 'delete_roll_experiment') { publishWorkspaceSync('style-roll'); return; }
+      if (action === 'run_roll_series' || action === 'run_roll_round' || action === 'generate_roll_pending') return;
       void refreshData(true);
       void loadInspirations(true);
       publishWorkspaceSync('chains', { action: 'agent' });

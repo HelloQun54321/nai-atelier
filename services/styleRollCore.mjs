@@ -14,6 +14,11 @@ export const DEFAULT_NEW_ROLL_RULES = {
 export const DEFAULT_ROLL_PROMPT = 'masterpiece, very aesthetic, best quality, absurdres, highres, no text, intricate details, ultra-detailed, depth of field, shiny skin, realistic skin surface, cinematic lighting, year 2025, simple background, {style}';
 export const DEFAULT_ROLL_CHARACTER_PROMPT = '1girl, solo, upper body, looking at viewer';
 export const DEFAULT_ROLL_NEGATIVE = 'worst quality, lowres, bad quality, jpeg artifacts, very displeasing, logo, chromatic aberration, scan artifacts, film grain, artistic error, multiple views, dithering, halftone, too many watermarks, blank page, screentone, negative space, watermark, signature, bad anatomy, bad hands, blurry';
+export function createRollTemplateDefaults(steps, model = 'nai-diffusion-4-5-full') {
+  return { prompt: DEFAULT_ROLL_PROMPT, characterPrompt: DEFAULT_ROLL_CHARACTER_PROMPT, negativePrompt: DEFAULT_ROLL_NEGATIVE, characters: [],
+    params: { model, width: 832, height: 1216, steps, scale: 5, sampler: 'k_euler_ancestral', qualityToggle: false, ucPreset: 4, seed: 0, characters: [] } };
+}
+
 /** 单条 Roll 配方最多包含的画师数；足够覆盖较长的风格串，同时保留数据与界面安全边界。 */
 export const ROLL_MAX_ARTISTS = 64;
 const tenth = (value) => Math.round(value * 10) / 10;
@@ -406,6 +411,29 @@ export function appendRollRound(experiment, added, sampledOnly, createId) {
     candidates: [...experiment.candidates, ...added], rounds: [...experiment.rounds, round],
     ...(experiment.recentArtistCounts ? { recentArtistCounts: [countArtists(added), ...experiment.recentArtistCounts.slice(0, 1)] } : {}),
   };
+}
+
+export function rollCandidateChainName(experiment, candidate) {
+  const index = experiment.candidates.indexOf(candidate) + 1;
+  const leadArtists = [...candidate.tags].sort((a, b) => b.weight - a.weight).slice(0, 2).map(item => item.tag).join(' / ');
+  return `${experiment.name} · ${index}${leadArtists ? ` · ${leadArtists}` : ''}`.slice(0, 120);
+}
+
+export function validateRollHistoryOrder(order) {
+  if (!Array.isArray(order?.ids) || !order.ids.every(id => typeof id === 'string' && id) || new Set(order.ids).size !== order.ids.length) throw new Error('Roll 历史读取回执无效');
+}
+
+/** 任何一页缺图或缺候选标记都不可当成尚未生成。调用方按索引顺序拿回完整的一页。 */
+export function readRollHistoryPage(ids, items) {
+  if (!Array.isArray(items)) throw new Error('Roll 历史读取回执无效');
+  const byId = new Map(items.map(item => [item?.id, item]));
+  return ids.map(id => {
+    const item = byId.get(id);
+    if (!item) throw new Error('Roll 历史已变化，请刷新后重试');
+    if (!item.sourceChainId || !Number.isFinite(item.createdAt) || (!item.edit && (!Array.isArray(item.modules) || !item.modules.length ||
+      !item.modules.every(module => typeof module?.id === 'string' && module.id)))) throw new Error('Roll 历史读取回执无效');
+    return item;
+  });
 }
 
 /** 页面和助手按原图的候选标记归位。旧助手标记只读，改模板或 Seed 不影响已出图候选。 */

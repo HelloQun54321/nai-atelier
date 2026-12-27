@@ -1,6 +1,7 @@
 import { compactRollExperiment, rollExperimentSummary, rollGenerationInput, rollGenerationParams, rollRoundConditionKey, rollSourceId, rollCandidateModuleId, ROLL_EXPERIMENT_MAX_CHARS, validateRollBlocklist, validateRollExperiment, validateRollPreset, type RollExperiment, type RollPreset } from '../../services/styleRoll';
 import { buildTextGenerationDescriptor } from '../../services/naiTextGeneration';
 import { resolveRuntimePayload } from '../../services/naiRuntime';
+import { applyForceFreeResolution, OPUS_FREE_PIXEL_LIMIT } from '../../services/aspectRatio';
 import { error, json, type RouteContext } from './types';
 import { ensureHistoryRecycleSchema, newRollReferenceConflict, rollExperimentKeyPrefix } from './historyRecycleSchema';
 
@@ -89,21 +90,23 @@ export async function handleStyleRollRoute({ path, method, request, db, currentU
     try {
       const experiment: unknown = JSON.parse(row.value);
       validateRollExperiment(experiment);
-      const input = await request.json() as { revision: number; candidateId?: string; quoteOnly?: boolean; runtime?: unknown };
+      const input = await request.json() as { revision: number; candidateId?: string; quoteOnly?: boolean; runtime?: unknown; forceEmptySeed?: boolean; forceFreeResolution?: boolean };
       if (experiment.archived || input.revision !== experiment.revision) return error('记录已更新，请重新确认后继续', 409);
       const runtime = resolveRuntimePayload(input.runtime);
       if (!runtime || !runtime.models.includes(experiment.template.params.model || '')) return error('当前模型或生成规则不可用', 400);
+      const params = applyForceFreeResolution(rollGenerationParams(experiment.template), input.forceFreeResolution === true, runtime.freeMaxArea || OPUS_FREE_PIXEL_LIMIT);
+      const forceEmptySeed = input.forceEmptySeed === true;
       if (input.quoteOnly === true) {
         // 画师词不参与计费。预估只返回计费参数，不构造或保存临时候选。
         const { payload } = buildTextGenerationDescriptor({
           operation: 'text-to-image', prompt: experiment.template.prompt, negative: experiment.template.negativePrompt,
-          params: rollGenerationParams(experiment.template), history: {}, approvedCost: 0,
+          params, forceEmptySeed, history: {}, approvedCost: 0,
         }, runtime);
         return json({ payload });
       }
       const candidate = experiment.candidates.find(item => item.id === input.candidateId && !item.archived);
       if (!candidate) return error('找不到指定的 Roll 候选', 404);
-      return json({ descriptor: buildTextGenerationDescriptor(rollGenerationInput(experiment, candidate), runtime) });
+      return json({ descriptor: buildTextGenerationDescriptor({ ...rollGenerationInput(experiment, candidate, params), forceEmptySeed }, runtime) });
     } catch (cause) { return error(cause instanceof Error ? cause.message : 'Roll 生成参数无效', 400); }
   }
   // 记录删除与候选一致：二次确认后彻底移除，不再保留可恢复的回收站。

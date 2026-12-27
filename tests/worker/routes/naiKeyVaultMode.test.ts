@@ -6,11 +6,11 @@ import { INIT_SQL, type D1Database, type RouteContext } from '../../../worker/ro
 let sqlite: DatabaseSync;
 let db: D1Database;
 
-const invoke = async (method: string, path: string, body?: unknown) => {
+const invoke = async (method: string, path: string, body?: unknown, authorization?: string) => {
   const request = new Request(`http://localhost${path}`, {
     method,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(authorization ? { authorization } : {}) },
   });
   return (await handleNaiKeyVaultRoute({
     request, url: new URL(request.url), path, method, db,
@@ -85,4 +85,12 @@ it('Key 池配置持久化到 settings，自动过滤按次渠道与无效 ID，
 
   await invoke('DELETE', `/api/nai-key-vault/${k2}`);
   expect(await readPool()).toMatchObject({ enabled: false, memberIds: [], avoidBusy: false });
+});
+
+it('所选渠道只回地址与按次标记，不回传 Key 或其他成员', async () => {
+  await invoke('POST', '/api/nai-key-vault', { key: 'synthetic-pay', gatewayUrl: 'https://pay.example', billingMode: 'per-use' });
+  const perUse = await invoke('GET', '/api/nai-key-vault/connection', undefined, 'Bearer synthetic-pay');
+  expect(await perUse.json()).toEqual({ gatewayUrl: 'https://pay.example', billingMode: 'per-use' });
+  const official = await invoke('GET', '/api/nai-key-vault/connection', undefined, 'Bearer pst-synthetic');
+  expect(await official.json()).toEqual({ gatewayUrl: '' });
 });

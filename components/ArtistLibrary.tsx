@@ -434,6 +434,7 @@ export const ArtistLibrary: React.FC<ArtistLibraryProps> = ({ notify, onNavigate
         let cancelled = false;
         const changed = (event: Event) => {
             const tags = (event as CustomEvent<string[]>).detail;
+            if (!Array.isArray(tags)) { cancelled = true; setBlockedStatus('loading'); setBlockedRetry(value => value + 1); return; }
             blockedChangesRef.current = { revision: blockedChangesRef.current.revision + 1, tags };
             cancelled = true; setBlockedArtists(tags); setBlockedStatus('ready');
         };

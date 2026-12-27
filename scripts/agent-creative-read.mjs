@@ -1,22 +1,16 @@
-import { rollCandidateImages, rollSourceId } from '../services/styleRollCore.mjs';
+import { readRollHistoryPage, rollCandidateImages, rollSourceId, validateRollHistoryOrder } from '../services/styleRollCore.mjs';
 
 /** 只在完整读到原图列表后才判断缺图。分页中途丢记录或读取异常不能触发付费补图。 */
 export async function readRollCandidateImages(requestJson, experiment) {
   if (!experiment.id || !Array.isArray(experiment.candidates)) throw new Error('Roll 候选历史条件缺失');
   const source = rollSourceId(experiment.id);
   const order = await requestJson(`/api/local-history/browse?${new URLSearchParams({ source, sort: 'oldest' })}`);
-  if (!Array.isArray(order?.ids)) throw new Error('Roll 历史读取回执无效');
+  validateRollHistoryOrder(order);
   const history = [];
   for (let offset = 0; offset < order.ids.length; offset += 100) {
     const ids = order.ids.slice(offset, offset + 100);
     const page = await requestJson('/api/local-history/browse-page', { method: 'POST', body: { ids } });
-    if (!Array.isArray(page?.items)) throw new Error('Roll 历史读取回执无效');
-    const byId = new Map(page.items.map(item => [item.id, item]));
-    for (const id of ids) {
-      const item = byId.get(id);
-      if (!item) throw new Error('Roll 历史已变化，请刷新后重试');
-      history.push(item);
-    }
+    history.push(...readRollHistoryPage(ids, page?.items));
   }
   return rollCandidateImages(experiment, history);
 }

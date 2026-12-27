@@ -26,7 +26,7 @@ import { AgentModelControl } from './AgentModelControl';
 import { useAgentRuntimeRecheck } from './useAgentRuntimeRecheck';
 import type { AgentDisplayPreferences } from '../services/agentDisplayPreferences';
 import { isAgentTaskRunning, type AgentCharacterReference, type AgentPromptApplied, type AgentPromptApplication, type AgentPromptBeforeApply, type AgentPromptCheckpoint, type AgentQuestionAnswer, type AgentQuestionRequest, type PromptAgentEvent, type PromptAgentTask } from '../services/promptAgent';
-import { appearanceScrollBehavior } from '../services/appearancePreferences';
+import { appearanceScrollBehavior, getForceEmptySeed, getForceFreeResolution } from '../services/appearancePreferences';
 import { beginSidebarTransition, endSidebarTransition } from '../services/sidebarTransition';
 import { beginExportTarget } from '../services/exportLocation';
 import { createUuid } from '../services/id';
@@ -1128,9 +1128,11 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
               const isHistoryMove = ['delete_history', 'clear_history', 'cleanup_history'].includes(patch.action);
               const isHistoryRestore = patch.action === 'restore_history';
               const isHistoryPurge = patch.action === 'purge_history';
-              const fullAccess = (await promptAgentService.getConfig().catch(() => null))?.permissionMode === 'full';
-              // 完全访问模式直接放行全部项目操作（含编码、删除、清空、写盘等）；标准模式继续弹窗确认。
-              const accepted = fullAccess ? true : await confirmAction({ ...(isHistoryPurge ? {} : { rememberKey: `agent.project.${patch.action}`, rememberScope: isEncoding ? confirmationCostScope(approvalKey, encodingCost, 1, Number.POSITIVE_INFINITY, [patch.payload?.model, patch.payload?.informationExtracted]) : isLocalAccess ? [approvalKey, patch.payload] : patch.payload }), title: patch.title, message: patch.consequence, confirmLabel: isHistoryMove ? '移入回收站' : isHistoryPurge ? '永久删除，无法恢复' : isHistoryRestore ? '恢复所选历史' : isEncoding ? Number.isFinite(encodingCost) ? `消耗 ${encodingCost} Anlas 并生成` : '确认费用并生成' : isLocalAccess ? patch.payload?.access === 'write' ? '允许保存' : '允许读取' : '确认执行', ...(isEncoding || isLocalAccess ? {} : { tone: 'danger' as const }) });
+              const rollDelete = patch.action === 'delete_roll_experiment' || patch.action === 'delete_roll_preset';
+              const rollCharge = ['run_roll_round', 'run_roll_series', 'generate_roll_pending'].includes(patch.action);
+              // Roll 删除始终二次确认，标准权限下的本轮费用不沿用之前的确认。
+              const fullAccess = !rollDelete && !rollCharge && (await promptAgentService.getConfig().catch(() => null))?.permissionMode === 'full';
+              const accepted = fullAccess ? true : await confirmAction({ ...(isHistoryPurge || rollDelete || rollCharge ? {} : { rememberKey: `agent.project.${patch.action}`, rememberScope: isEncoding ? confirmationCostScope(approvalKey, encodingCost, 1, Number.POSITIVE_INFINITY, [patch.payload?.model, patch.payload?.informationExtracted]) : isLocalAccess ? [approvalKey, patch.payload] : patch.payload }), title: patch.title, message: patch.consequence, confirmLabel: isHistoryMove ? '移入回收站' : isHistoryPurge ? '永久删除，无法恢复' : isHistoryRestore ? '恢复所选历史' : isEncoding ? Number.isFinite(encodingCost) ? `消耗 ${encodingCost} Anlas 并生成` : '确认费用并生成' : isLocalAccess ? patch.payload?.access === 'write' ? '允许保存' : '允许读取' : '确认执行', ...(isEncoding || isLocalAccess ? {} : { tone: 'danger' as const }) });
               if (!accepted) {
                 await promptAgentService.control(activeSessionId, 'confirm', patch.requestId, { requestId: patch.requestId, accepted: false }).catch(() => {});
                 setMessages(previous => [...previous, { id: createUuid(), role: 'agent', text: isLocalAccess ? '未开放该图片目录。' : '已取消该项目操作，没有修改数据。' }]);
@@ -1284,8 +1286,10 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
         imageLayout: imageDisplay.layout, imageColumns: imageDisplay.columns, mobileCache: getMobileCacheStats(), novelAiKeyConfigured: Boolean(props.apiKey),
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         autoShowGenerated: displayPreferences.autoShowGenerated,
+        forceEmptySeed: getForceEmptySeed(), forceFreeResolution: getForceFreeResolution(),
         tagAssistEnabled: props.tagAssistEnabled, splitPromptFields: props.splitPromptFields ?? false, promptClassificationEnabled: props.promptClassificationEnabled ?? false,
       } } }, event => {
+        if (event.type === 'project_changed') window.dispatchEvent(new CustomEvent('nai-project-data-changed', { detail: { resource: event.resource } }));
         if (event.type === 'error' || event.type === 'done' && event.status && event.status !== 'completed') interruptGeneration();
         if (!uiActiveRef.current) return;
         applyCompactionEvents([event], activeSessionId);
@@ -1314,7 +1318,6 @@ export const PromptAgentPanel: React.FC<PromptAgentPanelProps> = props => {
         if (event.type === 'response_end') setMessages(previous => previous.map(item => item.id === responseId ? { ...item, model: event.model, provider: event.provider, usage: event.usage, stopReason: event.stopReason, timestamp: event.timestamp } : item));
         if (event.type === 'tool_start') setMessages(previous => previous.map(item => item.id === responseId ? { ...item, tools: [...(item.tools || []), { id: event.toolCallId, name: event.toolName, args: event.args, state: 'running' }] } : item));
         if (event.type === 'tool_end') setMessages(previous => previous.map(item => item.id === responseId ? { ...item, tools: (item.tools || []).map(tool => tool.id === event.toolCallId ? { ...tool, result: event.result, state: event.isError ? 'error' : 'done' } : tool) } : item));
-        if (event.type === 'project_changed') window.dispatchEvent(new CustomEvent('nai-project-data-changed', { detail: { resource: event.resource } }));
         if (event.type === 'action') {
           if (event.action.kind === 'request_project_action' || event.action.kind === 'request_generation') handleConfirmedAction(event); else if (event.action.kind === 'set_client_preferences') {
             const patch = event.action.patch;

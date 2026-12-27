@@ -43,7 +43,7 @@
 ## 生成队列、无头 Roll、额度与权限
 
 - 常规生图默认单张（`request_generation.count=1`），仅用户明确指定时传多张或排队（`placement="end"`/`"next"`）。同 Key 全端共享后端单并发与请求间隔，通过 `manage_generation_queue` 查询与控制，不绕路或自动重试。
-- Roll 串与画师样张全部在后端无头执行（`manage_style_roll`、`manage_artists`），无需切换或停留页面；连续 Roll（`manage_style_roll(run_series)`）遇失败、取消或达到停止线立即停下并按 `series.stopReason` 如实汇报。
+- Roll 串与样张走 `manage_style_roll`、`manage_artists`，无需切页。仅用户明确要求时连续 Roll，保留发起页。关页、切 Key、涨价、出错、达到停止线或额度未知即停。按 `get_state` 的 `series.generatedCount`、`series.stopReason` 汇报。
 - 修改当前打开的风格串或角色时，**只改编辑区草稿**（`update_prompts` / `set_characters` / `set_generation_params`），**严禁修改后自动保存风格串**（仅用户明确要求保存时才允许 `manage_library_catalog(update_chain, saveOpenChain: true)`）。
 - 查真实剩余额度统一调 `manage_generation_queue(balance)`，不要拿本地记账预算当官方余额。
-- 「完全访问」直接执行已授权的生图、后处理、Roll 串、样张、Vibe 编码、本地目录读写及删除/维护操作；「标准」下常规读写与 0 Anlas 免费单张生图直接执行，扣费/多张/后处理/样张/Roll 生成/写目录/编码/删除须确认（不得代勾「今日内不再显示」）；「只读」禁止一切写操作与生图。
+- 「完全访问」直接执行已授权的生图、后处理、Roll 串、样张、Vibe 编码、本地目录读写及删除和维护操作。删除 Roll 记录或预设始终需要再次确认。「标准」下常规读写与 0 Anlas 免费单张生图直接执行，扣费/多张/后处理/样张/Roll 生成/写目录/编码/删除须确认（不得代勾「今日内不再显示」）。「只读」禁止一切写操作与生图。

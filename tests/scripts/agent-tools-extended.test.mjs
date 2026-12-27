@@ -4,12 +4,9 @@ import { PromptAgentService } from '../../scripts/prompt-agent.mjs';
 import { AGENT_TOOL_GROUPS } from '../../scripts/agent-runtime.mjs';
 import { executeExtendedConfirmedProjectAction, redactKeyVaultSummary } from '../../scripts/agent-tools-system.mjs';
 import {
-  HeadlessStyleRollEngine,
   executeBackendPostprocess,
   generateArtistSampleHeadless,
-  listArtistFavoritesBackend,
   runHeadlessContentRoll,
-  setArtistFavoriteBackend,
 } from '../../scripts/agent-headless-engines.mjs';
 
 const createSvc = (permissionMode = 'standard') => {
@@ -180,33 +177,12 @@ test('后端无头引擎：导演工具/放大直调网关存历史，完全不�
   assert.equal(dir.historyId, 'h-new-2');
 });
 
-test('后端无头引擎：画师收藏读写、无头内容 Roll、无头画师样张与 Style Roll 全程脱离前端', async () => {
-  const inspirations = [];
-  let rollRecord = {
-    id: 'roll-1', name: '测试 Roll', revision: 1,
-    template: { prompt: 'masterpiece, {style}', negativePrompt: 'lowres', params: { model: 'nai-diffusion-4-5-full', width: 832, height: 1216, steps: 28, scale: 5 } },
-    artists: [], rules: { minArtists: 2, maxArtists: 2, minWeight: 0.8, maxWeight: 1.2 },
-    candidates: [], rounds: [],
-  };
+test('后端无头引擎：无头内容 Roll 与画师样张全程脱离前端', async () => {
   const historyItems = [];
-  const savedChains = [];
   const readProject = async (path, options) => {
-    if (path.startsWith('/api/inspirations?')) return { items: inspirations };
-    if (path === '/api/inspirations' && options?.method === 'POST') { const item = { id: `insp-${inspirations.length + 1}`, ...options.body }; inspirations.push(item); return { item }; }
-    if (path.startsWith('/api/inspirations/') && options?.method === 'PUT') {
-      const id = decodeURIComponent(path.split('/').pop());
-      const item = inspirations.find(i => i.id === id);
-      if (item) Object.assign(item, options.body);
-      return { item };
-    }
     if (path === '/api/artist-sample-data') return { templates: { v45: { prompt: '1girl, {artist}', negativePrompt: 'lowres', params: { model: 'nai-diffusion-4-5-full', width: 832, height: 1216, steps: 28, scale: 5, seed: 42 } } }, samples: [] };
-    if (path === '/api/style-roll/blocklist') return { artists: [] };
-    if (path === '/api/style-roll/roll-1' && !options) return { item: rollRecord };
-    if (path === '/api/style-roll/roll-1' && options?.method === 'PUT') { rollRecord = options.body; return { item: rollRecord }; }
     if (path === '/api/local-history' && options?.method === 'POST') { const item = { id: `hist-${historyItems.length + 1}`, imageUrl: `/api/assets/h-${historyItems.length + 1}.png`, ...options.body }; historyItems.push(item); return { item }; }
-    if (path.startsWith('/api/local-history?sourceChainId=')) return { items: historyItems.filter(h => h.sourceChainId === 'style-roll:roll-1') };
     if (path === '/api/chains' && !options) return { items: [{ id: 'p1', name: '校服', type: 'wardrobe', basePrompt: 'school uniform', params: { _promptLibraryPurposes: ['clothing'], _promptLibraryPure: true } }] };
-    if (path === '/api/chains' && options?.method === 'POST') { const item = { id: `chain-${savedChains.length + 1}`, ...options.body }; savedChains.push(item); return { item }; }
     return {};
   };
   const project = {
@@ -216,47 +192,31 @@ test('后端无头引擎：画师收藏读写、无头内容 Roll、无头画师
     },
   };
 
-  // 1. 画师收藏无头读写
-  await setArtistFavoriteBackend(readProject, 'artist_alpha', true);
-  await setArtistFavoriteBackend(readProject, 'artist_beta', true);
-  assert.equal((await listArtistFavoritesBackend(readProject)).count, 2);
-  await setArtistFavoriteBackend(readProject, 'artist_beta', false);
-  assert.equal((await listArtistFavoritesBackend(readProject)).count, 1);
-
-  // 2. 无头内容 Roll
+  // 画师收藏和画风 Roll 由 agent-style-roll.test.mjs 使用真实 Worker 路由覆盖。
   const contentRoll = await runHeadlessContentRoll({ readProject, action: 'draw', purposes: ['clothing'], seed: 'seed-1' });
   assert.equal(contentRoll.headless, true);
   assert.equal(contentRoll.picks.clothing.id, 'p1');
 
-  // 3. 无头画师样张生成（带自动归档标记写入历史）
+  // 无头画师样张生成（带自动归档标记写入历史）
   const sampleRes = await generateArtistSampleHeadless({ project, readProject, tag: 'artist_alpha', pack: 'v45' });
   assert.equal(sampleRes.ok, true);
   assert.equal(sampleRes.historyId, 'hist-1');
   assert.ok(historyItems[0].modules.some(m => m.id.startsWith('artist-sample-target:')));
 
-  // 4. 无头 Style Roll 抽取 + 生成 + 保存候选为风格串
-  const rollEngine = new HeadlessStyleRollEngine();
-  const roundRes = await rollEngine.runRound({
-    project, readProject,
-    searchTags: async () => [{ tag: 'artist:a1' }, { tag: 'artist:a2' }, { tag: 'artist:a3' }],
-    experimentId: 'roll-1', count: 2, generate: true,
-  });
-  assert.equal(roundRes.ok, true);
-  assert.equal(roundRes.generatedCount, 2);
-  assert.equal(rollRecord.candidates.length, 2);
+});
 
-  const savedRes = await rollEngine.saveCandidates({ readProject, experimentId: 'roll-1', candidateIds: [roundRes.candidateIds[0]] });
-  assert.equal(savedRes.ok, true);
-  assert.equal(savedRes.saved.length, 1);
-  assert.ok(savedChains[0].basePrompt.includes('artist:'));
-
-  // 5. 确认执行器（delete_artist / purge_recycle_bin_all）
-  const confirmedCalls = [];
-  const resArtist = await executeExtendedConfirmedProjectAction('delete_artist', 'artist:foo', {}, {
-    requestJson: async (p, o) => { confirmedCalls.push({ p, m: o?.method || 'GET', b: o?.body }); return p === '/api/style-roll/blocklist' && !o ? { artists: ['artist:old'] } : { ok: true }; },
-  });
-  assert.equal(resArtist.blocked, true);
-  assert.deepEqual(confirmedCalls.find(c => c.m === 'PUT').b.artists, ['artist:old', 'artist:foo']);
+test('确认屏蔽画师时沿用现有 tag 列表并去除画师前缀', async () => {
+  let tags = ['old'];
+  const requestJson = async (path, options) => {
+    if (path === '/api/auth/me') return { id: 'owner' };
+    if (path === '/api/inspirations') return [];
+    assert.equal(path, '/api/style-roll/blocklist');
+    if (options?.method === 'PUT') tags = options.body.tags;
+    return { tags };
+  };
+  const result = await executeExtendedConfirmedProjectAction('delete_artist', 'artist:foo', {}, { requestJson });
+  assert.equal(result.blocked, true);
+  assert.deepEqual(tags, ['old', 'foo']);
 });
 
 test('manage_comic_studio 参数契约、只读画布命令白名单、顶层兼容与未打开提示', async () => {

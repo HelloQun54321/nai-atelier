@@ -58348,5 +58348,155 @@
     "{0} available",
     "利用可能 {0} 人",
     "사용 가능 {0}명"
+  ],
+  "停止连续 Roll": [
+    "停止連續 Roll",
+    "Stop continuous Roll",
+    "連続 Roll を停止",
+    "연속 Roll 중지"
+  ],
+  "已手动停止连续 Roll": [
+    "已手動停止連續 Roll",
+    "Continuous Roll stopped manually",
+    "連続 Roll を手動で停止しました",
+    "연속 Roll을 직접 중지했습니다"
+  ],
+  "已与发起页面断开，连续 Roll 已停止": [
+    "已與發起頁面中斷連線，連續 Roll 已停止",
+    "Continuous Roll stopped after losing contact with the original page",
+    "開始ページとの接続が切れたため、連続 Roll を停止しました",
+    "시작한 페이지와 연결이 끊겨 연속 Roll을 중지했습니다"
+  ],
+  "已达到设定的最大轮数": [
+    "已達設定的最大輪數",
+    "Round limit reached",
+    "設定したラウンド数に達しました",
+    "설정한 최대 회차에 도달했습니다"
+  ],
+  "已达到 Opus 额度百分比停止线": [
+    "已達 Opus 額度百分比停止線",
+    "Opus quota reached the stop threshold",
+    "Opus 残量が停止基準に達しました",
+    "Opus 잔여 비율이 중지 기준에 도달했습니다"
+  ],
+  "已达到点数停止线": [
+    "已達點數停止線",
+    "Point balance reached the stop threshold",
+    "ポイント残高が停止基準に達しました",
+    "잔여 포인트가 중지 기준에 도달했습니다"
+  ],
+  "无法核实剩余额度，已停止连续 Roll": [
+    "無法核實剩餘額度，已停止連續 Roll",
+    "Continuous Roll stopped because the remaining quota could not be verified",
+    "残り枠を確認できないため、連続 Roll を停止しました",
+    "잔여 한도를 확인할 수 없어 연속 Roll을 중지했습니다"
+  ],
+  "当前 Roll 记录已达容量上限": [
+    "目前的 Roll 記錄已達容量上限",
+    "This Roll record is full",
+    "現在の Roll 記録が容量上限に達しました",
+    "현재 Roll 기록의 용량이 가득 찼습니다"
+  ],
+  "Roll 记录已更新，请重新确认": [
+    "Roll 記錄已更新，請重新確認",
+    "The Roll record changed. Confirm it again.",
+    "Roll 記録が更新されました。もう一度確認してください",
+    "Roll 기록이 변경되었습니다. 다시 확인하세요"
+  ],
+  "生图出错，已停止连续 Roll": [
+    "生圖出錯，已停止連續 Roll",
+    "Continuous Roll stopped because image generation failed",
+    "画像生成に失敗したため、連続 Roll を停止しました",
+    "이미지 생성 오류로 연속 Roll을 중지했습니다"
+  ],
+  "连续 Roll 已中断": [
+    "連續 Roll 已中斷",
+    "Continuous Roll interrupted",
+    "連続 Roll が中断されました",
+    "연속 Roll이 중단되었습니다"
+  ],
+  "连续 Roll 状态读取失败，请检查生成队列": [
+    "連續 Roll 狀態讀取失敗，請檢查生成佇列",
+    "Could not read continuous Roll status. Check the generation queue.",
+    "連続 Roll の状態を取得できません。生成キューを確認してください",
+    "연속 Roll 상태를 읽을 수 없습니다. 생성 대기열을 확인하세요"
+  ],
+  "Roll 历史已变化，请刷新后重试": [
+    "Roll 歷史已變更，請重新整理後重試",
+    "Roll history changed. Refresh and try again.",
+    "Roll 履歴が変更されました。更新して再試行してください",
+    "Roll 기록이 변경되었습니다. 새로고침 후 다시 시도하세요"
+  ],
+  "Roll 历史读取回执无效": [
+    "Roll 歷史讀取回應無效",
+    "The Roll history response was incomplete",
+    "Roll 履歴の読み込み結果が不完全です",
+    "Roll 기록 응답이 불완전합니다"
+  ],
+  "费用高于本次确认的单价，已停止，请重新确认": [
+    "費用高於本次確認的單價，已停止，請重新確認",
+    "Generation stopped because the price per image increased. Confirm the new price.",
+    "確認済みの単価を超えたため停止しました。料金を再確認してください",
+    "장당 비용이 승인한 금액을 초과해 중지했습니다. 다시 확인하세요"
+  ],
+  "没有收到生成历史回执": [
+    "未收到生成歷史回執",
+    "No generation history receipt was returned",
+    "生成履歴への保存を確認できません",
+    "생성 기록 저장을 확인할 수 없습니다"
+  ],
+  "图片已生成，但记账失败": [
+    "圖片已生成，但記帳失敗",
+    "Image generated, but the cost could not be recorded",
+    "画像は生成されましたが、費用を記録できませんでした",
+    "이미지는 생성됐지만 비용을 기록하지 못했습니다"
+  ],
+  "无法核实 Key 池配置，已停止生成": [
+    "無法核實 Key 池設定，已停止生成",
+    "Generation stopped because the Key pool settings could not be verified",
+    "Key プールの設定を確認できないため、生成を停止しました",
+    "Key 풀 설정을 확인할 수 없어 생성을 중지했습니다"
+  ],
+  "助手权限已变化，请重新确认": [
+    "助手權限已變更，請重新確認",
+    "Assistant permissions changed. Confirm again.",
+    "アシスタントの権限が変更されました。再確認してください",
+    "어시스턴트 권한이 변경되었습니다. 다시 확인하세요"
+  ],
+  "费用或计费渠道已变化，请重新确认": [
+    "費用或計費渠道已變更，請重新確認",
+    "The price or billing channel changed. Confirm again.",
+    "料金または課金方法が変更されました。再確認してください",
+    "비용 또는 과금 채널이 변경되었습니다. 다시 확인하세요"
+  ],
+  "计费渠道已变化，请重新确认": [
+    "計費渠道已變更，請重新確認",
+    "The billing channel changed. Confirm again.",
+    "課金方法が変更されました。再確認してください",
+    "과금 채널이 변경되었습니다. 다시 확인하세요"
+  ],
+  "按次渠道无法核实停止线，请改用单轮 Roll": [
+    "按次渠道無法核實停止線，請改用單輪 Roll",
+    "Per-request billing has no quota to check. Run a single round instead.",
+    "従量課金では停止基準を確認できません。1 ラウンドずつ実行してください",
+    "건별 과금은 잔여 한도를 확인할 수 없습니다. 한 회씩 실행하세요"
+  ],
+  "无法核实 Key 池额度": [
+    "無法核實 Key 池額度",
+    "Could not verify the Key pool quota",
+    "Key プールの残量を確認できません",
+    "Key 풀의 잔여 한도를 확인할 수 없습니다"
+  ],
+  "无法核实当前额度，已停止后续生成": [
+    "無法核實目前額度，已停止後續生成",
+    "Could not verify the remaining quota. Further generation stopped.",
+    "残り枠を確認できないため、以降の生成を停止しました",
+    "잔여 한도를 확인할 수 없어 추가 생성을 중지했습니다"
+  ],
+  "Key 池模式仅允许免费生成": [
+    "Key 池模式僅允許免費生成",
+    "The Key pool supports free generation only",
+    "Key プールは無料生成でのみ利用できます",
+    "Key 풀은 무료 생성만 지원합니다"
   ]
 }

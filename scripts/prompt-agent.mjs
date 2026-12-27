@@ -41,7 +41,7 @@ import { buildTextExtractionSystemPrompt, buildVisionExtractionSystemPrompt, ass
 import { readPromptLibraryTree, getPromptLibraryDefaultSelection, getPromptLibraryDirectoryPath, getPromptLibraryDirectoryTarget, getPromptLibraryDirectoryLegacyKind, normalizePromptLibraryDirectorySelection } from '../services/promptLibraryTree.mjs';
 
 const CONFIG_FILE = 'local-data/prompt-agent.json';
-const runtimeSourceFiles = ['agent-creative-read.mjs', 'agent-directories.mjs', '../services/directoryTree.mjs', 'agent-prompt-library.mjs', 'agent-headless-engines.mjs', 'agent-tools-creative.mjs', 'agent-tools-library.mjs', 'agent-tools-system.mjs', 'prompt-agent.mjs', 'novelai-agent-knowledge.mjs', 'agent-runtime.mjs', 'agent-compaction.mjs', 'agent-local-images.mjs', 'agent-ui-bridge.mjs', '../services/agentLabSync.mjs', '../services/agentPromptChanges.mjs', '../services/agentOperation.mjs', '../services/agentThinking.mjs', '../services/agentConnection.mjs', '../services/promptClassification.mjs', '../services/promptSegments.mjs', '../services/promptTags.mjs', '../services/vibeProtocol.mjs', '../services/promptExtraction.mjs', '../services/promptLibraryTree.mjs', '../services/promptPurposes.mjs', '../services/styleRollCore.mjs', '../services/artistSampleAvailability.mjs', '../PROJECT_AGENT.md'];
+const runtimeSourceFiles = ['agent-creative-read.mjs', 'agent-directories.mjs', '../services/directoryTree.mjs', 'agent-prompt-library.mjs', 'agent-headless-engines.mjs', 'agent-roll-jobs.mjs', 'agent-style-roll.mjs', 'agent-tools-creative.mjs', 'agent-tools-library.mjs', 'agent-tools-system.mjs', 'prompt-agent.mjs', 'novelai-agent-knowledge.mjs', 'agent-runtime.mjs', 'agent-compaction.mjs', 'agent-local-images.mjs', 'agent-ui-bridge.mjs', '../services/agentLabSync.mjs', '../services/agentPromptChanges.mjs', '../services/agentOperation.mjs', '../services/agentThinking.mjs', '../services/agentConnection.mjs', '../services/promptClassification.mjs', '../services/promptSegments.mjs', '../services/promptTags.mjs', '../services/vibeProtocol.mjs', '../services/promptExtraction.mjs', '../services/promptLibraryTree.mjs', '../services/promptPurposes.mjs', '../services/styleRollCore.mjs', '../services/artistSampleAvailability.mjs', '../PROJECT_AGENT.md'];
 // 内置助手的独立规则在启动时读取，保持会话缓存前缀稳定；更新文件后提示重启。
 const PROJECT_AGENT_INSTRUCTIONS = readFileSync(new URL('../PROJECT_AGENT.md', import.meta.url), 'utf8').trim();
 const sourceSignature = () => createHash('sha256').update(runtimeSourceFiles.map(file => readFileSync(new URL(file, import.meta.url))).join('\n')).digest('hex');
@@ -3726,7 +3726,12 @@ export class PromptAgentService {
           actionResult = await project.requestJson(`/api/aitag/work/${Math.floor(workId)}/favorite`, { method: 'POST', body: { favorite: task === 'favorite', sort, timeRange } });
         } else throw new Error('助手不提供 AITag 机械索引任务');
       } else {
-        const extendedResult = await executeExtendedConfirmedProjectAction(action, resourceId, input.payload || {}, project, { agent: this, rollEngine: this.rollEngine });
+        const isRoll = ['run_roll_round', 'generate_roll_pending', 'run_roll_series', 'delete_roll_experiment', 'delete_roll_preset', 'delete_artist'].includes(action);
+        if (isRoll && this.config.permissionMode === 'read_only') throw new Error('当前为只读权限，已停止执行');
+        if (isRoll) clearTimeout(confirmation.timer);
+        const context = isRoll ? { ...project, signal: this.runs.get(confirmation.sessionId)?.controller?.signal, changed: confirmation.changed,
+          agentSessionId: confirmation.sessionId, watchRoll: confirmation.watchRoll } : project;
+        const extendedResult = await executeExtendedConfirmedProjectAction(action, resourceId, input.payload || {}, context, { agent: this, rollEngine: this.rollEngine });
         if (extendedResult === undefined) throw Object.assign(new Error('不允许执行这个项目操作'), { status: 400 });
         actionResult = extendedResult;
       }
@@ -4357,6 +4362,7 @@ export class PromptAgentService {
 
   controlSession(sessionId, action, message = '', payload = {}) {
     if (action === 'answer') return this.answerQuestion(sessionId, payload);
+    if (action === 'observe_roll' || action === 'stop_roll') return this.rollEngine.observeSeries(sessionId, payload.keyHash, payload.seriesId, action === 'stop_roll');
     if (payload.keyHash !== undefined) for (const pending of this.pendingQuestions.values()) {
       if (pending.sessionId === sessionId && pending.keyHash !== payload.keyHash) pending.settle({ answered: false, outcome: 'cancelled', code: 'key_changed', error: 'NovelAI Key 已变化，问题已取消' });
     }
@@ -4695,6 +4701,9 @@ export class PromptAgentService {
     };
     const pending = async (action, resourceId, title, consequence, payload = {}) => {
       const { requestId, promise: confirmation } = this.createConfirmation(project?.agentSessionId, { action, resourceId: resourceId || '', payload });
+      if (['run_roll_round', 'generate_roll_pending', 'run_roll_series', 'delete_artist'].includes(action)) {
+        Object.assign(this.pendingConfirmations.get(requestId), { changed, watchRoll: project.watchRoll });
+      }
       if (action === 'delete_directory') this.pendingConfirmations.get(requestId).directoryResultStore = directoryResultStore;
       if (['delete_history', 'clear_history', 'cleanup_history', 'restore_history', 'purge_history'].includes(action)) this.pendingConfirmations.get(requestId).historyResultStore = historyResultStore;
       emit({ type: 'action', action: { kind: 'request_project_action', patch: { action, resourceId, title, consequence, payload, requestId } } });
@@ -5105,6 +5114,10 @@ export class PromptAgentService {
         ...project,
         directoryResultStore: new Map(),
         agentSessionId: sessionId,
+        // 连续 Roll 有独立的页面存活与停止检查，不能继承单次助手对话的 15 分钟时限。
+        rollSeries: { signal: controller.signal, readProject: project.requestJson },
+        rollPreferences: { forceEmptySeed: clientSettings.forceEmptySeed === true, forceFreeResolution: clientSettings.forceFreeResolution === true },
+        watchRoll: seriesId => taskEmit({ type: 'roll_series', sessionId, seriesId }),
         agentOperationScope: `${sessionId}/${(storedSession.messages || []).filter(isConversationUserMessage).length + (input?.mode === 'retry' ? 0 : 1)}`,
         signal: combined,
         requestUI: operation => this.uiBridge.request(sessionId, operation, taskEmit, combined, Number.isFinite(Number(operation?.timeoutMs)) && Number(operation.timeoutMs) > 0 ? Number(operation.timeoutMs) : 20_000, text(contextData.clientSettings.pageClientId).slice(0, 100)),

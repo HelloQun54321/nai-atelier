@@ -3,6 +3,7 @@ import { pickPromptVersionContent, type AgentPromptChange } from './agentPromptC
 import { PromptAgentAction, PromptAgentDraft } from '../types';
 import { parseErrorResponse } from './api';
 import { isAgentImagePath } from './agentMedia';
+import { trackAgentRoll } from './agentRollSession';
 import { agentConnectionEndpoint } from './agentConnection.mjs';
 import { getAgentPageClientId, type AgentClientOperation } from './agentCommands';
 import { stableOperationId } from './operationId';
@@ -374,6 +375,7 @@ export type PromptAgentEvent = ({ runId?: string; seq?: number } & (
   | { type: 'tool_end'; toolCallId: string; toolName: string; isError: boolean; result?: unknown }
   | { type: 'action'; action: PromptAgentAction; draft?: PromptAgentDraft }
   | { type: 'project_changed'; resource: string }
+  | { type: 'roll_series'; sessionId: string; seriesId: string }
   | { type: 'tag_translations'; items: Array<{ tag?: string; chinese?: string }> }
   | { type: 'compaction_start' }
   | { type: 'compaction_end'; context?: PromptAgentCompactionContext; usage?: PromptAgentUsage; error?: string }
@@ -964,6 +966,7 @@ export const promptAgentService = {
       try { event = JSON.parse(line); }
       catch { console.warn('[promptAgent] 跳过无法解析的事件行'); return; }
       if (event.type === 'tag_translations') acceptTagTranslations(event.items);
+      if (event.type === 'roll_series') trackAgentRoll(event.sessionId, event.seriesId, apiKey?.trim() || '');
       onEvent(event);
       if (event.type === 'error') throw new Error(event.error || '助手执行失败');
       if (event.type === 'done') terminal = true;

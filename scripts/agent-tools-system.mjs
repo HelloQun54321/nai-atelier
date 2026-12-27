@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { artistTag, deleteRollRecord, executeRollGeneration, rollExecutionContext, saveArtistBlocklist } from './agent-style-roll.mjs';
 import { Type } from '@earendil-works/pi-ai';
 import { getNovelAiModelProfile, readNovelAiOfficialKnowledge, searchNovelAiOfficialKnowledge } from './novelai-agent-knowledge.mjs';
 import { AGENT_TOOL_GROUPS, isProjectImagePath, localTimeInfo } from './agent-runtime.mjs';
@@ -771,25 +772,22 @@ export async function executeExtendedConfirmedProjectAction(action, resourceId, 
     case 'generate_artist_sample':
       return generateArtistSampleHeadless({ ...payload, project, readProject: reqWorker });
     case 'run_roll_round':
-      return rollEngine.runRound({ ...payload, project, readProject: reqWorker, searchTags: agent ? (q, l) => agent.searchTags(q, l) : undefined });
     case 'generate_roll_pending':
-      return rollEngine.generatePending({ ...payload, project, readProject: reqWorker });
     case 'run_roll_series':
-      return rollEngine.startSeries({ ...payload, keyHash: project?.keyHash || 'default', project, readProject: reqWorker, searchTags: agent ? (q, l) => agent.searchTags(q, l) : undefined });
+      if (resourceId !== payload.experimentId) throw new Error('Roll 记录与确认内容不符');
+      return executeRollGeneration(rollEngine, action, rollExecutionContext(project, agent, reqWorker, project.changed), payload);
     case 'delete_artist': {
-      const tag = text(resourceId || payload?.tag).trim();
-      if (!tag) throw new Error('缺少画师标识');
-      const current = await reqWorker('/api/style-roll/blocklist').catch(() => ({ artists: [] }));
-      const next = [...new Set([...(Array.isArray(current?.artists) ? current.artists : []), tag])];
-      const saved = await reqWorker('/api/style-roll/blocklist', { method: 'PUT', body: { artists: next } });
+      const tag = artistTag(resourceId || payload?.tag);
+      const saved = await saveArtistBlocklist(reqWorker, [tag], project.changed, true);
       return { ok: true, blocked: true, tag, ...saved, note: '内置画师词库不支持物理删除，已将该画师加入屏蔽列表。' };
     }
     case 'delete_comic_book': return reqWorker(`/api/comic-books/${encoded}`, { method: 'DELETE' });
     case 'delete_comic_font': return needGateway()(`/api/comic-fonts/${encoded}`, { method: 'DELETE' });
     case 'pixiv_bookmark': return needGateway()('/api/pixiv/bookmark', { method: 'POST', body: { illustId: payload?.illustId || resourceId, restrict: payload?.restrict === 'private' ? 'private' : 'public' } });
     case 'pixiv_unbookmark': return needGateway()(`/api/pixiv/bookmark?illustId=${encodeURIComponent(payload?.illustId || resourceId)}`, { method: 'DELETE' });
-    case 'delete_roll_experiment': return reqWorker(`/api/style-roll/${encoded}`, { method: 'DELETE' });
-    case 'delete_roll_preset': return reqWorker(`/api/style-roll/presets/${encoded}`, { method: 'DELETE' });
+    case 'delete_roll_experiment':
+    case 'delete_roll_preset':
+      return deleteRollRecord(reqWorker, resourceId, payload.revision, action === 'delete_roll_preset');
     case 'purge_recycle_bin_all': return reqWorker('/api/local-history/recycle-bin/purge-all', { method: 'POST', body: {} });
     case 'bulk_delete_chains': return reqWorker('/api/chains/bulk-delete', { method: 'POST', body: { ids: Array.isArray(payload?.ids) ? payload.ids : [] } });
     case 'bulk_delete_inspirations': return reqWorker('/api/inspirations/bulk-delete', { method: 'POST', body: { ids: Array.isArray(payload?.ids) ? payload.ids : [] } });

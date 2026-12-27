@@ -28,15 +28,19 @@ export const validateNaiApiKey = (value, gatewayUrl = '') => {
   return key;
 };
 
-export const resolveNaiGatewayUrl = (authorization, entries) => {
+export const resolveNaiConnection = (authorization, entries) => {
   const key = String(authorization || '').replace(/^Bearer /, '').trim();
   const entry = entries.find(item => item.key === key);
   // 未配置的成员 Key 不能回退官方，避免向错误服务发送凭据。
   try {
     const gatewayUrl = normalizeNaiGatewayUrl(entry?.gatewayUrl);
     validateNaiApiKey(key, gatewayUrl);
-    return gatewayUrl;
+    const billingMode = normalizeNaiBillingMode(entry?.billingMode);
+    if (billingMode && !gatewayUrl) throw new Error('按次渠道需要填写生成地址');
+    return { gatewayUrl, ...(billingMode ? { billingMode } : {}) };
   } catch (error) {
     throw Object.assign(error, { status: 400, code: 'nai_connection_invalid' });
   }
 };
+
+export const resolveNaiGatewayUrl = (authorization, entries) => resolveNaiConnection(authorization, entries).gatewayUrl;

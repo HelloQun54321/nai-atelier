@@ -1005,6 +1005,25 @@ describe('PromptAgentPanel 顶栏前端布局规范', () => {
       expect(screen.getByText(/已读取：角色库/)).toBeTruthy();
     } finally { setAgentActiveView('list'); }
   });
+  it.each(['delete_roll_experiment', 'delete_roll_preset'])('完全访问也需二次确认 %s，不沿用记住选项', async action => {
+    stubServices();
+    const config = await promptAgentService.getConfig();
+    vi.spyOn(promptAgentService, 'getConfig').mockResolvedValue({ ...config, permissionMode: 'full' });
+    const control = vi.spyOn(promptAgentService, 'control').mockResolvedValue(undefined);
+    const execute = vi.spyOn(promptAgentService, 'executeProjectAction').mockResolvedValue({ action, ok: true, success: true });
+    vi.spyOn(promptAgentService, 'run').mockImplementation(async (_input, emit) => {
+      emit({ type: 'action', action: { kind: 'request_project_action', patch: { action, requestId: 'roll-delete', title: '删除 Roll？', consequence: '永久删除', payload: { id: 'roll', revision: 1 } } } });
+    });
+    renderPanel();
+    const box = screen.getByRole('textbox', { name: '任务要求' });
+    await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(false));
+    fireEvent.change(box, { target: { value: '删除 Roll' } }); fireEvent.click(screen.getByRole('button', { name: '执行' }));
+    const approve = await screen.findByRole('button', { name: '确认执行' });
+    expect(execute).not.toHaveBeenCalled();
+    fireEvent.click(approve);
+    await waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(control).toHaveBeenCalledWith('session-1', 'confirm', 'roll-delete', { requestId: 'roll-delete', accepted: true });
+  });
   it.each([
     { receipt: { ok: false, success: false, partial: true, outcome: 'partial', completedCount: 2, failedCount: 1, resultId: 'directory-result' }, text: '该项目操作仅部分完成：已完成 2 项，失败 1 项。' },
     { receipt: { ok: false, success: false, outcome: 'failed', completedCount: 0, failedCount: 1, resultId: 'failed-result' }, text: '该项目操作未完成，请核对实际结果。' },

@@ -5,8 +5,8 @@ import { applyNaiModelSettings, DEFAULT_NAI_MODEL } from './naiModels';
 import type { GenerationJobDescriptorInput } from './naiService';
 import type { NaiRuntimeConfig } from './naiRuntime';
 import {
-  DEFAULT_ROLL_CHARACTER_PROMPT, DEFAULT_ROLL_NEGATIVE, DEFAULT_ROLL_PROMPT, ROLL_MAX_ARTISTS,
-  drawRollCandidates, formatRollStyle, rollCandidateModuleId, rollSourceId, legacyRollArtistKey, normalizeRollArtistKey, prepareRollPool, rollGenerationParams, rollPrompt,
+  createRollTemplateDefaults, ROLL_MAX_ARTISTS,
+  drawRollCandidates, formatRollStyle, rollCandidateChainName, rollCandidateModuleId, rollSourceId, legacyRollArtistKey, normalizeRollArtistKey, prepareRollPool, rollGenerationParams, rollPrompt,
   validTag, validWeight, validateRollChainArtistSource, validateRollPinnedArtists, validateRuleRanges, type RollPoolOptions,
 } from './styleRollCore.mjs';
 export { DEFAULT_ROLL_RULES, DEFAULT_NEW_ROLL_RULES, DEFAULT_ROLL_CHARACTER_PROMPT, DEFAULT_ROLL_NEGATIVE, DEFAULT_ROLL_PROMPT, formatRollStyle, getRollArtistRange, getRollPinnedArtists, resolveRollArtists, ROLL_MAX_ARTISTS, rollCandidateModuleId, rollGenerationParams, rollHasCharacters, rollPrompt, rollSignature, rollSourceId, rollTemplateSignature, validateRollChainArtistSource, validateRollPinnedArtists } from './styleRollCore.mjs';
@@ -144,9 +144,8 @@ export const rollExperimentSummary = (experiment: RollExperiment): RollExperimen
 });
 
 export function createDefaultRollTemplate(runtime: NaiRuntimeConfig): RollTemplate {
-  return { prompt: DEFAULT_ROLL_PROMPT, characterPrompt: DEFAULT_ROLL_CHARACTER_PROMPT, negativePrompt: DEFAULT_ROLL_NEGATIVE,
-    characters: [],
-    params: applyNaiModelSettings({ model: DEFAULT_NAI_MODEL, width: 832, height: 1216, steps: runtime.freeMaxSteps, scale: 5, sampler: 'k_euler_ancestral', qualityToggle: false, ucPreset: 4, seed: 0, characters: [] }, runtime) };
+  const template = createRollTemplateDefaults(runtime.freeMaxSteps, DEFAULT_NAI_MODEL);
+  return { ...template, params: applyNaiModelSettings(template.params, runtime) };
 }
 
 /** 预设只保存生成模板，抽取规则与历史仍属于各自的 Roll 记录。 */
@@ -410,9 +409,7 @@ export function removeRollCandidates(experiment: RollExperiment, ids: readonly s
 
 /** 保存后的风格串名带 1～2 位主权重画师，便于在风格串列表里回想配方。 */
 export function rollCandidateToChain(experiment: RollExperiment, candidate: RollCandidate, imageUrl?: string): PromptChain {
-  const index = experiment.candidates.indexOf(candidate) + 1;
-  const leadArtists = [...candidate.tags].sort((a, b) => b.weight - a.weight).slice(0, 2).map(item => item.tag).join(' / ');
-  const name = `${experiment.name} · ${index}${leadArtists ? ` · ${leadArtists}` : ''}`.slice(0, 120);
+  const name = rollCandidateChainName(experiment, candidate);
   return {
     id: '', userId: '', name, description: 'Roll 串',
     type: 'style', basePrompt: rollPrompt(experiment.template, candidate.tags), negativePrompt: experiment.template.negativePrompt,

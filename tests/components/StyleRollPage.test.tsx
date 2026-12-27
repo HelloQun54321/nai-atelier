@@ -1574,3 +1574,77 @@ it('仅样张为空与收藏不足时展示精确原因且不会自动放宽范�
   expect(start).toHaveProperty('disabled', true);
   expect(mocks.generate).not.toHaveBeenCalled();
 });
+
+it('助手更新屏蔽名单、记录与历史后，已打开的页面按真实资料重新加载', async () => {
+  await setup();
+  mocks.blocklist.mockResolvedValue(['alpha', 'beta', 'gamma', 'delta']);
+  mocks.loadOne.mockClear(); mocks.history.mockClear(); mocks.blocklist.mockClear();
+  act(() => {
+    for (const resource of ['style_roll', 'roll_blocklist', 'history']) window.dispatchEvent(new CustomEvent('nai-project-data-changed', { detail: { resource } }));
+  });
+  await waitFor(() => {
+    expect(mocks.loadOne).toHaveBeenCalledWith(experiment.id);
+    expect(mocks.blocklist).toHaveBeenCalled();
+    expect(mocks.history).toHaveBeenCalledWith(experiment.id);
+    expect(screen.getByRole('button', { name: '再 Roll 一轮' })).toHaveProperty('disabled', false);
+  });
+  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
+  expect(mocks.generate.mock.calls[0][1].every((candidate: any) => candidate.tags.every((item: any) => !['alpha', 'beta', 'gamma', 'delta'].includes(item.tag)))).toBe(true);
+});
+
+it.each(['顶栏', '关页', '切 Key'])('助手连续 Roll 可以从%s停止，不提交手动生成', async mode => {
+  const { trackAgentRoll, getAgentRollSession } = await import('../../services/agentRollSession');
+  const { setActiveNaiKey } = await import('../../services/naiKeyStorage');
+  setActiveNaiKey('synthetic-key', false);
+  const calls: string[] = [];
+  await setup();
+  vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+    const { action } = JSON.parse(init.body);
+    calls.push(action);
+    return Response.json({ running: action === 'observe_roll', roundInFlight: false, experimentId: experiment.id, rounds: 0, maxRounds: 3, generatedCount: 0 });
+  }));
+  await act(async () => trackAgentRoll('test-session', 'test-series', 'synthetic-key'));
+  await act(async () => trackAgentRoll('test-session', 'test-series', 'synthetic-key'));
+  const button = await screen.findByRole('button', { name: '停止连续 Roll' });
+  if (mode === '顶栏') fireEvent.click(button);
+  else if (mode === '关页') act(() => { window.dispatchEvent(new Event('pagehide')); });
+  else act(() => setActiveNaiKey('next-key', false));
+  await waitFor(() => expect(getAgentRollSession()).toBeUndefined());
+  expect(calls).toEqual(['observe_roll', 'stop_roll']);
+  expect(mocks.generate).not.toHaveBeenCalled();
+  setActiveNaiKey('', false);
+});
+
+it('外部更新只同步未编辑的下一轮设置，已打开的详情和本地固定不丢', async () => {
+  await setup();
+  fireEvent.click(screen.getByRole('button', { name: '查看候选 1' }));
+  fireEvent.click(screen.getByRole('button', { name: '固定画师 alpha' }));
+  experiment.rules = { ...experiment.rules, minArtists: 2, maxArtists: 3 };
+  experiment.revision++;
+  mocks.loadOne.mockClear();
+  await act(async () => { window.dispatchEvent(new CustomEvent('nai-project-data-changed', { detail: { resource: 'style_roll' } })); });
+  expect(mocks.loadOne).toHaveBeenCalledOnce();
+  expect(screen.getByRole('button', { name: '取消固定画师 alpha' }).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(screen.getByRole('button', { name: '设置' }));
+  expect(screen.getByRole('spinbutton', { name: '最多画师人数' })).toHaveProperty('value', '3');
+});
+
+it('全部固定时不依赖词库，旧记录已有的固定与屏蔽冲突时不会自行换人', async () => {
+  experiment.rules = { ...experiment.rules, minArtists: 1, maxArtists: 1 };
+  experiment.pinnedArtists = ['alpha'];
+  mocks.dictionary.mockRejectedValueOnce(new Error('词库不可用'));
+  let resolve!: (items: string[]) => void;
+  mocks.blocklist.mockReturnValueOnce(new Promise<string[]>(r => { resolve = r; }));
+  await setup();
+  await act(async () => resolve(['alpha']));
+  const button = screen.getByRole('button', { name: '再 Roll 一轮' });
+  expect(mocks.alert).not.toHaveBeenCalled();
+  expect(button.title).toMatch(/固定画师不可用/);
+  expect(button).toHaveProperty('disabled', true);
+  act(() => { window.dispatchEvent(new CustomEvent('nai-roll-blocklist-changed', { detail: [] })); });
+  await waitFor(() => expect(button).toHaveProperty('disabled', false));
+  fireEvent.click(button);
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
+  expect(mocks.generate.mock.calls[0][1].every((candidate: any) => candidate.tags.length === 1 && candidate.tags[0].tag === 'alpha')).toBe(true);
+});

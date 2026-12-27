@@ -10,7 +10,7 @@
 //   - name trim 后空则生成「密钥 N」序号名，超过 30 字截断；
 //   - 新增返回 { status, entry }，改名 / 删除返回 { entries }，便于调用方刷新整箱。
 import { json, error, parseStoredJson, type D1Database, type RouteContext } from './types';
-import { NAI_BILLING_PER_USE, normalizeNaiBillingMode, normalizeNaiGatewayUrl, validateNaiApiKey, resolveNaiGatewayUrl } from '../naiConnection.mjs';
+import { NAI_BILLING_PER_USE, normalizeNaiBillingMode, normalizeNaiGatewayUrl, validateNaiApiKey, resolveNaiConnection } from '../naiConnection.mjs';
 
 export interface NaiKeyEntry {
   id: string;
@@ -123,7 +123,7 @@ export async function handleNaiKeyVaultRoute(ctx: RouteContext): Promise<Respons
   if (path === '/api/nai-key-vault/connection' && method === 'GET') {
     const authorization = request.headers.get('authorization') || '';
     if (!authorization.startsWith('Bearer ')) return error('缺少 NovelAI API Key', 401);
-    try { return json({ gatewayUrl: resolveNaiGatewayUrl(authorization, await readVault(db)) }); }
+    try { return json(resolveNaiConnection(authorization, await readVault(db))); }
     catch (cause) { return error(cause instanceof Error ? cause.message : '密钥接入配置无效', 400); }
   }
 

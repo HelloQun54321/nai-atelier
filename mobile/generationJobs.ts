@@ -13,7 +13,11 @@ import { generationHistoryForm, generationImageBytes, readGenerationResponse } f
 import { bytesToBase64, native } from './native';
 import { createGenerationJobHandler, normalizedBillingPayload } from './generationJobModel';
 
-interface MobileGenerationContext { authorization: string }
+interface MobileGenerationContext {
+  authorization: string;
+  isRollPerUse?: () => Promise<boolean>;
+  checkRollQuota?: (subscription: unknown, cost: number, channel?: 'per-use') => void;
+}
 
 /** 手机成图：回贴后统一交付 PNG；ZIP／流式的真实字节与预估费用原样保留。 */
 interface MobileGenerationOutput extends GenerationJobOutput { bytes: Uint8Array; mime: string }
@@ -120,6 +124,13 @@ export function createMobileGenerationJobs({ tasks, queue, readGatewayUrl }: {
     estimate: async (job, fresh) => {
       const authorization = job.context.authorization;
       let subscriptionUnsupported = false;
+      if (job.context.checkRollQuota) {
+        if (await job.context.isRollPerUse?.()) {
+          job.context.checkRollQuota(null, 0, 'per-use');
+          return 0;
+        }
+        fresh = true;
+      }
       if (fresh) {
         try {
           const gatewayUrl = await readGatewayUrl(authorization);
@@ -137,11 +148,14 @@ export function createMobileGenerationJobs({ tasks, queue, readGatewayUrl }: {
       // 普通单张没有近期快照时沿用用户已确认的费用，不附加联网门禁。
       if (!subscription && !fresh) return job.approvedCost;
       if (!subscription && !subscriptionUnsupported) throw historyError('无法核实当前额度，已停止后续生成', 'quota_refresh_failed', 503);
-      return estimateNovelAiGenerationCost(
+      if (!subscription && job.context.checkRollQuota) throw historyError('无法核实当前额度，已停止后续生成', 'quota_unknown', 503);
+      const cost = estimateNovelAiGenerationCost(
         normalizedBillingPayload(job.descriptor.payload),
         subscription?.usage?.isNegative === true,
         subscription?.active === true && Number(subscription.tier) >= 3,
       );
+      job.context.checkRollQuota?.(subscription, cost);
+      return cost;
     },
   });
   return {

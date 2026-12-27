@@ -59,9 +59,18 @@ it('只按实验与历史里的候选 ID 归位图片：改提示词或 Seed 后
 });
 it('读取全部候选历史时复用轻量索引分页，超过旧入口 200 张上限仍能完整恢复', async () => {
   const ids = Array.from({ length: 240 }, (_, index) => `image-${index}`); mocks.getBrowseOrder.mockResolvedValue({ ids });
-  mocks.getPage.mockImplementation(async (page: number, size: number) => ({ items: ids.slice(page * size, (page + 1) * size).map(id => ({ id })) }));
+  const image = rollImageFixture(rollFixture(), candidateFixture('a'));
+  mocks.getPage.mockImplementation(async (page: number, size: number) => ({ items: ids.slice(page * size, (page + 1) * size).map(id => ({ ...image, id })) }));
   expect(await loadRollHistory('e')).toHaveLength(240); expect(mocks.getPage).toHaveBeenCalledTimes(3);
   expect(mocks.getBrowseOrder).toHaveBeenCalledWith({ source: 'style-roll:e', sort: 'oldest' });
+});
+it('历史缺页或缺失候选标记时不能退化为空白待生成', async () => {
+  const image = rollImageFixture(rollFixture(), candidateFixture('a'));
+  mocks.getBrowseOrder.mockResolvedValue({ ids: [image.id] });
+  mocks.getPage.mockResolvedValueOnce({ items: [] });
+  await expect(loadRollHistory('e')).rejects.toThrow(/历史已变化/);
+  mocks.getPage.mockResolvedValueOnce({ items: [{ ...image, modules: [] }] });
+  await expect(loadRollHistory('e')).rejects.toThrow(/回执无效/);
 });
 it('坏响应不转为空实验，保存失败直接交给页面保留原状态', async () => {
   mocks.get.mockResolvedValue({ experiments: [null] }); await expect(loadRollExperiments()).rejects.toThrow();

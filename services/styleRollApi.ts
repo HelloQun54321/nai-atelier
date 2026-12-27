@@ -1,6 +1,7 @@
 import type { LocalGenItem } from '../types';
 import { api } from './api';
 import { localHistory } from './localHistory';
+import { readRollHistoryPage, validateRollHistoryOrder } from './styleRollCore.mjs';
 import { rollSourceId, validateRollBlocklist, validateRollExperiment, validateRollExperimentSummary, validateRollPreset, type RollExperiment, type RollExperimentSummary, type RollPreset } from './styleRoll';
 
 export { rollCandidateImages } from './styleRollCore.mjs';
@@ -57,6 +58,10 @@ export async function deleteRollExperiment(id: string, revision: number): Promis
 import { publishWorkspaceSync, subscribeWorkspaceSync } from './workspaceSync';
 export const ROLL_BLOCKLIST_CHANGED = 'nai-roll-blocklist-changed';
 if (typeof window !== 'undefined') {
+  window.addEventListener('nai-project-data-changed', event => {
+    const { resource, action } = (event as CustomEvent).detail || {};
+    if (resource === 'roll_blocklist' || action === 'delete_artist') window.dispatchEvent(new CustomEvent(ROLL_BLOCKLIST_CHANGED));
+  });
   subscribeWorkspaceSync('roll-blocklist', event => {
     const tags = Array.isArray(event.detail?.tags) ? event.detail.tags : undefined;
     window.dispatchEvent(new CustomEvent(ROLL_BLOCKLIST_CHANGED, { detail: tags }));
@@ -83,6 +88,10 @@ export async function saveRollBlocklist(tags: string[]): Promise<string[]> {
 export async function loadRollHistory(experimentId: string): Promise<LocalGenItem[]> {
   const order = await localHistory.getBrowseOrder({ source: rollSourceId(experimentId), sort: 'oldest' });
   const result: LocalGenItem[] = [];
-  for (let page = 0; page * 100 < order.ids.length; page++) result.push(...(await localHistory.getPage(page, 100, { orderIds: order.ids }, false)).items);
+  validateRollHistoryOrder(order);
+  for (let page = 0; page * 100 < order.ids.length; page++) {
+    const { items } = await localHistory.getPage(page, 100, { orderIds: order.ids }, false);
+    result.push(...readRollHistoryPage(order.ids.slice(page * 100, (page + 1) * 100), items));
+  }
   return result;
 }

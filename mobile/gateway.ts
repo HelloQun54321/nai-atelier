@@ -4,8 +4,10 @@ import { db } from './storage';
 import { runHandler } from './node-http';
 import { json } from '../worker/routes/types';
 import { thumbnailResponse } from './image';
-import { resolveNaiGatewayUrl } from '../worker/naiConnection.mjs';
+import { resolveNaiConnection, resolveNaiGatewayUrl } from '../worker/naiConnection.mjs';
 import { fetchCodexData } from '../worker/codexRemote.mjs';
+import { createAgentRollJobs, rollBalanceFromSubscription } from '../scripts/agent-roll-jobs.mjs';
+import { generationJobRetainId } from './generationJobModel';
 import { createMobileGenerationJobs, rememberNaiSubscription } from './generationJobs';
 import { AITAG_BROWSER_HEADERS } from 'mobile:remote';
 import {
@@ -22,6 +24,27 @@ const queue = new CloudQueueCoordinator((...args: any[]) => fetch(args[0], args[
 // 后台有限任务与手动／助手入口共用同一份单并发、暂停与间隔状态；这里只持有任务，不建持久表。
 const generationJobs = createMobileGenerationJobs({ tasks, queue, readGatewayUrl: authorization => mobileNaiGatewayUrl(authorization) });
 export const agentGenerationQueue = (keyHash: string, action: 'read' | 'pause' | 'resume' | 'cancel') => runAgentGenerationQueue(action, keyHash, tasks, generationJobs.jobs);
+/** 独立设备只使用本机样张和当前账户，复用手机队列与原有授权费用复核。 */
+export const agentRollServices = (req: { headers: Record<string, string> }, scope: { keyHash: string; preferences: { generationIntervalSeconds: number; generationIntervalJitterPercent: number } }) => {
+  const authorization = req.headers.authorization || '';
+  return {
+    getNaiRuntime,
+    readArtistPacks: async () => ({ packs: [] }),
+    readNaiBalance: async () => {
+      if (!scope.keyHash) return { available: false, reason: '请先配置 NovelAI Key' };
+      const res = await fetch('/api/novelai-subscription', { headers: { authorization }, signal: AbortSignal.timeout(30_000) });
+      if (!res.ok) return { available: false, reason: '无法读取账户额度' };
+      return rollBalanceFromSubscription(await res.json());
+    },
+    ...createAgentRollJobs({
+      jobs: generationJobs.jobs, key: scope.keyHash, context: {
+        authorization, isRollPerUse: async () => resolveNaiConnection(authorization, await readSetting('nai_key_vault', [])).billingMode === 'per-use',
+      },
+      keepAlive: (token: string, active: boolean) => native.backgroundJob({ action: active ? 'retain' : 'release', id: generationJobRetainId(scope.keyHash, token) }),
+      setInterval: () => tasks.setInterval(scope.keyHash, scope.preferences.generationIntervalSeconds, scope.preferences.generationIntervalJitterPercent),
+    }),
+  };
+};
 export async function agentInspectImageTags(buffer: Uint8Array, options: { model?: string; threshold?: number; characterThreshold?: number } = {}) {
   const status = await native.tagger({ action: 'status' });
   const model = typeof options.model === 'string' ? options.model : status.model;

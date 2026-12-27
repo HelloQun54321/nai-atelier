@@ -7,6 +7,7 @@ import {
 } from '../services/preciseReferenceProtocol.mjs';
 export { selectPreciseReferenceBucket };
 import { GenerationTasks, DEFAULT_GENERATION_INTERVAL_SECONDS, MAX_GENERATION_INTERVAL_SECONDS, validateGenerationInterval, validateGenerationIntervalJitter } from '../worker/generationTasks.mjs';
+import { createAgentRollJobs } from './agent-roll-jobs.mjs';
 import { createDesktopGenerationJobs, handleGenerationJobRequest } from './generation-gateway.mjs';
 import { readGenerationResponse } from './generation-output.mjs';
 import { parseHttpError } from '../services/httpErrors.mjs';
@@ -4715,6 +4716,20 @@ const serveDistFile = async (req, res, url) => {
     if (resolved.migrated) await saveCloudQueuePreferences(cloudQueueStore);
     return { keyHash, preferences: resolved.preferences };
   };
+  const billableJobPayload = payload => {
+    const p = payload.parameters;
+    const effectiveRefs = p._local_character_references?.enabled
+      ? filterEffectiveCharacterReferences(
+        p._local_character_references.slots,
+        getNaiModelCapability(payload.model, getNaiRuntime()),
+        Boolean(p.mask) || payload.action === 'infill',
+      )
+      : [];
+    return { ...payload, parameters: { ...p,
+      ...(effectiveRefs.length ? { director_reference_images_cached: effectiveRefs } : {}),
+      ...(p._local_vibes?.enabled ? { reference_image_multiple_cached: p._local_vibes.slots } : {}),
+    } };
+  };
   const generationJobs = createDesktopGenerationJobs({
     tasks, workerPort, gatewayUrl: () => `http://127.0.0.1:${server.address().port}`,
     readQueue: job => job.lastQueueTaskId ? cloudQueue.get(job.executionKeyHash || job.key, job.lastQueueTaskId) : null,
@@ -4742,26 +4757,23 @@ const serveDistFile = async (req, res, url) => {
       }
     },
     estimate: async (job, fresh, setStage) => {
-      const payload = job.descriptor.payload, p = payload.parameters;
-      const effectiveRefs = p._local_character_references?.enabled
-        ? filterEffectiveCharacterReferences(
-          p._local_character_references.slots,
-          getNaiModelCapability(payload.model, getNaiRuntime()),
-          Boolean(p.mask) || payload.action === 'infill',
-        )
-        : [];
-      const priced = { ...payload, parameters: { ...p,
-        ...(effectiveRefs.length ? { director_reference_images_cached: effectiveRefs } : {}),
-        ...(p._local_vibes?.enabled ? { reference_image_multiple_cached: p._local_vibes.slots } : {}),
-      } };
+      const payload = job.descriptor.payload;
+      const priced = billableJobPayload(payload);
+      const checkRollQuota = job.context.checkRollQuota;
+      if (checkRollQuota) fresh = true;
       // 开启 Key 池时，批内每张生成前均按满圈率优先动态选 Key；优先复用干净缓存零阻塞发车，成图后再后台异步刷新。
       let pool = null;
       try {
         const poolRes = await requestWorkerJson('/api/nai-key-vault/pool', internalWorkerRequest, workerPort);
+        if (checkRollQuota && (typeof poolRes?.pool?.enabled !== 'boolean' ||
+          (poolRes.pool.enabled && (!Array.isArray(poolRes.pool.memberIds) || !poolRes.pool.memberIds.length)))) throw new Error('Key 池配置无效');
         if (poolRes?.pool?.enabled === true && Array.isArray(poolRes.pool.memberIds) && poolRes.pool.memberIds.length > 0) {
           pool = poolRes.pool;
         }
-      } catch { /* 旧 Worker 或测试未提供 pool 路由时沿用单 Key 模式 */ }
+      } catch {
+        // 助手不能在无法确认 Key 池配置时回退到单 Key。
+        if (checkRollQuota) throw Object.assign(new Error('无法核实 Key 池配置，已停止生成'), { code: 'quota_unknown' });
+      }
       if (pool) {
         job.poolEnabled = true;
         const baseCost = estimateNovelAiGenerationCost(priced, false, true);
@@ -4781,7 +4793,7 @@ const serveDistFile = async (req, res, url) => {
           refreshed.add(auth);
           const gwUrl = String(entry.gatewayUrl || '').trim();
           // 静态车位上限（v5Capacity）走 10 分钟缓存，不阻塞等待 /api/me/quota。
-          await probeNovelAiSubscription(auth, {
+          return probeNovelAiSubscription(auth, {
             gatewayUrl: gwUrl,
             requestRemote: remoteFetch,
             includeGatewayQuota: true,
@@ -4856,7 +4868,16 @@ const serveDistFile = async (req, res, url) => {
         }
         job.executionAuthorization = picked.authorization;
         job.executionKeyHash = keyHashFromAuthorization(picked.authorization);
-        return estimateNovelAiGenerationCost(priced, picked.info.usage?.isNegative === true, picked.info.active === true && picked.info.tier >= 3);
+        if (checkRollQuota) {
+          // 连续 Roll 的停止线必须按实际选中的账户复核，不能沿用其他成员或上一张的余额。
+          const info = await probeMember(picked.entry);
+          if (!info?.ok) throw Object.assign(new Error('无法核实 Key 池额度'), { code: 'quota_unknown' });
+          picked.info = info.sanitized;
+        }
+        const cost = estimateNovelAiGenerationCost(priced, picked.info.usage?.isNegative === true, picked.info.active === true && picked.info.tier >= 3);
+        if (checkRollQuota && cost > 0) throw Object.assign(new Error('Key 池模式仅允许免费生成'), { code: 'pool_paid_blocked' });
+        checkRollQuota?.(picked.info, cost, 'pool');
+        return cost;
       }
       job.poolEnabled = false;
 
@@ -4867,7 +4888,13 @@ const serveDistFile = async (req, res, url) => {
       if (fresh) {
         setStage?.('checking_quota');
         try {
-          const gatewayUrl = await readNaiGatewayUrl({ ...internalWorkerRequest, headers: { ...internalWorkerRequest.headers, authorization } }, workerPort);
+          const connection = await requestWorkerJson('/api/nai-key-vault/connection', internalWorkerRequest, workerPort, { headers: { authorization } });
+          const gatewayUrl = connection.gatewayUrl || '';
+          if (checkRollQuota && connection.billingMode === 'per-use') {
+            // 按次渠道没有 Anlas 单价与余额。只能按已确认的调用次数提交。
+            checkRollQuota(null, 0, 'per-use');
+            return 0;
+          }
           // 单 Key 批内核实费用只依赖 /user/subscription，不阻塞等待 /api/me/quota，复用已有配额缓存。
           const result = await probeNovelAiSubscription(authorization, {
             gatewayUrl,
@@ -4877,17 +4904,32 @@ const serveDistFile = async (req, res, url) => {
           });
           if (result.unsupported) subscriptionUnsupported = true;
           else if (!result.ok) throw new Error('账号额度刷新失败');
-        } catch {
+        } catch (cause) {
+          if (checkRollQuota && cause?.code === 'roll_channel_changed') throw cause;
           throw Object.assign(new Error('无法核实当前额度，已停止后续生成'), { code: 'quota_refresh_failed', status: 503 });
         }
       }
       const subscription = novelAiSubscriptions.get(authorization);
+      if (checkRollQuota && (!subscription || subscriptionUnsupported)) throw Object.assign(new Error('无法核实当前额度，已停止后续生成'), { code: 'quota_unknown' });
       if (!subscription && !fresh) return job.approvedCost;
       if (!subscription && !subscriptionUnsupported) throw Object.assign(new Error('无法核实当前额度，已停止后续生成'), { code: 'quota_refresh_failed', status: 503 });
       // 网关不提供额度接口时降级而不中止：按“无 Opus 免费档”的保守价估算，超过已确认费用仍会请求确认。
       if (!subscription) return estimateNovelAiGenerationCost(priced, false, false);
-      return estimateNovelAiGenerationCost(priced, subscription.usage?.isNegative === true, subscription.active === true && subscription.tier >= 3);
+      const cost = estimateNovelAiGenerationCost(priced, subscription.usage?.isNegative === true, subscription.active === true && subscription.tier >= 3);
+      checkRollQuota?.(subscription, cost);
+      return cost;
     },
+  });
+  const agentRollServices = (req, scope) => ({
+    readNaiBalance: () => readNaiBalanceForRequest(req, workerPort, { requestRemote: remoteFetch }),
+    getNaiRuntime,
+    readArtistPacks: () => artistSamples.status(false),
+    readArtistCatalog: pack => artistSamples.catalog(pack),
+    ...createAgentRollJobs({
+      jobs: generationJobs, key: scope.keyHash,
+      context: { authorization: String(req.headers.authorization || ''), cookie: String(req.headers.cookie || ''), host: getForwardHost(req), ip: normalizeIp(req.socket.remoteAddress) },
+      setInterval: () => tasks.setInterval(scope.keyHash, scope.preferences.generationIntervalSeconds, scope.preferences.generationIntervalJitterPercent),
+    }),
   });
   const agentGenerationQueue = (keyHash, action) => runAgentGenerationQueue(action, keyHash, tasks, generationJobs);
   const agentInspectImageTags = async (buffer, options = {}) => {
@@ -5575,6 +5617,7 @@ const serveDistFile = async (req, res, url) => {
           const cloudQueueScope = await getCloudQueueScope(req);
           return sendJson(res, 200, await promptAgent.executeConfirmedProjectAction(body, {
             keyHash: cloudQueueScope.keyHash,
+            ...agentRollServices(req, cloudQueueScope),
             setQueuePreferences: setAgentQueuePreferences(cloudQueueScope),
             requestJson: (path, options) => requestWorkerJson(path, req, workerPort, options),
             requestGatewayJson: (path, options) => requestGatewayApi(path, req, server.address().port, options),
@@ -5677,8 +5720,7 @@ const serveDistFile = async (req, res, url) => {
               inspectImageTags: agentInspectImageTags,
               requestJson: (path, options) => requestWorkerJson(path, req, workerPort, options),
               requestGatewayJson: (path, options) => requestGatewayApi(path, req, server.address().port, options),
-              readNaiBalance: () => readNaiBalanceForRequest(req, workerPort),
-              getNaiRuntime,
+              ...agentRollServices(req, cloudQueueScope),
               getQueuePreferences: () => ({ ...cloudQueueScope.preferences }),
               setQueuePreferences: setAgentQueuePreferences(cloudQueueScope),
               getStyleCollectorState: () => styleCollector.state(),

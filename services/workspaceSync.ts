@@ -10,6 +10,7 @@ export type WorkspaceSyncTopic =
   | 'vibes'
   | 'reference-folders'
   | 'artist-samples'
+  | 'style-roll'
   | 'roll-blocklist';
 
 export interface WorkspaceSyncMessage {

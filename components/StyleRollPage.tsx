@@ -17,6 +17,8 @@ import { ARTIST_SAMPLES_CHANGED, getArtistSampleLibrary, normalizeArtistSampleTa
 import { loadArtistSampleUrls } from '../services/artistSampleUrls';
 import { getSampledArtistTags } from '../services/artistSampleDrafts';
 import type { ArtistDictionaryEntry } from '../services/tagDictionary';
+import { getAgentRollSession, stopAgentRoll, subscribeAgentRoll } from '../services/agentRollSession';
+import { subscribeWorkspaceSync } from '../services/workspaceSync';
 import { loadRollBlocklist, loadRollExperiment, loadRollExperiments, loadRollHistory, ROLL_BLOCKLIST_CHANGED, rollCandidateImages, saveRollBlocklist, saveRollExperiment, deleteRollExperiment } from '../services/styleRollApi';
 import { normalizeRollArtistKey } from '../services/styleRollSeed';
 import { applyForceFreeResolution, OPUS_FREE_PIXEL_LIMIT } from '../services/aspectRatio';
@@ -395,9 +397,25 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     if (detailId === experimentId) return;
     const sequence = ++detailSequence.current;
     let stale = false;
-    setDetailLoading(true); setExperiment(undefined);
+    setDetailLoading(true);
+    setExperiment(previous => previous?.id === experimentId ? previous : undefined);
     void loadRollExperiment(experimentId)
-      .then(full => { if (!stale && mounted.current && sequence === detailSequence.current) { setExperiment(full); setDetailId(full.id); } })
+      .then(full => {
+        if (stale || !mounted.current || sequence !== detailSequence.current) return;
+        const previous = latestRecord.current;
+        if (previous?.id === full.id) {
+          if (previous.revision > full.revision) { setDetailId(previous.id); return; }
+          // 同一记录被助手或别的窗口更新时，只跟随没有本地改动的设置。
+          const unchanged = <T,>(before: T, after: T) => (draft: T) =>
+            JSON.stringify(draft) === JSON.stringify(before) ? after : draft;
+          setRoundRules(unchanged({ ...previous.rules, ...getRollArtistRange(previous) }, { ...full.rules, ...getRollArtistRange(full) }));
+          setArtistOverrides(unchanged(previous.artists, full.artists));
+          setPinnedArtists(unchanged(getRollPinnedArtists(previous), getRollPinnedArtists(full)));
+          setChainArtistSource(unchanged(previous.chainArtistSource, full.chainArtistSource));
+          setSampledOnly(unchanged(previous.sampledOnly ?? false, full.sampledOnly ?? false));
+        }
+        setExperiment(full); setDetailId(full.id);
+      })
       .catch(cause => { if (!stale && mounted.current && sequence === detailSequence.current) setError((cause as Error).message); })
       .finally(() => { if (!stale && mounted.current && sequence === detailSequence.current) setDetailLoading(false); });
     return () => { stale = true; };
@@ -415,12 +433,14 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   }, []);
   useEffect(() => { if (active) void reloadLibrary(); }, [active, reloadLibrary]);
   // 词库读取失败不再顶成一条常驻提示：弹一次窗，附带就地重新加载。
+  const needsLibrary = !chainArtistSource && pinnedArtists.length < roundRules.maxArtists;
+  const libraryRequired = needsLibrary && !loading && draftRecordId.current === experimentId;
   const promptedLibraryError = useRef('');
   useEffect(() => {
-    if (!libraryError || promptedLibraryError.current === libraryError) return;
+    if (!libraryRequired || !libraryError || promptedLibraryError.current === libraryError) return;
     promptedLibraryError.current = libraryError;
     alertDialog(t(libraryError), { title: t('画师词库不可用'), action: { label: t('重新加载'), onClick: () => void reloadLibrary() } });
-  }, [libraryError, alertDialog, reloadLibrary]);
+  }, [libraryRequired, libraryError, alertDialog, reloadLibrary]);
   const refreshHistory = useCallback(async (id: string) => {
     const sequence = ++historySequence.current;
     if (!id) { setHistory([]); return; }
@@ -460,12 +480,16 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     void getSampledArtistTags().then(tags => { if (current) setSampledTags(tags); }).catch(() => { if (current) setSampleError(true); });
     return () => { current = false; };
   }, [active, sampleRetry]);
-  const reloadBlocklist = useCallback(async () => {
+  const reloadBlocklist = useCallback(async (removeBlockedPins = false) => {
     const sequence = ++blocklistSequence.current;
     setBlocklistState('loading');
     try {
       const tags = await loadRollBlocklist();
-      if (mounted.current && sequence === blocklistSequence.current) { setBlocklist(tags); setBlocklistState('ready'); }
+      if (mounted.current && sequence === blocklistSequence.current) {
+        const blocked = new Set(tags.map(normalizeRollArtistKey));
+        setBlocklist(tags); setBlocklistState('ready');
+        if (removeBlockedPins) setPinnedArtists(current => current.filter(tag => !blocked.has(normalizeRollArtistKey(tag))));
+      }
     } catch {
       if (mounted.current && sequence === blocklistSequence.current) setBlocklistState('failed');
     }
@@ -473,7 +497,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   useEffect(() => {
     const changed = (event: Event) => {
       const tags = (event as CustomEvent<string[] | undefined>).detail;
-      if (!Array.isArray(tags)) { void reloadBlocklist(); return; }
+      if (!Array.isArray(tags)) { void reloadBlocklist(true); return; }
       ++blocklistSequence.current;
       const keys = new Set(tags.map(normalizeRollArtistKey));
       setBlocklist(tags); setBlocklistState('ready');
@@ -483,6 +507,29 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     if (active) void reloadBlocklist();
     return () => { ++blocklistSequence.current; window.removeEventListener(ROLL_BLOCKLIST_CHANGED, changed); };
   }, [active, reloadBlocklist]);
+  // 外部修改只刷新已保存的记录。正在编辑的下一轮草稿仍由用户控制。
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const { resource, action } = (event as CustomEvent).detail || {};
+      if (resource === 'style_roll' || action === 'delete_roll_experiment') void reload();
+      if ((resource === 'history' || action === 'finish_roll_series') && active && selectedExperimentRef.current) void refreshHistory(selectedExperimentRef.current);
+    };
+    window.addEventListener('nai-project-data-changed', onChange);
+    const unsubscribe = subscribeWorkspaceSync('style-roll', () => {
+      void reload();
+      if (active && selectedExperimentRef.current) void refreshHistory(selectedExperimentRef.current);
+    });
+    return () => { window.removeEventListener('nai-project-data-changed', onChange); unsubscribe(); };
+  }, [active, reload, refreshHistory]);
+  const agentRoll = useSyncExternalStore(subscribeAgentRoll, getAgentRollSession, getAgentRollSession);
+  const agentRevision = agentRoll?.revision;
+  const agentGenerated = agentRoll?.generatedCount;
+  useEffect(() => {
+    if (agentRevision !== undefined && active) void reload();
+  }, [active, agentRevision, reload]);
+  useEffect(() => {
+    if (active && agentGenerated && selectedExperimentRef.current) void refreshHistory(selectedExperimentRef.current);
+  }, [active, agentGenerated, refreshHistory]);
   useEffect(() => { if (active && experimentId) void refreshHistory(experimentId); }, [active, experimentId, refreshHistory]);
   useEffect(() => localHistory.subscribe(() => { if (selectedExperimentRef.current) void refreshHistory(selectedExperimentRef.current); }), [refreshHistory]);
   useEffect(() => {
@@ -617,12 +664,12 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const availableSamples = sampledOnly ? sampledTags : null;
   const poolInput = useMemo(() => {
     if (blocklistState !== 'ready' || (needsFavorites && !collectionSettled) || (sampledOnly && !availableSamples) ||
-      (!chainArtistSource && (libraryLoading || libraryError || !library.length)) || (!experiment && experimentId)) return null;
+      (needsLibrary && (libraryLoading || libraryError || !library.length)) || (!experiment && experimentId)) return null;
     const source = { ...(experiment || makeExperiment()), artists: artistOverrides, drawPlan: undefined,
       pinnedArtists, chainArtistSource, rules: roundRules, sampledOnly };
-    return { experiment: source, library: chainArtistSource ? [] : library,
+    return { experiment: source, library: needsLibrary ? library : [],
       options: { blockedTags: blocklist, preferredTags, sampledOnly, sampledTags: availableSamples ?? undefined } };
-  }, [blocklistState, blocklist, needsFavorites, collectionSettled, preferredTags, sampledOnly, availableSamples, library, libraryLoading,
+  }, [blocklistState, blocklist, needsLibrary, needsFavorites, collectionSettled, preferredTags, sampledOnly, availableSamples, library, libraryLoading,
     libraryError, experiment, experimentId, artistOverrides, pinnedArtists, chainArtistSource, roundRules, runtime]);
   const currentPoolInput = useRef(poolInput);
   currentPoolInput.current = poolInput;
@@ -678,7 +725,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   };
   const generate = async (candidates: RollCandidate[] = selected ? [selected] : [], target = experiment,
     options: { skipConfirmation?: boolean; newRound?: 'manual' | 'series'; blocklistVersion?: number } = {}): Promise<RollGenerateOutcome> => {
-    if (restoring || !target || target.archived || !candidates.length || candidates.some(candidate => candidate.archived || images.has(candidate.id)) || loadingRef.current || generatingRef.current || session || (target.id === experiment?.id && (historyLoading || !historyReady))) return { ok: false, reason: 'skipped' };
+    if (restoring || getAgentRollSession() || !target || target.archived || !candidates.length || candidates.some(candidate => candidate.archived || images.has(candidate.id)) || loadingRef.current || generatingRef.current || session || (target.id === experiment?.id && (historyLoading || !historyReady))) return { ok: false, reason: 'skipped' };
     if (!continuousGenerationEnabled && candidates.length > 1) { const message = t('连续生成已关闭，请开启后生成本轮'); reportGeneration(message); return { ok: false, reason: 'error', error: message }; }
     const candidateIds = candidates.map(candidate => candidate.id);
     const submitted = { experimentId: target.id, candidateIds };
@@ -721,7 +768,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
         setBatch(batch);
         return { ok: false, reason: 'declined' };
       }
-      if (!mounted.current || selectedExperimentRef.current !== experimentId) return { ok: false, reason: 'cancelled' };
+      if (!mounted.current || selectedExperimentRef.current !== experimentId || getAgentRollSession()) return { ok: false, reason: 'cancelled' };
       const verifyBlocklist = () => {
         if (options.newRound && options.blocklistVersion !== blocklistSequence.current) throw new Error(t('屏蔽名单已更新，请重新抽取'));
       };
@@ -731,7 +778,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       const record = options.newRound ? await store(target) : target;
       if (options.newRound) {
         persisted = true;
-        if (!mounted.current || selectedExperimentRef.current !== experimentId) return { ok: false, reason: 'cancelled' };
+        if (!mounted.current || selectedExperimentRef.current !== experimentId || getAgentRollSession()) return { ok: false, reason: 'cancelled' };
         selectedExperimentRef.current = record.id;
         setExperimentId(record.id); setSelectedId(''); setSelectedIds(new Set()); setSelecting(false); setQuery('');
         setBatch(submitted); selectionAnchor.clearAnchor(); scrollRef.current?.scrollTo?.({ top: 0 });
@@ -788,7 +835,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     return { next, blocklistVersion, candidates };
   };
   const runRound = () => void perform(async () => {
-    if (session || generatingRef.current) return;
+    if (session || generatingRef.current || getAgentRollSession()) return;
     if (experiment && (!historyReady || historyLoading)) throw new Error('历史暂不可用，请重新加载后再生成。');
     if (!continuousGenerationEnabled && actualCount > 1) throw new Error('连续生成已关闭，请开启后生成本轮');
     const { next, candidates, blocklistVersion } = await createRound();
@@ -799,7 +846,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
    * 尚未抽取时遇到忙碌只等待；一旦落了候选，生成未能发起也按失败停下，避免无人值守时攒下空轮。
    */
   const runSeriesRound = async (): Promise<RollGenerateOutcome> => {
-    if (busyRef.current || loadingRef.current || generatingRef.current || session || !experiment || !historyReady || historyLoading) return { ok: false, reason: 'skipped' };
+    if (busyRef.current || loadingRef.current || generatingRef.current || session || getAgentRollSession() || !experiment || !historyReady || historyLoading) return { ok: false, reason: 'skipped' };
     if (!continuousGenerationEnabled) return { ok: false, reason: 'error', error: t('连续生成已关闭，无法连续 Roll') };
     if (!pool && !loadFailure) return { ok: false, reason: 'skipped' };
     if (loadFailure) return { ok: false, reason: 'error', error: loadFailure };
@@ -826,7 +873,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     return balance && Number.isFinite(balance.fixedTrainingStepsLeft) && Number.isFinite(balance.purchasedTrainingSteps)
       ? balance.fixedTrainingStepsLeft + balance.purchasedTrainingSteps : null;
   })();
-  const seriesSignals = { busy: Boolean(session || preparing || busy || loading || detailLoading || historyLoading || !historyReady), experimentId, opusPercent: seriesOpusPercent, points: seriesAccountPoints };
+  const seriesSignals = { busy: Boolean(agentRoll || session || preparing || busy || loading || detailLoading || historyLoading || !historyReady), experimentId, opusPercent: seriesOpusPercent, points: seriesAccountPoints };
   const seriesSignalRef = useRef(seriesSignals);
   seriesSignalRef.current = seriesSignals;
   // 连续 Roll：页面打开期间逐轮推进，不占助手回复轮次；每轮等本批结束再进入下一轮，任何失败都停下并提示一次。
@@ -858,7 +905,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     return () => { window.clearInterval(timer); window.removeEventListener('pagehide', closed); closed(); };
   }, []);
   const generatePending = (ids?: string[]) => void perform(async () => {
-    if (!experiment || !historyReady || historyLoading || session || generatingRef.current) return;
+    if (!experiment || !historyReady || historyLoading || session || generatingRef.current || getAgentRollSession()) return;
     const pending = rollPendingCandidates(experiment, images, ids).slice(0, continuousGenerationEnabled ? 24 : 1);
     if (!pending.length) return;
     setSelectedId(''); setSelecting(false); setSelectedIds(new Set()); void generate(pending, experiment);
@@ -1201,11 +1248,15 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   };
   const openGenerationSetup = () => setSetup({ ...(experiment || makeExperiment()), drawPlan: undefined, artists: artistOverrides,
     pinnedArtists, chainArtistSource, rules: roundRules, sampledOnly });
-  const working = Boolean(session || preparing || restoring), frozen = busy || loading || detailLoading;
-  const stopAction = currentSession && <ToolbarButton aria-label={t('停止生成')} title={t('停止生成')} tone="danger" disabled={currentSession.progress.stopping}
+  const working = Boolean(session || preparing || restoring || agentRoll), frozen = busy || loading || detailLoading;
+  const stopAction = currentSession ? <ToolbarButton aria-label={t('停止生成')} title={t('停止生成')} tone="danger" disabled={currentSession.progress.stopping}
     className="mobile-touch !px-2.5 tabular-nums md:!px-3" onClick={cancelSession}>
     {currentSession.progress.stopping ? <LoaderCircle className="animate-spin" /> : <Square className="h-3.5 w-3.5 fill-current" />}
     {Math.min(currentSession.progress.current + 1, currentSession.progress.total)}/{currentSession.progress.total}
+  </ToolbarButton> : agentRoll && <ToolbarButton aria-label={t('停止连续 Roll')} title={t('停止连续 Roll')} tone="danger" disabled={!agentRoll.running}
+    className="mobile-touch !px-2.5 tabular-nums md:!px-3" onClick={stopAgentRoll}>
+    {!agentRoll.running ? <LoaderCircle className="animate-spin" /> : <Square className="h-3.5 w-3.5 fill-current" />}
+    {Math.min(agentRoll.rounds + 1, agentRoll.maxRounds)}/{agentRoll.maxRounds}
   </ToolbarButton>;
   const rollKeyControl = { ...keyControl, keySelectorDisabled: working || intervalPending || getRollSeries().running };
   const selectedSavedChain = selected?.savedChainId && chains.some(chain => chain.id === selected.savedChainId);
@@ -1261,7 +1312,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
               <span className="min-w-0 truncate text-micro text-gray-400" title={chinese || undefined}>{chinese || ''}</span>
               <div className="flex flex-none items-center gap-0.5">
                 <ArtistFavoriteButton tag={entry.tag} sampleUrl={sampleUrl} />
-                <button type="button" aria-label={t(isPinned ? '取消固定画师 {0}' : '固定画师 {0}', [entry.tag])} title={t(isPinned ? '取消固定（下一轮不锁定）' : '固定到下一轮')} aria-pressed={isPinned} disabled={busy || isBlocked || blocklistState !== 'ready'} onClick={() => toggleDetailPin(entry.tag)} className={`mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40 ${isPinned ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'text-gray-400 hover:bg-gray-100 hover:text-indigo-500 dark:text-gray-500 dark:hover:bg-gray-800'}`}><Pin aria-hidden="true" className={`h-3.5 w-3.5 ${isPinned ? 'fill-current' : ''}`} /></button>
+                <button type="button" aria-label={t(isPinned ? '取消固定画师 {0}' : '固定画师 {0}', [entry.tag])} title={t(isPinned ? '取消固定（下一轮不锁定）' : '固定到下一轮')} aria-pressed={isPinned} disabled={busy || (isBlocked && !isPinned) || blocklistState !== 'ready'} onClick={() => toggleDetailPin(entry.tag)} className={`mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40 ${isPinned ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'text-gray-400 hover:bg-gray-100 hover:text-indigo-500 dark:text-gray-500 dark:hover:bg-gray-800'}`}><Pin aria-hidden="true" className={`h-3.5 w-3.5 ${isPinned ? 'fill-current' : ''}`} /></button>
                 <button type="button" aria-label={t(isBlocked ? '取消屏蔽画师 {0}' : '屏蔽画师 {0}', [entry.tag])} title={t(isBlocked ? '取消屏蔽画师' : '屏蔽画师（下一轮不再抽取）')} aria-pressed={isBlocked} disabled={busy || detailBlockBusy !== null || blocklistState !== 'ready'} onClick={() => void toggleDetailBlock(entry.tag)} className={`mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40 ${isBlocked ? 'bg-red-50 text-red-600 dark:bg-red-950/60 dark:text-red-400' : 'text-gray-400 hover:bg-gray-100 hover:text-red-500 dark:text-gray-500 dark:hover:bg-gray-800'}`}><Ban aria-hidden="true" className="h-3.5 w-3.5" /></button>
               </div>
             </div>
@@ -1270,7 +1321,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       })}</div>
     </div>
     {!selectedImage && <div className="flex items-stretch gap-2">
-      {currentSession && isMobile ? stopAction : <ToolbarButton tone="primary" className="!h-11 min-w-0 flex-1" disabled={busy || loading || working || historyLoading || !historyReady || selected.archived} onClick={() => void generate()}>
+      {stopAction && isMobile ? stopAction : <ToolbarButton tone="primary" className="!h-11 min-w-0 flex-1" disabled={busy || loading || working || historyLoading || !historyReady || selected.archived} onClick={() => void generate()}>
         {preparing ? <LoaderCircle className="animate-spin" /> : <ImagePlus />}{t('生成图片')} · {costLabel}
       </ToolbarButton>}
       <GenerationOptionsButton label="提示词与生成设置" disabled={frozen || working} onClick={openGenerationSetup} />
@@ -1349,7 +1400,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const hasAnyPendingInRecord = Boolean(experiment && experiment.candidates.some(candidate => !candidate.archived && !images.has(candidate.id)));
   const loadFailure = blocklistState === 'failed' ? t('屏蔽画师列表读取失败')
     : sampledOnly && sampleError ? t('样张读取失败') : needsFavorites && collectionError ? t('收藏读取失败')
-    : !chainArtistSource && libraryError ? t('画师词库不可用') : '';
+    : needsLibrary && libraryError ? t('画师词库不可用') : '';
   const retryLoad = () => {
     if (blocklistState === 'failed') void reloadBlocklist();
     else if (sampledOnly && sampleError) reloadSamples();

@@ -152,6 +152,7 @@ test('Android 生成路由给电脑 Collector 工具提供明确不可用实现'
     const readRequestBody=async()=>Buffer.from('{"message":"synthetic"}'),requestWorkerJson=()=>{},requestWorkerBuffer=()=>{};
     const readSetting=async()=>{},writeSetting=async()=>{},queuePreferences=async()=>({});
     const serviceCalls=[];
+    const agentRollServices=(_req, scope)=>({getNaiRuntime, runRollJob:async()=>scope.keyHash});
     const agentGenerationQueue=(keyHash,action)=>{serviceCalls.push(['queue',keyHash,action]);return {busy:false,paused:false,waiting:[]};};
     const agentInspectImageTags=async(buffer,options)=>{serviceCalls.push(['tags',[...buffer],options]);return {tags:[{name:'synthetic_tag',confidence:0.9}]};};
   ` + template.replace(/^import .*;\r?\n/gm, '').replace('${agentBranch}', agentBranch);
@@ -166,6 +167,7 @@ test('Android 生成路由给电脑 Collector 工具提供明确不可用实现'
       try { project.controlStyleCollector('start'); } catch (cause) { error = cause.message; }
       collector = { state, stateError, error };
       generation = await project.generationQueue('read');
+      assert.equal(await project.runRollJob(), 'synthetic');
       inspected = await project.inspectImageTags(new Uint8Array([1, 2]), { threshold: 0.5, model: 'synthetic-model' });
     },
   }, async () => ({ keyHash: 'synthetic', preferences: {} }));
@@ -438,4 +440,18 @@ test('Android 提取后的角色参考与额度降级共用桌面实现，构建
   assert.equal(mobile.isSubscriptionUnsupported('', 404), false);
   const build = await readFile(join(projectRoot, 'scripts/build-android.mjs'), 'utf8');
   assert.match(build, /'isSubscriptionUnsupported'/);
+});
+
+test('Android 网关的实际共用导出清单可从桌面提取，引用的分桶算法来自共用协议', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const build = await readFile(join(projectRoot, 'scripts/build-android.mjs'), 'utf8');
+  const tree = ts.createSourceFile('build-android.mjs', build, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const list = tree.statements.filter(ts.isVariableStatement).flatMap(node => [...node.declarationList.declarations])
+    .find(node => node.name.getText(tree) === 'gatewayExports')?.initializer;
+  assert.ok(list && ts.isArrayLiteralExpression(list));
+  const names = list.elements.map(item => item.text);
+  assert.ok(names.includes('estimateNovelAiGenerationCost'));
+  const source = extractAndroidShared(join(projectRoot, 'scripts/media-gateway.mjs'), names);
+  assert.ok(source.includes('estimateNovelAiGenerationCost'));
+  assert.match(build, /export \{ selectPreciseReferenceBucket \} from '\/services\/preciseReferenceProtocol\.mjs'/);
 });
