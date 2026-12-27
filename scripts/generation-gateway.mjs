@@ -6,13 +6,11 @@ import { generationImageBytes, readGenerationResponse, composeGenerationOutput, 
 const REQUEST_LIMIT = 60 * 1024 * 1024;
 const error = (message, code, status) => Object.assign(new Error(message), { code, status });
 // 后台任务回环调用本机 /api/generate，避免被 Node 内置 fetch 默认 300s headersTimeout/bodyTimeout 提前掐断；
-// 测试若替换了 globalThis.fetch 或全局 MockAgent 则原样沿用。
+// 仅沿用测试替换的 globalThis.fetch 或 MockAgent，生产回环请求不继承全局出站代理。
 const nativeGlobalFetch = globalThis.fetch;
-const initialGlobalDispatcher = getGlobalDispatcher();
 const loopbackAgent = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
 const loopbackFetch = (url, init) => (
   globalThis.fetch !== nativeGlobalFetch
-  || getGlobalDispatcher() !== initialGlobalDispatcher
   || getGlobalDispatcher()?.constructor?.name === 'MockAgent'
     ? globalThis.fetch(url, init)
     : undiciFetch(url, { ...init, dispatcher: loopbackAgent })
@@ -54,7 +52,9 @@ export function createDesktopGenerationJobs({ tasks, gatewayUrl, workerPort, est
       try {
         const composed = await composeGenerationOutput(output.bytes, job.descriptor.composition);
         image = { bytes: composed.bytes, mime: composed.mime || output.mime };
+        // 使用原生 fetch 序列化原生 FormData，并显式指定回环直连 Agent。
         const response = await fetch(`http://127.0.0.1:${workerPort}/api/local-history`, {
+          dispatcher: loopbackAgent,
           method: 'POST', headers: {
             cookie: job.context.cookie, host: job.context.host, Connection: 'close',
             'x-forwarded-for': job.context.ip, 'x-nai-client-ip': job.context.ip,
