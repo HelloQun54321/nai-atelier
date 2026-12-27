@@ -1,3 +1,16 @@
+import { isTrajectoryCoverId, validTrajectoryId } from './labTrajectory';
+
+/** 仅接受明确的本机历史地址或保存时记录的原图编号，不从封面文件名猜来源。 */
+export function coverSourceId(image: string | null | undefined, savedId?: string): string | undefined {
+  if (!image) return;
+  const match = image.match(/^\/api\/local-history\/([^/]+)\/image$/);
+  let id = savedId;
+  if (match) {
+    try { id = decodeURIComponent(match[1]); } catch { return; }
+  }
+  return validTrajectoryId(id) && !isTrajectoryCoverId(id) ? id : undefined;
+}
+
 export interface ChainCoverDecision {
   source: string | null;
   needsUpload: boolean;

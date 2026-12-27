@@ -38,7 +38,7 @@ export const MobileLabDock: React.FC<MobileLabDockProps> = ({
         : undefined}
     >
       {keyboardOffset === 0 && historyItems && (
-        <PreviewFilmstrip items={historyItems} activeId={activeHistoryId} onSelect={onOpenHistory} showSingle />
+        <PreviewFilmstrip items={historyItems} activeId={activeHistoryId} onSelect={onOpenHistory} />
       )}
 
       <div className="mobile-lab-actions grid h-[3.25rem] grid-cols-[min(5.5rem,26vw)_minmax(0,1fr)_min(5.5rem,26vw)] items-center gap-2 px-2">

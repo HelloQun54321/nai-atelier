@@ -3,7 +3,7 @@ import { ImageEditMetadata, LocalGenItem, NAIParams } from '../types';
 import { api } from './api';
 import { createUuid } from './id';
 import { applyTrajectoryBranch, trajectoryBranchChange, type TrajectoryBranchChange } from './trajectoryBranch';
-import { relatedHistoryIds, trajectoryRow } from './labTrajectory';
+import { isTrajectoryCoverId, relatedHistoryIds, trajectoryRow } from './labTrajectory';
 import { buildBrowserHistoryOrder, historyBrowseParams, isSystemManagedHistorySource, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
 export { isSystemManagedHistorySource } from './historyBrowse';
 
@@ -1005,7 +1005,7 @@ class LocalHistoryService {
                 if (!change) return tx.abort();
                 const parent = store.getKey(change.parentId);
                 parent.onsuccess = () => {
-                    if (!parent.result) return tx.abort();
+                    if (!parent.result && !isTrajectoryCoverId(item?.trajectory?.parentId)) return tx.abort();
                     const cursor = store.openCursor();
                     cursor.onsuccess = () => {
                         const row = cursor.result;

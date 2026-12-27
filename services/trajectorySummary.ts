@@ -1,6 +1,6 @@
 import type { LocalGenItem } from '../types';
 import { t } from './i18n';
-import { trajectoryRecipe, trajectoryRow } from './labTrajectory';
+import { isTrajectoryCoverId, trajectoryRecipe, trajectoryRow } from './labTrajectory';
 import { findNaiModelInfo, isNaiMediumModel } from './naiModels';
 import { diffTags } from './trajectoryDiff';
 import type { TrajectoryNode } from './trajectoryGraph';
@@ -47,6 +47,7 @@ export function trajectoryChanges(node: TrajectoryNode): Change[] {
   const source = trajectoryRow(current).parentId;
   const parent = node.parent?.items.find(item => item.id === source);
   if (!parent) {
+    if (isTrajectoryCoverId(current.id)) return [{ kind: 'start', label: t('封面') }];
     if (current.trajectory?.detached && current.trajectory.parentId) return [{ kind: 'detached', label: t('已断开') }];
     return [{ kind: current.edit ? 'edit' : 'start', label: source ? t('来源未载入') : modeLabel(current) }];
   }

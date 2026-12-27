@@ -229,6 +229,20 @@ describe('创作轨迹只切换已存在的连线', () => {
   const params = (id: string) => JSON.parse(sqlite.prepare('SELECT params FROM local_generation_history WHERE id = ?').get(id)!.params as string);
   const related = async (id: string) => ((await (await call('?trajectoryId=' + id)).json()).ids as string[]).sort();
 
+  it('封面只作已记录的轨迹来源，断开和接回不需要伪造历史或由客户端指定父图', async () => {
+    const parentId = 'cover:' + '1'.repeat(32);
+    setParams('row-001', { _local_trajectory: { groupId: 'first', parentId } });
+    setParams('row-002', { _local_trajectory: { groupId: 'later', parentId: 'row-001' } });
+    setParams('row-003', { _local_trajectory: { groupId: 'older-branch', parentId } });
+    expect(await related(parentId)).toEqual(['row-001', 'row-002', 'row-003']);
+    expect(await related('row-002')).toEqual(['row-001', 'row-002', 'row-003']);
+    expect((await call('/trajectory', { id: 'row-001', detached: true })).status).toBe(200);
+    expect(await related(parentId)).toEqual(['row-003']);
+    expect((await call('/trajectory', { id: 'row-001', detached: false, parentId: 'row-003' })).status).toBe(200);
+    expect(await related(parentId)).toEqual(['row-001', 'row-002', 'row-003']);
+    expect(params('row-001')._local_trajectory.parentId).toBe(parentId);
+  });
+
   it('整组断开、重新连接都保留底图和下游关系，其他用户同名分组完全不动', async () => {
     const link = { groupId: 'same-recipe', parentId: 'row-000' };
     const edit = { operation: 'inpaint', parentHistoryId: 'row-000', strength: 0.88 };

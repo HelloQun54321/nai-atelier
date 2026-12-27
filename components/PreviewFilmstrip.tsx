@@ -16,8 +16,6 @@ interface PreviewFilmstripProps {
   items: PreviewFilmstripItem[];
   activeId?: string | null;
   onSelect: (index: number) => void;
-  /** 手机编辑区没有常驻大图，单张也要保留入口。 */
-  showSingle?: boolean;
 }
 
 const clampThumbRatio = (width?: number, height?: number): number => {
@@ -30,13 +28,12 @@ export const PreviewFilmstrip: React.FC<PreviewFilmstripProps> = ({
   items,
   activeId,
   onSelect,
-  showSingle = false,
 }) => {
   useLanguage();
   const trackRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const hasAlignedRef = useRef(false);
-  const visible = items.length >= (showSingle ? 1 : 2);
+  const visible = items.length > 0;
 
   const centerActiveItem = useCallback((smooth: boolean) => {
     const track = trackRef.current;

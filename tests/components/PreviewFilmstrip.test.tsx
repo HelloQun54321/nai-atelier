@@ -30,11 +30,14 @@ const makeItem = (id: string, width = 832, height = 1216): PreviewFilmstripItem 
 describe('PreviewFilmstrip', () => {
   afterEach(() => cleanup());
 
-  it('hides itself when fewer than 2 images exist', () => {
-    const { container } = render(
-      <PreviewFilmstrip items={[makeItem('a')]} activeId="a" onSelect={() => {}} />,
-    );
+  it('hides an empty strip and lets the first image be selected', () => {
+    const onSelect = vi.fn();
+    const { container, rerender } = render(<PreviewFilmstrip items={[]} onSelect={onSelect} />);
     expect(container.firstChild).toBeNull();
+    rerender(<PreviewFilmstrip items={[makeItem('a')]} activeId="a" onSelect={onSelect} />);
+    const option = screen.getByRole('option', { selected: true });
+    fireEvent.click(option);
+    expect(onSelect).toHaveBeenCalledWith(0);
   });
 
   it('highlights the active item, handles selection clicks, and maps vertical wheel to horizontal scroll', () => {

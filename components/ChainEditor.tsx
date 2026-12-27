@@ -37,6 +37,8 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { SmartImage } from './SmartImage';
 import { applyTrajectoryBranch } from '../services/trajectoryBranch';
 import { useTrajectoryOrigins } from './chain/useTrajectoryOrigins';
+import { useStyleCover } from './chain/useStyleCover';
+import { isTrajectoryCoverId, validTrajectoryId } from '../services/labTrajectory';
 import { createUuid } from '../services/id';
 import { vibeService } from '../services/vibeService';
 import { characterReferenceService } from '../services/characterReferenceService';
@@ -54,7 +56,7 @@ import { formatGenerationDuration, readGenerationDurationMs } from '../services/
 import { cleanupLabWorkspaceAssets, consumeEditorSessionDiscarded, createBlankLabCharacter, createLabImageEditDraft, createLabWorkspaceSession, dataUrlToWorkspaceAsset, deleteLabWorkspaceAsset, getLabWorkspaceAssetId, getLabWorkspaceSessionKey, LAB_DEFAULT_PARAMS, mergePromptSections, openLabWorkspaceSession, readLabWorkspaceAsset, saveLabWorkspaceSession, saveLabWorkspaceAsset, blobToDataUrl, getLabModeLabel, normalizeParams, stripTransientHistoryParams } from '../services/labWorkspace';
 import { DEFAULT_NAI_RUNTIME, useNaiRuntime } from '../services/naiRuntime';
 import { splitNovelAiPrompt } from '../services/promptImport';
-import { decideCurrentPreviewCover } from '../services/chainCover';
+import { coverSourceId, decideCurrentPreviewCover } from '../services/chainCover';
 import { buildLabDirtyFingerprint } from '../services/labDirtyState';
 import { compileCharacterContent, hasCharacterSections } from '../services/characterPrompts';
 import { LabModuleSection } from './LabModuleSection';
@@ -386,6 +388,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const [previewMode, setPreviewMode] = useState<'history' | 'cover' | 'result' | 'unsaved'>('cover');
     const previewHistoryLoadRevisionRef = useRef(0);
     const previewSelectionRevisionRef = useRef(0);
+    const [browsedPreview, setBrowsedPreview] = useState<{ mode: GenerationMode; image: string }>();
     const [generationError, setGenerationError] = useState<{ mode: GenerationMode; message: string } | null>(null);
     const generationInFlightRef = useRef(false);
     // 生成是长任务：用户在生成途中离开编辑页（edit 视图不常驻）后，异步回调只能写持久层，
@@ -513,7 +516,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     };
 
     const sourceChainId = chain.id;
-    const trajectory = useTrajectoryOrigins(setWorkspaceSession);
+    const styleCover = useStyleCover(chain, !isPlayground && chain.type === 'style', previewHistory);
+    const trajectory = useTrajectoryOrigins(setWorkspaceSession, styleCover);
     const trajectoryOpenRef = useRef(false);
     const activeGenerationMode = workspaceSession.activeMode;
     const sectionedActive = sectionedPrompt && activeGenerationMode === 'text-to-image';
@@ -557,11 +561,15 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const activeLabLayout = labPageLayouts[activeGenerationMode];
     const CHAIN_COVER_VIRTUAL_ID = '__chain_cover__';
     const EDIT_PREVIEW_VIRTUAL_ID = '__edit_preview__';
-    const coverSourceHistoryIdRef = useRef<string | null>(null);
-    useEffect(() => { coverSourceHistoryIdRef.current = null; }, [chain.id]);
-    // 风格串已有封面时，作为独立封面预览项与无历史时的兜底来源（虚拟 ID 不落库）。
+    // 真实历史仍单独管理，封面只补进预览和轨迹，不能被当成当前串的历史移除。
+    const [characterCover, setCharacterCover] = useState<{ url: string; sourceId: string }>();
+    const coverId = styleCover?.sourceId ?? (isCharacterMode && characterCover?.url === chain.previewImage ? characterCover?.sourceId : undefined);
+    const coverHistoryItem = previewHistory.find(item => coverId ? item.id === coverId : item.imageUrl === chain.previewImage);
+    const trajectoryHistory = useMemo(() => styleCover?.item && !coverHistoryItem
+        ? [...previewHistory, styleCover.item] : previewHistory, [previewHistory, styleCover?.item, coverHistoryItem]);
     const chainCoverItem = useMemo<LocalGenItem | undefined>(() => {
         if (isPlayground || !chain.previewImage) return undefined;
+        if (styleCover) return styleCover.item;
         return {
             id: CHAIN_COVER_VIRTUAL_ID,
             imageUrl: chain.previewImage,
@@ -571,19 +579,14 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             createdAt: chain.updatedAt || chain.createdAt || 0,
             isFavorite: false,
         };
-    }, [isPlayground, chain.previewImage, chain.updatedAt, chain.createdAt, finalPrompt, negativePrompt, params]);
+    }, [isPlayground, chain.previewImage, chain.updatedAt, chain.createdAt, styleCover, finalPrompt, negativePrompt, params]);
     const selectedPreviewItem = previewMode === 'history' ? previewHistory.find(item => item.imageUrl === generatedImage) || null : null;
     const selectedPreviewIndex = selectedPreviewItem ? previewHistory.indexOf(selectedPreviewItem) : previewIndex;
     const displayedPreviewImage = selectedPreviewItem?.imageUrl || generatedImage;
     const displayedPreviewItem = previewHistory.find(item => item.imageUrl === displayedPreviewImage);
     const activeStageImage = displayedPreviewImage || (!isPlayground ? chain.previewImage : undefined) || null;
     // 独立封面（风格串自带封面且不在当前历史中，也不是刚由历史中某张图设出来的同源封面）纳入胶片条与翻页队列。
-    const hasStandaloneCover = Boolean(
-        !isPlayground
-        && chain.previewImage
-        && !previewHistory.some(item => item.imageUrl === chain.previewImage)
-        && !(coverSourceHistoryIdRef.current && previewHistory.some(item => item.id === coverSourceHistoryIdRef.current)),
-    );
+    const hasStandaloneCover = Boolean(!isPlayground && chain.previewImage && !coverHistoryItem);
     const totalPreviewCount = previewHistory.length + (hasStandaloneCover ? 1 : 0);
     const imageEditPreviewHistoryIndex = imageEditPreviewImage ? previewHistory.findIndex(item => item.imageUrl === imageEditPreviewImage) : -1;
     // 顶栏反推入口只在文生图与图生图常驻：打开空面板让用户上传图片，不自动拿底图或结果去反推。
@@ -626,7 +629,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 isFallback: true,
             };
         }
-        return { item: previewHistory[0] || chainCoverItem, isFallback: true };
+        return { item: (previewMode === 'cover' && chainCoverItem) || previewHistory[0] || chainCoverItem, isFallback: true };
     }, [
         imageEditPreviewImage,
         imageEditPreviewItem,
@@ -640,6 +643,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         params,
         displayedPreviewItem,
         displayedPreviewImage,
+        previewMode,
         previewHistory,
     ]);
     const previewSourceItem = previewSource.item;
@@ -666,7 +670,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
 
     const reloadPreviewHistory = async (
         targetSourceChainId = sourceChainId,
-        options?: { authoritative?: boolean },
+        options?: { authoritative?: boolean; preferredId?: string | null },
     ) => {
         const loadRevision = ++previewHistoryLoadRevisionRef.current;
         const selectionRevision = previewSelectionRevisionRef.current;
@@ -694,7 +698,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 return null;
             });
             setImageEditPreviewImage(current => {
-                if (!current || sorted.some(item => item.imageUrl === current)) return current;
+                if (!current || current === chain.previewImage || sorted.some(item => item.imageUrl === current)) return current;
                 return sorted[0]?.imageUrl || null;
             });
             return;
@@ -703,10 +707,14 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         setPreviewHistory(previous => [...new Map([...history, ...previous].map(item => [item.id, item])).values()]
             .sort((a, b) => b.createdAt - a.createdAt));
         if (activeSessionItem || targetSourceChainId === 'playground' || selectionRevision !== previewSelectionRevisionRef.current) return;
-        setPreviewIndex(0);
-        if (history.length > 0) {
+        const preferredIndex = history.findIndex(item => item.id === options?.preferredId);
+        const preferCover = preferredIndex < 0 && !!options?.preferredId
+            && (options.preferredId === styleCover?.sourceId || options.preferredId === styleCover?.fallback.id);
+        const nextIndex = Math.max(0, preferredIndex);
+        setPreviewIndex(nextIndex);
+        if (history.length > 0 && !preferCover) {
             setPreviewMode('history');
-            setGeneratedImage(history[0].imageUrl);
+            setGeneratedImage(history[nextIndex].imageUrl);
         } else {
             setPreviewMode('cover');
             setGeneratedImage(null);
@@ -716,6 +724,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const showHistoryAt = (index: number) => {
         if (totalPreviewCount === 0) return;
         const nextIndex = ((index % totalPreviewCount) + totalPreviewCount) % totalPreviewCount;
+        if (styleCover) setBrowsedPreview({ mode: activeGenerationMode, image: previewHistory[nextIndex]?.imageUrl ?? styleCover.fallback.imageUrl });
         if (hasStandaloneCover && nextIndex === previewHistory.length && chain.previewImage) {
             if (activeEditOperation) {
                 setImageEditPreviewImage(chain.previewImage);
@@ -738,14 +747,16 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         }
     };
 
+    const coverIndex = coverHistoryItem ? previewHistory.indexOf(coverHistoryItem) : previewHistory.length;
+    const coverPreviewId = coverHistoryItem?.id ?? (hasStandaloneCover ? CHAIN_COVER_VIRTUAL_ID : null);
     const activePreviewIndex = activeEditOperation
         ? (imageEditPreviewHistoryIndex >= 0
             ? imageEditPreviewHistoryIndex
-            : (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? previewHistory.length : selectedPreviewIndex))
-        : (previewMode === 'cover' && hasStandaloneCover ? previewHistory.length : selectedPreviewIndex);
+            : (imageEditPreviewImage === chain.previewImage ? coverIndex : selectedPreviewIndex))
+        : (previewMode === 'cover' && coverPreviewId ? coverIndex : selectedPreviewIndex);
     const activeHistoryId = activeEditOperation
-        ? imageEditPreviewItem?.id ?? (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? CHAIN_COVER_VIRTUAL_ID : null)
-        : displayedPreviewItem?.id ?? (previewMode === 'cover' && hasStandaloneCover ? CHAIN_COVER_VIRTUAL_ID : null);
+        ? imageEditPreviewItem?.id ?? (imageEditPreviewImage === chain.previewImage ? coverPreviewId : null)
+        : displayedPreviewItem?.id ?? (previewMode === 'cover' ? coverPreviewId : null);
     const previewFilmstripItems = useMemo(() => {
         const items: PreviewFilmstripItem[] = previewHistory.map(item => ({
             id: item.id,
@@ -758,13 +769,14 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             items.push({
                 id: CHAIN_COVER_VIRTUAL_ID,
                 imageUrl: chain.previewImage,
-                width: params.width,
-                height: params.height,
+                label: '封面',
+                width: chainCoverItem?.params.width,
+                height: chainCoverItem?.params.height,
                 createdAt: chain.updatedAt || chain.createdAt || 0,
             });
         }
         return items;
-    }, [previewHistory, hasStandaloneCover, chain.previewImage, params.width, params.height, chain.updatedAt, chain.createdAt]);
+    }, [previewHistory, hasStandaloneCover, chain.previewImage, chainCoverItem, chain.updatedAt, chain.createdAt]);
 
     // 过程预览、未保存成图和恢复的编辑结果也能点开。翻看旧图时保留原结果，不用历史图覆盖它。
     const extraPreviewImage = activeHistoryId ? null : (activeEditOperation ? imageEditPreviewImage : displayedPreviewImage);
@@ -934,6 +946,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         if (prevChainIdRef.current === chain.id) return;
 
         prevChainIdRef.current = chain.id;
+        setBrowsedPreview(undefined);
         previewHistoryLoadRevisionRef.current += 1;
         previewSelectionRevisionRef.current += 1;
         setPreviewHistory([]);
@@ -946,7 +959,6 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         workspaceInitializedKeyRef.current = workspaceKey;
         workspaceSyncBlockedRef.current = true;
         setWorkspaceSession(storedWorkspace);
-        trajectory.restore(supportsTrajectory ? storedWorkspace.trajectoryOrigins : undefined);
         setBasePrompt(storedWorkspace.textToImage.basePrompt);
         setNegativePrompt(storedWorkspace.textToImage.negativePrompt);
         setModules((chain.modules || []).map(m => ({
@@ -1013,6 +1025,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             activeModules: initialModules,
         });
         const restoredDiffers = restoredFingerprint !== persistedFingerprint;
+        trajectory.restore(supportsTrajectory ? storedWorkspace.trajectoryOrigins : undefined, restoredDiffers);
         textUndoHistoryRef.current = createLabUndoHistory({
             basePrompt: storedWorkspace.textToImage.basePrompt,
             subjectPrompt: storedWorkspace.textToImage.subjectPrompt,
@@ -1028,7 +1041,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             notify('已恢复上次未保存的修改，保存后才会写回风格串');
         }
 
-        void reloadPreviewHistory(sourceChainId);
+        const savedOrigin = storedWorkspace.trajectoryOrigins?.['text-to-image'];
+        void reloadPreviewHistory(sourceChainId, {
+            preferredId: styleCover ? (savedOrigin === undefined ? styleCover.sourceId : savedOrigin) : undefined,
+        });
     }, [chain.id, chain.basePrompt, chain.negativePrompt, chain.modules, chain.params, chain.name, chain.description, chain.variableValues]);
     // Dependency note: we still list props to satisfy linter, but the guard 'if (prevChainId === chain.id) return' blocks re-execution.
 
@@ -1488,7 +1504,15 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         return merged.preserved;
     };
 
-    const createEditDraftFromSource = async (operation: ImageEditOperation, sourceImage: string | undefined, source: 'generated' | 'history' | 'upload' | 'inspiration', parentHistoryId?: string, sourcePrompt = finalPrompt, sourceNegativePrompt = negativePrompt, sourceParams = params, editMetadata?: ImageEditMetadata, reuseEditMask = false, respectLocks = false) => {
+    // 底图引用必须是真实历史。独立封面只保留轨迹连线，上传、剪贴板等来源则两者都不继承。
+    const editSource = (source: ImageEditBaseImageSource, id?: string, item?: LocalGenItem) => {
+        if ((source !== 'history' && source !== 'generated') || !validTrajectoryId(id)) return {};
+        const origin = item ?? trajectoryHistory.find(entry => entry.id === id);
+        if (isTrajectoryCoverId(id)) return { origin };
+        return { origin: origin ?? id, parentHistoryId: id };
+    };
+    const createEditDraftFromSource = async (operation: ImageEditOperation, sourceImage: string | undefined, source: 'generated' | 'history' | 'upload' | 'inspiration', sourceId?: string, sourcePrompt = finalPrompt, sourceNegativePrompt = negativePrompt, sourceParams = params, editMetadata?: ImageEditMetadata, reuseEditMask = false, respectLocks = false, sourceItem?: LocalGenItem) => {
+        const { origin, parentHistoryId } = editSource(source, sourceId, sourceItem);
         const previousDraft = workspaceSession.edits[operation];
         const incomingDraft = createLabImageEditDraft(operation, sourcePrompt, sourceNegativePrompt, sourceParams, {
             baseImageSource: source,
@@ -1536,7 +1560,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             await deleteLabWorkspaceAsset(previousDraft.resultImageRef).catch(error => console.warn('删除编辑结果资产失败:', error));
         }
         updateWorkspace(previous => ({ ...previous, activeMode: operation, edits: { ...previous.edits, [operation]: draft } }));
-        trajectory.choose(operation, previewHistory.find(item => item.id === parentHistoryId) ?? parentHistoryId);
+        trajectory.choose(operation, origin);
         setImageEditMaskData(restoredMask);
         return merged?.preserved;
     };
@@ -1568,9 +1592,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 updateWorkspace(previous => ({ ...previous, activeMode: mode }));
                 return;
             }
-            const sourceItem = selectedPreviewItem;
             const sourceImage = displayedPreviewImage || chain.previewImage;
-            await createEditDraftFromSource(mode, sourceImage, sourceItem ? 'history' : 'generated', sourceItem?.id, sourceItem?.prompt ?? finalPrompt, sourceItem?.negativePrompt ?? negativePrompt, sourceItem?.params || params);
+            const sourceItem = selectedPreviewItem ?? (sourceImage === chain.previewImage ? await styleCover?.load() : undefined);
+            await createEditDraftFromSource(mode, sourceImage, sourceItem && !isTrajectoryCoverId(sourceItem.id) ? 'history' : 'generated',
+                sourceItem?.id, sourceItem?.prompt ?? finalPrompt, sourceItem?.negativePrompt ?? negativePrompt, sourceItem?.params || params);
         } catch (error) {
             notify(error instanceof Error ? error.message : '切换生成模式失败', 'error');
         } finally {
@@ -2554,10 +2579,14 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         }
     };
 
-    const prepareCurrentPreviewCover = async (forceUpload = false, sourceImage = displayedPreviewImage): Promise<{ previewImage?: string; changed: boolean }> => {
+    const prepareCurrentPreviewCover = async (forceUpload = false, sourceImage = displayedPreviewImage): Promise<{ previewImage?: string; coverHistoryId?: string; changed: boolean }> => {
         const decision = decideCurrentPreviewCover(sourceImage, chain.previewImage, forceUpload);
+        const origin = trajectory.origins['text-to-image'];
+        const coverHistoryId = coverSourceId(decision.source, previewHistory.find(item => item.imageUrl === decision.source)?.id
+            ?? (decision.source === chain.previewImage ? styleCover?.sourceId : undefined)
+            ?? (origin?.imageUrl === decision.source ? origin?.id : undefined));
         if (!decision.source || !decision.needsUpload) {
-            return { previewImage: decision.source || undefined, changed: false };
+            return { previewImage: decision.source || undefined, coverHistoryId, changed: false };
         }
 
         // blob: 预览在卸载 cleanup 中可能已被 revoke；优先使用生成时保留的内存 blob。
@@ -2572,7 +2601,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         const extension = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
         const file = new File([blob], `chain-cover.${extension}`, { type: blob.type });
         const upload = await api.uploadFile(file, 'covers');
-        return { previewImage: upload.url, changed: true };
+        return { previewImage: upload.url, coverHistoryId, changed: true };
     };
 
     /** 离开编辑页前，若风格串尚未设置封面且当前有可见图片，自动将该图设为封面。
@@ -2590,7 +2619,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         try {
             const cover = await prepareCurrentPreviewCover();
             if (cover.changed && cover.previewImage) {
-                await onUpdateChain(chain.id, { previewImage: cover.previewImage });
+                await onUpdateChain(chain.id, { previewImage: cover.previewImage, coverHistoryId: cover.coverHistoryId });
                 notify('已自动将当前图片设为封面');
             }
             coverAutoSaveTriggeredRef.current = true;
@@ -2629,11 +2658,13 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 modules: updatedModules,
                 params: stripTransientHistoryParams(params),
                 variableValues: varValues,
-                ...(cover.changed ? { previewImage: cover.previewImage } : {}),
+                ...(cover.changed ? { previewImage: cover.previewImage, coverHistoryId: cover.coverHistoryId } : {}),
             });
             if (cover.changed) {
-                setPreviewMode('cover');
-                setGeneratedImage(null);
+                if (!cover.coverHistoryId) {
+                    setPreviewMode('cover');
+                    setGeneratedImage(null);
+                }
                 coverAutoSaveTriggeredRef.current = true;
             }
             setBaselineFingerprint(buildLabDirtyFingerprint({
@@ -2784,6 +2815,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 params: { ...stripTransientHistoryParams(params), ...(shareSources.length ? { _styleBundleSources: shareSources } : {}) },
                 variableValues: { 'subject': subjectPrompt },
                 previewImage: cover.previewImage,
+                coverHistoryId: cover.coverHistoryId,
             } as PromptChain,
         };
     };
@@ -2864,7 +2896,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     modules: payload.modules,
                     params: payload.params,
                     variableValues: payload.variableValues,
-                    ...(payload.previewImage && !existingTarget?.previewImage ? { previewImage: payload.previewImage } : {}),
+                    ...(payload.previewImage && !existingTarget?.previewImage ? { previewImage: payload.previewImage, coverHistoryId: payload.coverHistoryId } : {}),
                 };
             }
             if (onMergeToStyleChain) {
@@ -2914,6 +2946,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 params: { ...roleParams, characters: hasCharacterSections(character) ? [{ ...character, name, enabled: true }] : [], vibes: undefined, characterReferences: undefined },
                 variableValues: { subject: '' },
                 previewImage: cover.previewImage,
+                coverHistoryId: undefined,
             });
             notify('角色已保存到角色库');
         } finally {
@@ -3497,6 +3530,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const handleSendImageToImg2Img = async (imageUrl: string, parentHistoryId?: string, source: ImageEditBaseImageSource = parentHistoryId ? 'history' : 'generated') => {
         if (!imageUrl || modeSwitchLocked) return;
         try {
+            const cover = source === 'generated' && !parentHistoryId && imageUrl === chain.previewImage ? await styleCover?.load() : undefined;
+            const base = editSource(source, parentHistoryId ?? cover?.id, cover);
             let dataUrl = imageUrl;
             if (!imageUrl.startsWith('data:')) {
                 const response = await fetch(imageUrl);
@@ -3518,7 +3553,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                         ...previous.edits['image-to-image'],
                         baseImageRef: ref,
                         baseImageSource: source,
-                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID || parentHistoryId === EDIT_PREVIEW_VIRTUAL_ID) ? undefined : parentHistoryId,
+                        parentHistoryId: base.parentHistoryId,
                         maskRef: undefined,
                         focusedRect: undefined,
                         resultImageRef: undefined,
@@ -3528,7 +3563,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             if (previousResultRef) {
                 void deleteLabWorkspaceAsset(previousResultRef).catch(() => undefined);
             }
-            trajectory.choose('image-to-image', source === 'history' || source === 'generated' ? previewHistory.find(item => item.id === parentHistoryId) ?? parentHistoryId : undefined);
+            trajectory.choose('image-to-image', base.origin);
             setImageEditBaseImage(dataUrl);
             setImageEditBaseVersion(previous => previous + 1);
             setImageEditMaskData(undefined);
@@ -3941,13 +3976,12 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             params: stripTransientHistoryParams(params),
             variableValues: { 'subject': subjectPrompt },
             previewImage,
+            ...(chain.type === 'style' && sourceHistoryId ? { coverHistoryId: sourceHistoryId } : {}),
         });
         // 源图本身就在当前历史队列里时，保持当前历史选中态不被踢出队列；仅临时未入库图或封面态才切回 cover。
+        if (isCharacterMode && sourceHistoryId) setCharacterCover({ url: previewImage, sourceId: sourceHistoryId });
         previewSelectionRevisionRef.current += 1;
-        if (sourceHistoryId && previewHistory.some(item => item.id === sourceHistoryId)) {
-            coverSourceHistoryIdRef.current = sourceHistoryId;
-        } else {
-            coverSourceHistoryIdRef.current = null;
+        if (!sourceHistoryId || !previewHistory.some(item => item.id === sourceHistoryId)) {
             setPreviewMode('cover');
             setGeneratedImage(null);
             setLightboxImg(current => current ? previewImage : null);
@@ -3966,7 +4000,6 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
 
     const handleSavePreview = async () => {
         const coverImage = displayedPreviewImage;
-        const sourceHistoryId = selectedPreviewItem?.id || displayedPreviewItem?.id;
         if (!coverImage || isPlayground) return;
         if (await confirmAction({ rememberKey: 'editor.cover-current',
             title: '将当前图片设为封面并保存？',
@@ -3977,7 +4010,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             setIsUploading(true);
             try {
                 const cover = await prepareCurrentPreviewCover(true, coverImage);
-                if (cover.previewImage) await savePreviewCover(cover.previewImage, sourceHistoryId);
+                if (cover.previewImage) await savePreviewCover(cover.previewImage, cover.coverHistoryId);
             } catch (e: unknown) {
                 const errMessage = e instanceof Error ? e.message : String(e);
                 notify('设置封面失败: ' + errMessage, 'error');
@@ -4466,9 +4499,15 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         };
     }, [labActive, chain.id, externalImportToken]);
 
+    // 自动回显的封面或最新一张不能盖过已恢复的起点，手动点选同一张仍可定位它。
+    const browsedCurrent = browsedPreview?.mode === activeGenerationMode
+        && browsedPreview.image === (activeEditOperation ? imageEditPreviewImage : activeStageImage);
+    const keepRestoredOrigin = styleCover && workspaceSession.trajectoryOrigins?.[activeGenerationMode] && !browsedCurrent;
     const trajectoryView = useTrajectoryView({
-        scope: sourceChainId, active: labActive && supportsTrajectory, mode: activeGenerationMode, history: previewHistory, notify,
-        preview: activeEditOperation ? imageEditPreviewItem : displayedPreviewItem,
+        scope: sourceChainId, active: labActive && supportsTrajectory, mode: activeGenerationMode, history: trajectoryHistory, notify,
+        preview: keepRestoredOrigin ? undefined : activeEditOperation
+            ? imageEditPreviewItem ?? (imageEditPreviewImage === chain.previewImage ? styleCover?.item : undefined)
+            : displayedPreviewItem ?? (previewMode === 'cover' ? styleCover?.item : undefined),
         origin: trajectory.origins[activeGenerationMode],
         lastSaved: trajectory.saved,
         selection: trajectory.selection,
@@ -4479,6 +4518,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         onContinue: async (item, reuseMask) => {
             if (modeSwitchLocked || modeTransitionRef.current || imageEditBaseLoading) return false;
             const restoredParams = stripTransientHistoryParams(item.params);
+            const standalone = hasStandaloneCover && styleCover?.item?.id === item.id;
             if (activeEditOperation) {
                 modeTransitionRef.current = true;
                 setIsSwitchingMode(true);
@@ -4489,13 +4529,12 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     await flushMaskSave(activeEditOperation);
                     cancelPendingMaskSave();
                     editBaseResolveRevisionRef.current += 1;
-                    const preserved = await createEditDraftFromSource(activeEditOperation, source, 'history', item.id,
+                    const preserved = await createEditDraftFromSource(activeEditOperation, source, isTrajectoryCoverId(item.id) ? 'generated' : 'history', item.id,
                         item.prompt, item.negativePrompt ?? '', restoredParams,
-                        item.edit?.operation === activeEditOperation ? item.edit : undefined, reuseMask, true);
+                        item.edit?.operation === activeEditOperation ? item.edit : undefined, reuseMask, true, item);
                     if (preserved && hasPreservedLocks(preserved)) notify(formatLockedNoticeSuffix(preserved));
-                    if (!previewHistory.some(entry => entry.id === item.id)) trajectory.choose(activeEditOperation, item);
                     setImageEditBaseVersion(previous => previous + 1);
-                    setImageEditPreviewImage(item.imageUrl);
+                    setImageEditPreviewImage(standalone ? chain.previewImage! : item.imageUrl);
                 } finally {
                     modeTransitionRef.current = false;
                     setIsSwitchingMode(false);
@@ -4509,8 +4548,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 }, item);
                 if (!restored) return false;
                 previewSelectionRevisionRef.current += 1;
-                setGeneratedImage(item.imageUrl);
-                setPreviewMode('history');
+                setGeneratedImage(standalone ? null : item.imageUrl);
+                setPreviewMode(standalone ? 'cover' : 'history');
             }
             return true;
         },
@@ -4891,7 +4930,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 externalBaseMeta={(() => {
                     if (activeEditOperation !== 'image-to-image') return null;
                     const linked = activeEditDraft.parentHistoryId
-                        ? previewHistory.find(item => item.id === activeEditDraft.parentHistoryId) || null
+                        ? trajectoryHistory.find(item => item.id === activeEditDraft.parentHistoryId) || null
                         : activeEditDraft.baseImageSource === 'generated'
                             ? previewSourceItem || null
                             : null;
@@ -4913,7 +4952,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     // 「底图原 Prompt」必须绑定实际底图的 parentHistoryId，而不是当前浏览的历史项；
                     // 用户翻过历史后二者不同，误读会取到另一张图的 Prompt。
                     const sourceItem = activeEditDraft.parentHistoryId
-                        ? previewHistory.find(item => item.id === activeEditDraft.parentHistoryId) || null
+                        ? trajectoryHistory.find(item => item.id === activeEditDraft.parentHistoryId) || null
                         : null;
                     const value = source === 'style-only'
                         ? compilePrompt({ basePrompt, modules: modules.map(module => ({ ...module, isActive: activeModules[module.id] ?? module.isActive })) }, '')
@@ -4969,11 +5008,12 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                         }
                     }
 
+                    const base = editSource(source, parentHistoryId);
                     const previousResultRef = activeEditDraft.resultImageRef;
                     updateEditDraft(activeEditOperation, {
                         baseImageRef: ref,
                         baseImageSource: source,
-                        parentHistoryId: (source === 'upload' || source === 'inspiration' || source === 'clipboard' || source === 'canvas' || source === 'director' || parentHistoryId === CHAIN_COVER_VIRTUAL_ID || parentHistoryId === EDIT_PREVIEW_VIRTUAL_ID) ? undefined : parentHistoryId,
+                        parentHistoryId: base.parentHistoryId,
                         maskRef: undefined,
                         maskData: undefined,
                         expansion: { top: 0, right: 0, bottom: 0, left: 0 },
@@ -4989,7 +5029,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     }
                     setImageEditBaseImage(dataUrl);
                     setImageEditBaseVersion(previous => previous + 1);
-                    trajectory.choose(activeEditOperation, source === 'history' || source === 'generated' ? previewHistory.find(item => item.id === parentHistoryId) ?? parentHistoryId : undefined);
+                    trajectory.choose(activeEditOperation, base.origin);
                     // 换底图后右侧等待新结果；底图在左侧展示
                     setImageEditPreviewImage(null);
                     setImageEditMaskData(undefined);

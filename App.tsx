@@ -1437,7 +1437,7 @@ const App = () => {
     patches: Array<{
       id: string;
       updates: Partial<PromptChain>;
-      serverMeta?: { updatedAt?: number | null; previewImage?: string | null; params?: PromptChain['params']; tags?: string[] } | void;
+      serverMeta?: { updatedAt?: number | null; previewImage?: string | null; coverHistoryId?: string | null; params?: PromptChain['params']; tags?: string[] } | void;
     }>,
   ): boolean => {
     if (!patches.length) return true;
@@ -1482,6 +1482,8 @@ const App = () => {
           ...chain,
           ...patch.updates,
           previewImage: nextPreview,
+          coverHistoryId: meta && meta.coverHistoryId !== undefined ? meta.coverHistoryId ?? undefined
+            : nextPreview === chain.previewImage ? chain.coverHistoryId : patch.updates.coverHistoryId,
           tags: nextTags,
           params: nextParams,
           updatedAt: nextUpdatedAt,

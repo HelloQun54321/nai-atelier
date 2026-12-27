@@ -7,6 +7,7 @@ import { readPromptPurposes } from '../../services/promptPurposes.mjs';
 import { LAN_ACCESS_COOKIE, CODEX_MEDIA_HOSTS } from '../sharedWhitelist.mjs';
 import { MEDIA_VARIANTS, validateMediaSource } from '../mediaValidation';
 import { normalizeChainTags } from '../../services/chainTags';
+import { coverSourceId } from '../../services/chainCover';
 import { DEFAULT_IMAGE_TAGGER_MODEL, findImageTaggerModel } from '../../services/imageTaggerModels.mjs';
 import { buildAitagImageFetch, getAitagImageCacheKeys, matchesIfNoneMatch } from './aitagRoutes';
 import { deletePromptLibraryLinksByChain, deletePromptLibraryLinksByChains, queuePromptLibraryLinkBackfill, recomputePromptLibraryLinksForChain } from './promptLibraryLinkRoutes';
@@ -524,6 +525,28 @@ const copyChainCover = async (env: Env, source: R2ObjectBody, id: string, imageT
     return `/api/assets/${target}`;
 };
 
+// 复用已有 JSON 存储，读写时分离本机封面来源，避免进入变量、生成参数和分享包。
+function chainVariables(values: unknown) {
+    const { _coverHistoryId, ...variableValues } = (values && typeof values === 'object' ? values : {}) as Record<string, string>;
+    return { variableValues, coverHistoryId: _coverHistoryId };
+}
+
+function readChainVariables(row: { variable_values: string; user_id: string; type: string; preview_image: string }, userId: string) {
+    const { variableValues, coverHistoryId } = chainVariables(parseStoredJson(row.variable_values, {}));
+    const ownStyle = (row.type || 'style') === 'style' && row.preview_image && row.user_id === userId;
+    return { variableValues, coverHistoryId: ownStyle ? coverSourceId(row.preview_image, coverHistoryId) : undefined };
+}
+
+async function resolveCoverHistoryId(db: D1Database, userId: string, type: string, input: { previewImage?: string; coverHistoryId?: string }) {
+    if (type !== 'style' || typeof input.previewImage !== 'string' || !input.previewImage) return;
+    // 历史地址本身会在复制封面时校验归属。上传副本则单独核对原图。
+    const id = coverSourceId(input.previewImage, input.coverHistoryId);
+    if (!id || input.previewImage.startsWith('/api/local-history/')) return id;
+    if (!input.previewImage.startsWith('/api/assets/')) return;
+    const row = await db.prepare('SELECT id FROM local_generation_history WHERE id = ? AND user_id = ?').bind(id, userId).first();
+    return row ? id : undefined;
+}
+
 /** 新串拥有独立封面；已缓存图片只在本机复制，避免以后换封面时删除来源资产。 */
 const createChainCover = async (env: Env, db: D1Database, value: unknown, id: string, user: { id: string; role: string }) => {
     if (!value) return null;
@@ -995,7 +1018,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
         tags: normalizeChainTags(parseStoredJson(c.tags, [])), previewImage: c.preview_image,
         basePrompt: c.base_prompt,
         negativePrompt: c.negative_prompt, modules: parseStoredJson(c.modules, []), params: parseChainParams(c.params),
-        variableValues: parseStoredJson(c.variable_values, {}), guestHidden: c.guest_hidden === 1, createdAt: c.created_at, updatedAt: c.updated_at
+        ...readChainVariables(c, currentUser.id), guestHidden: c.guest_hidden === 1, createdAt: c.created_at, updatedAt: c.updated_at
       };
     });
     const etag = buildChainsEtag(chainsResult.results.length, maxUpdatedAt, sumUpdatedAtMod);
@@ -1025,7 +1048,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
       type, name: String(body.name || ''), description: String(body.description || ''), tags: JSON.parse(tags),
       previewImage: body.previewImage || null, basePrompt: body.basePrompt || '', negativePrompt: body.negativePrompt || '',
       modules: body.modules || [], params: { ...DEFAULT_CHAIN_PARAMS, ...(body.params && typeof body.params === 'object' ? body.params : {}) },
-      variableValues: body.variableValues || {}, guestHidden,
+      variableValues: body.variableValues || {}, guestHidden, ...(body.coverHistoryId ? { coverHistoryId: body.coverHistoryId } : {}),
     })));
     const replay = async () => {
       const chain = await db.prepare('SELECT c.*, s.value AS creation_fingerprint FROM settings s LEFT JOIN chains c ON c.id = ? WHERE s.key = ?').bind(id, receiptKey).first<any>();
@@ -1035,7 +1058,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
         id: chain.id, userId: chain.user_id, username: chain.username, type: chain.type || 'style', name: chain.name, description: chain.description,
         tags: normalizeChainTags(parseStoredJson(chain.tags, [])), previewImage: chain.preview_image,
         basePrompt: chain.base_prompt, negativePrompt: chain.negative_prompt, modules: parseStoredJson(chain.modules, []),
-        params: parseStoredJson(chain.params, {}), variableValues: parseStoredJson(chain.variable_values, {}),
+        params: parseStoredJson(chain.params, {}), ...readChainVariables(chain, currentUser.id),
         guestHidden: chain.guest_hidden === 1, createdAt: chain.created_at, updatedAt: chain.updated_at,
       } });
     };
@@ -1048,13 +1071,16 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
     if (creationId !== undefined) { const existing = await replay(); if (existing) { if (existing.status === 200) await syncCreatedChain(); return existing; } }
     let paramsToStore: string;
     let previewImage: string | null;
+    const { variableValues } = chainVariables(body.variableValues);
+    let coverHistoryId: string | undefined;
     try {
+      coverHistoryId = await resolveCoverHistoryId(db, currentUser.id, type, body);
       paramsToStore = JSON.stringify(await preparePromptLibraryParams({ ...DEFAULT_CHAIN_PARAMS, ...(body.params && typeof body.params === 'object' ? body.params : {}) }, db, currentUser.id));
       previewImage = await createChainCover(env, db, body.previewImage, creationId === undefined ? id : `${id}-${fingerprint}`, currentUser);
     } catch (e: any) { return error(e.message || '保存封面失败', 422); }
     const now = Date.now();
     const insert = () => {
-      const statement = db.prepare(`INSERT ${creationId === undefined ? '' : 'OR IGNORE '}INTO chains (id, user_id, username, type, name, description, tags, preview_image, base_prompt, negative_prompt, modules, params, variable_values, guest_hidden, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, currentUser.id, currentUser.username, type, String(body.name || ''), String(body.description || ''), tags, previewImage, body.basePrompt || '', body.negativePrompt || '', body.modules ? JSON.stringify(body.modules) : '[]', paramsToStore, body.variableValues ? JSON.stringify(body.variableValues) : '{}', guestHidden, now, now);
+      const statement = db.prepare(`INSERT ${creationId === undefined ? '' : 'OR IGNORE '}INTO chains (id, user_id, username, type, name, description, tags, preview_image, base_prompt, negative_prompt, modules, params, variable_values, guest_hidden, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(id, currentUser.id, currentUser.username, type, String(body.name || ''), String(body.description || ''), tags, previewImage, body.basePrompt || '', body.negativePrompt || '', body.modules ? JSON.stringify(body.modules) : '[]', paramsToStore, JSON.stringify({ ...variableValues, _coverHistoryId: coverHistoryId }), guestHidden, now, now);
       // D1 与独立 Android 共用事务批次：只有实际插入链的请求能留下它的创建指纹。
       return creationId === undefined ? statement.run() : db.batch([statement,
         db.prepare('INSERT OR IGNORE INTO settings (key, value) SELECT ?, ? WHERE changes() = 1').bind(receiptKey, fingerprint)]);
@@ -1081,7 +1107,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
       id, userId: currentUser.id, username: currentUser.username, type,
       name: String(body.name || ''), description: String(body.description || ''),
       tags: JSON.parse(tags), previewImage, basePrompt: body.basePrompt || '', negativePrompt: body.negativePrompt || '',
-      modules: body.modules || [], params: JSON.parse(paramsToStore), variableValues: body.variableValues || {},
+      modules: body.modules || [], params: JSON.parse(paramsToStore), variableValues, coverHistoryId,
       guestHidden: Boolean(guestHidden), createdAt: now, updatedAt: now,
     } });
   }
@@ -1104,7 +1130,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
       negativePrompt: chain.negative_prompt || '',
       modules: parseStoredJson(chain.modules, []),
       params: parseChainParams(chain.params),
-      variableValues: parseStoredJson(chain.variable_values, {}),
+      ...readChainVariables(chain, currentUser.id),
       guestHidden: chain.guest_hidden === 1,
       createdAt: chain.created_at,
       updatedAt: chain.updated_at,
@@ -1116,12 +1142,20 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
     const updates = await request.json() as any;
     const conditional = Object.prototype.hasOwnProperty.call(updates, 'expectedUpdatedAt');
     if (conditional && updates.expectedUpdatedAt !== null && (!Number.isSafeInteger(updates.expectedUpdatedAt) || updates.expectedUpdatedAt < 0)) return error('expectedUpdatedAt 必须为非负安全整数或 null', 400);
-    const chain = await db.prepare('SELECT user_id, preview_image, name, type, params, updated_at FROM chains WHERE id = ?').bind(id).first<{user_id: string, preview_image: string, name: string, type: string, params: string, updated_at: number | null}>();
+    const chain = await db.prepare('SELECT user_id, preview_image, name, type, params, updated_at, variable_values FROM chains WHERE id = ?').bind(id).first<{user_id: string, preview_image: string, name: string, type: string, params: string, updated_at: number | null, variable_values: string}>();
     if (!chain) return error('Not Found', 404);
     if (chain.user_id && chain.user_id !== currentUser.id && currentUser.role !== 'admin') return error('Permission Denied', 403);
     if (conditional && chain.updated_at !== updates.expectedUpdatedAt) return error('条目已更新，请重新读取后核对修改', 409);
     
+    const isStyle = (chain.type || 'style') === 'style';
+    const replaceCover = isStyle && updates.previewImage !== undefined
+      && (updates.previewImage !== chain.preview_image || updates.coverHistoryId !== undefined);
+    let coverHistoryId = readChainVariables(chain, currentUser.id).coverHistoryId;
     try {
+      if (replaceCover) {
+        coverHistoryId = chain.user_id === currentUser.id
+          ? await resolveCoverHistoryId(db, currentUser.id, chain.type || 'style', updates) : undefined;
+      }
       if (updates.params !== undefined) {
         updates.params = await preparePromptLibraryParams(updates.params, db, currentUser.id);
         const sources = parseChainParams(chain.params)._styleBundleSources;
@@ -1160,7 +1194,15 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
     if (updates.negativePrompt !== undefined) { fields.push('negative_prompt = ?'); values.push(updates.negativePrompt); }
     if (updates.modules !== undefined) { fields.push('modules = ?'); values.push(JSON.stringify(updates.modules)); }
     if (updates.params !== undefined) { fields.push('params = ?'); values.push(JSON.stringify(updates.params)); }
-    if (updates.variableValues !== undefined) { fields.push('variable_values = ?'); values.push(JSON.stringify(updates.variableValues)); }
+    if (replaceCover || updates.variableValues !== undefined) {
+      // 上传期间另一窗口可能已改词。只写本次提交的部分，未提交的字段以写入时的值为准。
+      const stored = "CASE WHEN json_valid(variable_values) THEN variable_values ELSE '{}' END";
+      const variables = updates.variableValues === undefined ? stored : '?';
+      const source = replaceCover ? '?' : `json_extract(${stored}, '$._coverHistoryId')`;
+      fields.push(isStyle ? `variable_values = json_patch(${variables}, json_object('_coverHistoryId', ${source}))` : 'variable_values = ?');
+      if (updates.variableValues !== undefined) values.push(JSON.stringify(chainVariables(updates.variableValues).variableValues));
+      if (replaceCover) values.push(coverHistoryId ?? null);
+    }
     if (updates.tags !== undefined) { fields.push('tags = ?'); values.push(JSON.stringify(normalizeChainTags(updates.tags))); }
     if (updates.guestHidden !== undefined) { fields.push('guest_hidden = ?'); values.push(updates.guestHidden ? 1 : 0); }
     let savedUpdatedAt = chain.updated_at;
@@ -1211,6 +1253,7 @@ export async function handleSettingsRoute(ctx: RouteContext): Promise<Response |
       success: true,
       updatedAt: savedUpdatedAt,
       ...(updates.previewImage !== undefined ? { previewImage: updates.previewImage } : {}),
+      ...(updates.previewImage !== undefined && isStyle ? { coverHistoryId: coverHistoryId ?? null } : {}),
       ...(updates.params !== undefined ? { params: updates.params } : {}),
       ...(updates.tags !== undefined ? { tags: normalizeChainTags(updates.tags) } : {}),
     });

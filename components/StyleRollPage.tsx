@@ -810,6 +810,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           savedCovers.current.set(coverKey, cover);
         }
         chain.previewImage = cover;
+        chain.coverHistoryId = image.id;
         chain.basePrompt = image.prompt; chain.negativePrompt = image.negativePrompt ?? ''; chain.params = structuredClone(image.params);
       }
       saved = await onSaveChain(chain); savedChains.current.set(`${target.id}:${id}`, saved);

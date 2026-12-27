@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LocalGenItem } from '../../types';
@@ -7,6 +7,7 @@ import { useTrajectoryView } from '../../components/trajectory/useTrajectoryView
 import { useTrajectoryOrigins } from '../../components/chain/useTrajectoryOrigins';
 import { createLabWorkspaceSession, LAB_DEFAULT_PARAMS } from '../../services/labWorkspace';
 import { localHistory } from '../../services/localHistory';
+import { trajectoryCoverId } from '../../services/labTrajectory';
 
 const pic = (id: string, groupId: string, parentId?: string): LocalGenItem => ({
   id, prompt: 'clouds', imageUrl: '/image/' + id, params: LAB_DEFAULT_PARAMS, createdAt: Number(id),
@@ -30,6 +31,25 @@ function useDraft(lastSaved?: LocalGenItem, preview?: LocalGenItem) {
 afterEach(() => { vi.restoreAllMocks(); onContinue.mockClear(); });
 
 describe('浏览、生成与纠错互不代替', () => {
+  it('从最近成图补齐封面下早于 80 张的兄弟分支，不把封面送进历史详情查询', async () => {
+    const cover = { ...a, trajectory: undefined, id: trajectoryCoverId('style', '/cover.png') };
+    const recent = pic('100', 'latest', cover.id);
+    const older = pic('2', 'early', cover.id);
+    const history = [recent, ...Array.from({ length: 79 }, (_, i) => pic(String(99 - i), 'other')), cover];
+    vi.spyOn(localHistory, 'getTrajectoryIds').mockResolvedValue([recent.id, older.id]);
+    const load = vi.spyOn(localHistory, 'getItemsByIds').mockResolvedValue([older]);
+    const { result, unmount } = renderHook(() => useTrajectoryView({
+      scope: 'style', mode: 'text-to-image', active: false, history, origin: recent, busy: false, hasQueued: false,
+      fresh: false, onSetOrigin: vi.fn(), onContinue, notify: vi.fn(),
+    }));
+    act(() => result.current.toggle());
+    await waitFor(() => expect(result.current.graph.byImage.size).toBe(3));
+    expect(load).toHaveBeenCalledExactlyOnceWith([older.id]);
+    expect(result.current.graph.byImage.get(older.id)?.parent).toBe(result.current.graph.byImage.get(cover.id));
+    expect(result.current.history).toHaveLength(81);
+    unmount();
+  });
+
   it('浏览同组另一张不切起点，新起点与撤销只动当前模式的来源，草稿原样保留', () => {
     vi.spyOn(localHistory, 'getTrajectoryIds').mockResolvedValue(['1', '2', '3']);
     const { result, unmount } = renderHook(() => useDraft());

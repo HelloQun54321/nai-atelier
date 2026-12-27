@@ -2,7 +2,7 @@ import { createContext, useCallback, useEffect, useMemo, useRef, useState, useSy
 import type { GenerationMode, LocalGenItem } from '../../types';
 import { localHistory } from '../../services/localHistory';
 import { applyTrajectoryBranch } from '../../services/trajectoryBranch';
-import { relatedHistoryIds, trajectoryRow } from '../../services/labTrajectory';
+import { isTrajectoryCoverId, relatedHistoryIds, trajectoryRow } from '../../services/labTrajectory';
 import { layoutTrajectory, type GraphView, type TrajectoryNode } from '../../services/trajectoryGraph';
 import { t } from '../../services/i18n';
 import { readMediaQueryMatches, subscribeMediaQuery } from '../../services/sharedObservers';
@@ -69,6 +69,15 @@ export function useTrajectoryView(options: Options) {
     setCompare([]);
     setFilter(undefined);
   }, [scope, mode]);
+
+  // 其他窗口替换封面时，只清掉已失效的独立封面，保留正在浏览的真实历史和分支。
+  const coverId = history.find(item => isTrajectoryCoverId(item.id))?.id;
+  useEffect(() => {
+    const stale = (item?: LocalGenItem) => isTrajectoryCoverId(item?.id) && item?.id !== coverId;
+    setChosen(item => stale(item) ? undefined : item);
+    setPriorOrigin(item => stale(item) ? undefined : item);
+    setCompare(items => items.some(stale) ? [] : items);
+  }, [coverId]);
 
   // 显式导入需要回到新来源，即使之前浏览的是另一条路线。直接点过的新预览仍可单独打开。
   const stalePreview = useRef<string | undefined>(undefined);
@@ -158,7 +167,7 @@ export function useTrajectoryView(options: Options) {
       const missing = ids.filter(id => !known.has(id));
       const extra = missing.length ? await localHistory.getItemsByIds(missing) : [];
       if (cancelled) return;
-      loaded.current = new Set(ids);
+      loaded.current = new Set([selectedId, ...ids]);
       setExternal(extra);
     };
     const timer = window.setTimeout(() => {

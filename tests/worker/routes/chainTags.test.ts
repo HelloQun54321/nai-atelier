@@ -208,8 +208,45 @@ describe('新建风格串的立即打开与封面保存（隔离 SQLite／R2）'
     f.sqlite.prepare(`INSERT INTO ${table} (id, user_id, image_key, image_type, created_at${extra}) VALUES (?, ?, ?, ?, ?${extra ? ', ?' : ''})`).run('source', 'test-owner', 'aitag/synthetic.webp', 'image/webp', 1, ...(extra ? ['合成灵感'] : []));
     const response = await f.invoke('/api/chains', 'POST', { name: '合成来源', previewImage: `/api/${source}/source/image` });
     expect(response.status).toBe(200);
-    expect((await response.json() as any).chain.previewImage).toMatch(/^\/api\/assets\/covers\//);
+    const { chain } = await response.json() as any;
+    expect(chain.previewImage).toMatch(/^\/api\/assets\/covers\//);
+    expect(chain.coverHistoryId).toBe(source === 'local-history' ? 'source' : undefined);
     expect(b.get).toHaveBeenCalledWith('aitag/synthetic.webp'); expect(b.del).not.toHaveBeenCalled();
+  });
+
+  it('上传副本的风格串保留本人的原图编号，改词、重开不丢，替换或清空封面才解除关联', async () => {
+    const b = bucketFixture(), f = fixture(b.bucket);
+    const insert = f.sqlite.prepare('INSERT INTO local_generation_history (id,user_id,image_key,image_type,created_at) VALUES (?,?,?,?,1)');
+    insert.run('roll-result', 'test-owner', 'aitag/synthetic.webp', 'image/webp');
+    insert.run('other-result', 'other-owner', 'aitag/synthetic.webp', 'image/webp');
+    const payload = { name: '合成风格串', previewImage: '/api/assets/aitag/synthetic.webp', coverHistoryId: 'roll-result',
+      variableValues: { subject: 'scene' }, creationId: 'fe5f46d8-509f-409c-8f78-fcdbde32be5a' };
+    const { id, chain } = await (await f.invoke('/api/chains', 'POST', payload)).json() as any;
+    expect(chain.coverHistoryId).toBe('roll-result');
+    const path = '/api/chains/' + id;
+    const read = async () => await (await f.invoke(path)).json() as any;
+    const put = async (patch: unknown) => await (await f.invoke(path, 'PUT', patch)).json() as any;
+    expect((await (await f.invoke('/api/chains', 'POST', payload)).json() as any).chain.coverHistoryId).toBe('roll-result');
+    await put({ variableValues: { subject: 'city', _coverHistoryId: 'other-result' }, params: { steps: 16 } });
+    expect((await read()).variableValues).toEqual({ subject: 'city' });
+    expect((await read()).params).not.toHaveProperty('_coverHistoryId');
+    expect((await put({ previewImage: chain.previewImage })).coverHistoryId).toBe('roll-result');
+    expect((await (await f.invoke()).json() as any[])[0].coverHistoryId).toBe('roll-result');
+    expect(await (await f.invoke(path, 'GET', undefined, 'other-owner')).json()).not.toHaveProperty('coverHistoryId');
+    expect((await put({ previewImage: '/api/assets/covers/other.png', coverHistoryId: 'other-result' })).coverHistoryId).toBeNull();
+    expect(await read()).not.toHaveProperty('coverHistoryId');
+    const readAsset = b.get.getMockImplementation()!;
+    b.get.mockImplementationOnce(async key => {
+      await put({ variableValues: { subject: 'changed during upload' } });
+      return readAsset(key);
+    });
+    expect((await put({ previewImage: '/api/local-history/roll-result/image' })).coverHistoryId).toBe('roll-result');
+    expect((await read()).variableValues).toEqual({ subject: 'changed during upload' });
+    expect((await put({ previewImage: '/api/assets/covers/upload.png' })).coverHistoryId).toBeNull();
+    expect((await put({ previewImage: '/api/assets/covers/second.png', coverHistoryId: 'roll-result' })).coverHistoryId).toBe('roll-result');
+    expect((await put({ previewImage: '' })).coverHistoryId).toBeNull();
+    expect(await read()).not.toHaveProperty('coverHistoryId');
+    expect(f.initDB).not.toHaveBeenCalled();
   });
 
   it('未缓存的外链图片经过现有校验下载一次，返回保存后的本地封面', async () => {
@@ -339,6 +376,7 @@ describe('新建风格串的立即打开与封面保存（隔离 SQLite／R2）'
     expect((await f.invoke(`/api/chains/${created.id}`, 'PUT', { previewImage: '/api/local-history/cover-history/image' })).status).toBe(200);
     const saved = await (await f.invoke(`/api/chains/${created.id}`)).json() as any;
     expect(saved.previewImage).toMatch(/^\/api\/assets\/covers\//);
+    expect(saved.coverHistoryId).toBeUndefined();
     expect(saved.params.seed).toBe(19); expect(b.data.has('local-history/test-owner/synthetic.png')).toBe(true);
     expect(b.del).not.toHaveBeenCalled();
   });

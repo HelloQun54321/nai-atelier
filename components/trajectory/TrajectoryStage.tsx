@@ -7,6 +7,7 @@ import {
 import type { LocalGenItem } from '../../types';
 import { t, useLanguage } from '../../services/i18n';
 import { trajectorySummary } from '../../services/trajectorySummary';
+import { isTrajectoryCoverId } from '../../services/labTrajectory';
 import { CARD_HEIGHT, CARD_WIDTH, zoomAt, type GraphView, type TrajectoryNode } from '../../services/trajectoryGraph';
 import { SmartImage } from '../SmartImage';
 import { ImageLightbox } from '../ImageLightbox';
@@ -327,7 +328,9 @@ export default function TrajectoryStage({ model, stream }: { model: TrajectoryVi
       {picker && <HistoryImagePicker open onClose={closePicker} onSelect={item => { picked.current = item; closePicker(); }} allowImportParams={false} />}
       {large && <ImageLightbox src={typeof large === 'string' ? large : large.imageUrl} onClose={() => setLarge(undefined)} notify={model.notify}
         generationData={largeItem && { prompt: largeItem.prompt, negativePrompt: largeItem.negativePrompt, params: largeItem.params }}
-        favorite={largeItem && { imageUrl: largeItem.imageUrl, sourceType: 'history', sourceId: largeItem.id }} />}
+        favorite={largeItem && (isTrajectoryCoverId(largeItem.id)
+          ? { imageUrl: largeItem.imageUrl, sourceType: 'chain', sourceId: model.scope, prompt: largeItem.prompt, negativePrompt: largeItem.negativePrompt, params: largeItem.params }
+          : { imageUrl: largeItem.imageUrl, sourceType: 'history', sourceId: largeItem.id })} />}
     </section>
   );
 }

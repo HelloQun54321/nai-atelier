@@ -153,17 +153,18 @@ describe('dbService 会话级 blob: 封面防护', () => {
 
   it('读取链列表时将 blob: 封面视为无封面', async () => {
     apiMock.get.mockResolvedValue([
-      makeChain({ id: 'bad', previewImage: 'blob:http://localhost/dead-beef' }),
+      makeChain({ id: 'bad', previewImage: 'blob:http://localhost/dead-beef', coverHistoryId: 'discard' }),
       makeChain({ id: 'good', previewImage: '/api/assets/covers/a.png' }),
     ]);
     const chains = await db.getAllChains();
     expect(chains.find(c => c.id === 'bad')?.previewImage).toBeUndefined();
+    expect(chains.find(c => c.id === 'bad')?.coverHistoryId).toBeUndefined();
     expect(chains.find(c => c.id === 'good')?.previewImage).toBe('/api/assets/covers/a.png');
   });
 
   it('更新链时丢弃 blob: 封面，避免把会话级 URL 写入数据库', async () => {
     apiMock.put.mockResolvedValue(undefined);
-    await db.updateChain('c1', { previewImage: 'blob:http://localhost/dead-beef', name: '新名字' });
+    await db.updateChain('c1', { previewImage: 'blob:http://localhost/dead-beef', coverHistoryId: 'discard', name: '新名字' });
     expect(apiMock.put).toHaveBeenCalledWith('/chains/c1', { name: '新名字' });
   });
 
@@ -175,10 +176,20 @@ describe('dbService 会话级 blob: 封面防护', () => {
 
   it('Fork 复制时不携带源链的 blob: 封面', async () => {
     apiMock.post.mockResolvedValue({ id: 'new-id' });
-    const source = makeChain({ previewImage: 'blob:http://localhost/dead-beef' });
+    const source = makeChain({ previewImage: 'blob:http://localhost/dead-beef', coverHistoryId: 'discard' });
     await db.createChain('副本', '', source, 'style');
     const payload = apiMock.post.mock.calls[0][1];
     expect(payload.previewImage).toBeUndefined();
+    expect(payload.coverHistoryId).toBeUndefined();
+  });
+
+  it('另存风格串随封面提交原始历史编号，角色副本不带入关联', async () => {
+    const source = makeChain({ previewImage: '/api/assets/covers/a.png', coverHistoryId: 'history-a' });
+    apiMock.post.mockResolvedValue({ id: 'copy', chain: source });
+    await db.createChainWithData('副本', '', source, 'style');
+    expect(apiMock.post.mock.calls[0][1]).toMatchObject({ previewImage: source.previewImage, coverHistoryId: 'history-a' });
+    await db.createChainWithData('角色', '', source, 'character');
+    expect(apiMock.post.mock.calls[1][1].coverHistoryId).toBeUndefined();
   });
 
   it('旧标签读取、Fork 和信息保存共用过滤，不改写传入的自定义资料', async () => {

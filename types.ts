@@ -388,6 +388,7 @@ export interface PromptChain {
   description: string;
   tags: string[];
   previewImage?: string; // Base64 or URL
+  coverHistoryId?: string; // 风格串封面的原始成图，独立封面没有此字段
 
   // Prompt Data (Formerly in Version)
   basePrompt: string;
@@ -447,7 +448,7 @@ export interface Inspiration {
 
 export type InspirationUpdates = Partial<Inspiration> & { addBoardIds?: string[]; removeBoardIds?: string[] };
 
-/** 实验室创作轨迹只引用历史，不保存图片、密钥或另一份配方。 */
+/** 实验室创作轨迹只引用历史或独立封面，不保存图片、密钥或另一份配方。 */
 export interface LabTrajectoryLink {
   groupId: string;
   /** 断开时保留原父图供重新连接，底图引用始终独立。 */

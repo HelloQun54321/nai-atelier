@@ -10,6 +10,12 @@ import type { GenerationJobDescriptor } from '../worker/generationJobs.mjs';
 export const validTrajectoryId = (id: unknown): id is string =>
   typeof id === 'string' && id.length > 0 && id.length <= 200 && !/[\s\u0000-\u001f]/u.test(id) && !id.startsWith('__');
 
+/** 独立封面只作为当前串的轨迹起点。更换封面产生新引用，不挪动已生成的分支。 */
+export const trajectoryCoverId = (chainId: string, imageUrl: string) =>
+  'cover:' + bytesToHex(sha256(utf8ToBytes(JSON.stringify([chainId, imageUrl]))).subarray(0, 16));
+
+export const isTrajectoryCoverId = (id?: string | null) => !!id && /^cover:[a-f0-9]{32}$/.test(id);
+
 export function readTrajectoryLink(value: unknown): LabTrajectoryLink | undefined {
   if (!value || typeof value !== 'object') return;
   const link = value as Partial<LabTrajectoryLink>;
@@ -38,8 +44,13 @@ export function relatedHistoryIds(rows: TrajectoryRow[], id: string): string[] {
   const edges = new Map<string, string[]>();
   const groups = new Map<string, string>();
   for (const row of rows) edges.set(row.id, []);
-  if (!edges.has(id)) return [];
+  // 只有独立封面不会入库。用其明确的引用找齐各分支，查询结果仍只返回实际存在的记录。
+  const covers = new Set<string>();
   for (const row of rows) {
+    if (row.parentId && !edges.has(row.parentId) && isTrajectoryCoverId(row.parentId)) {
+      edges.set(row.parentId, []);
+      covers.add(row.parentId);
+    }
     const sibling = row.groupId && groups.get(row.groupId);
     if (row.groupId && !sibling) groups.set(row.groupId, row.id);
     for (const other of [row.parentId, sibling]) {
@@ -49,8 +60,10 @@ export function relatedHistoryIds(rows: TrajectoryRow[], id: string): string[] {
       }
     }
   }
+  if (!edges.has(id)) return [];
   const found = new Set([id]);
   for (const key of found) for (const neighbor of edges.get(key)!) found.add(neighbor);
+  for (const cover of covers) found.delete(cover);
   return [...found];
 }
 
@@ -130,7 +143,7 @@ export async function withTrajectory(
   } else if (previous === null) {
     if (baseId) trajectory.detached = true;
   } else {
-    const parentId = !history.edit || sameBase ? previous?.id : baseId;
+    const parentId = !history.edit || sameBase || (!baseId && isTrajectoryCoverId(previous?.id)) ? previous?.id : baseId;
     if (validTrajectoryId(parentId)) trajectory.parentId = parentId;
   }
   return { ...descriptor, history: { ...history, trajectory } };

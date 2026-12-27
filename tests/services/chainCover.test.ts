@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { decideCurrentPreviewCover } from '../../services/chainCover';
+import { coverSourceId, decideCurrentPreviewCover } from '../../services/chainCover';
 
 describe('风格串封面策略', () => {
+  it('只认明确的历史地址和来源，旧封面文件名、虚拟预览与无效编码不能冒充原图', () => {
+    expect(coverSourceId('/api/local-history/roll%3A7/image', 'stale')).toBe('roll:7');
+    expect(coverSourceId('/api/local-history/%zz/image')).toBeUndefined();
+    expect(coverSourceId('/api/assets/covers/sample.webp')).toBeUndefined();
+    expect(coverSourceId('/api/assets/covers/sample.webp', 'saved')).toBe('saved');
+    expect(coverSourceId('/api/assets/covers/sample.webp', '__chain_cover__')).toBeUndefined();
+    expect(coverSourceId('/api/assets/covers/sample.webp', 'cover:' + '1'.repeat(32))).toBeUndefined();
+    expect(coverSourceId('', 'saved')).toBeUndefined();
+  });
+
   it('已有封面时常规保存保持既有封面不变，不因切换当前预览图而自动覆盖', () => {
     expect(decideCurrentPreviewCover('/api/local-history/new/image', '/api/assets/covers/old.webp')).toEqual({
       source: '/api/assets/covers/old.webp',

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LocalGenItem } from '../../types';
 import type { GenerationJobDescriptor } from '../../worker/generationJobs.mjs';
 import { TrajectoryLane } from '../../services/trajectoryLane';
-import { readTrajectoryLink, relatedHistoryIds, trajectoryRow, withTrajectory } from '../../services/labTrajectory';
+import { readTrajectoryLink, relatedHistoryIds, trajectoryCoverId, trajectoryRow, withTrajectory } from '../../services/labTrajectory';
 
 const base: LocalGenItem = {
   id: 'pic-7', prompt: 'lake', imageUrl: '/seven', createdAt: 12,
@@ -17,6 +17,24 @@ function draft(changes: Partial<LocalGenItem> = {}): GenerationJobDescriptor {
 }
 
 describe('实验室创作轨迹', () => {
+  it('独立封面按串和图片区分，四模式的第一张都可以接在它下面，不写入真实底图编号', async () => {
+    const id = trajectoryCoverId('style', '/cover.png');
+    const cover = { ...base, id, trajectory: undefined };
+    expect(trajectoryCoverId('style', '/next.png')).not.toBe(id);
+    expect(trajectoryCoverId('other', '/cover.png')).not.toBe(id);
+    for (const operation of [undefined, 'image-to-image', 'inpaint', 'outpaint'] as const) {
+      const job = await withTrajectory(draft(operation ? { edit: { operation } } : {}), cover, 'first', false);
+      expect(job.history.trajectory).toEqual({ groupId: 'first', parentId: id });
+      expect(job.history.edit?.parentHistoryId).toBeUndefined();
+      expect(JSON.stringify(job.payload)).not.toContain(id);
+    }
+    const job = await withTrajectory(draft({ edit: { operation: 'inpaint', parentHistoryId: 'other-base' } }), cover, 'new', false);
+    expect(job.history.trajectory?.parentId).toBe('other-base');
+    const rows = [{ id: 'first', parentId: id }, { id: 'next', parentId: 'first' }];
+    expect(relatedHistoryIds(rows, id)).toEqual(['first', 'next']);
+    expect(relatedHistoryIds([...rows, { id }], 'next')).toEqual(['next', 'first', id]);
+    expect(relatedHistoryIds(rows, trajectoryCoverId('style', '/next.png'))).toEqual([]);
+  });
   it('相同配方随机种子和耗时不同仍成组，来源只进历史，不能进入请求体', async () => {
     const job = draft();
     const result = await withTrajectory(job, base, 'next', true);

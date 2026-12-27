@@ -10,6 +10,7 @@ import { CloudQueueButton, useCloudQueueStatus } from './CloudQueueStatus';
 import { isCloudQueueTaskActive } from '../services/cloudQueue';
 import { ImagePreviewActions } from './ImagePreviewActions';
 import { PreviewFilmstrip, type PreviewFilmstripItem } from './PreviewFilmstrip';
+import { isTrajectoryCoverId } from '../services/labTrajectory';
 import { GenerationCountControl, type GenerationCountControlProps } from './GenerationCountControl';
 import type { CollectionTarget } from '../services/collectionFavorites';
 import type { ImageGenerationData } from '../services/imageClipboardContext';
@@ -118,9 +119,9 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     const trajectoryItems = group?.items ?? trajectory?.history;
     const strip = useMemo(() => trajectoryItems?.map(item => ({
         id: item.id, imageUrl: item.imageUrl, width: item.params.width, height: item.params.height,
+        label: isTrajectoryCoverId(item.id) ? '封面' : undefined,
     })) ?? historyItems, [trajectoryItems, historyItems]);
-    const showSingle = trajectory?.compact && trajectory.panel === 'canvas';
-    const showStrip = strip && strip.length >= (showSingle ? 1 : 2) && onSelectHistoryIndex;
+    const showStrip = strip && strip.length > 0 && onSelectHistoryIndex;
     const select = (index: number) => {
         if (trajectory && trajectoryItems) {
             const item = trajectoryItems[index];
@@ -229,7 +230,6 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                         </button>}
                         <PreviewFilmstrip
                             items={strip}
-                            showSingle={showSingle}
                             activeId={trajectory ? trajectory.selected?.id : activeHistoryId}
                             onSelect={select}
                         />

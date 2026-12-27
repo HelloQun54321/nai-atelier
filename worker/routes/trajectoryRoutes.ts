@@ -1,4 +1,4 @@
-import { readTrajectoryLink, validTrajectoryId } from '../../services/labTrajectory';
+import { isTrajectoryCoverId, readTrajectoryLink, validTrajectoryId } from '../../services/labTrajectory';
 import { trajectoryBranchChange } from '../../services/trajectoryBranch';
 import { error, json, parseStoredJson, type RouteContext } from './types';
 
@@ -24,9 +24,9 @@ export async function changeHistoryBranch({ currentUser, db, request }: RouteCon
      WHERE user_id = ? AND json_valid(params)
        AND (id = ? OR json_extract(params, '$._local_trajectory.groupId') = ?)
        AND EXISTS (SELECT 1 FROM local_generation_history WHERE user_id = ? AND id = ? AND params = ?)
-       AND EXISTS (SELECT 1 FROM local_generation_history WHERE user_id = ? AND id = ?)
+       AND (? = 1 OR EXISTS (SELECT 1 FROM local_generation_history WHERE user_id = ? AND id = ?))
   `).bind(change.groupId, change.parentId, JSON.stringify(change.detached), owner, change.id, link?.groupId ?? null,
-    owner, change.id, row.params, owner, change.parentId).run();
+    owner, change.id, row.params, isTrajectoryCoverId(link?.parentId) ? 1 : 0, owner, change.parentId).run();
   if (!result.meta?.changes) return error('来源图片已不可用或连线已变化', 409);
   return json({ change });
 }

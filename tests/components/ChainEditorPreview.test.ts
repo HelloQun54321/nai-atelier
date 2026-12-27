@@ -17,6 +17,7 @@ vi.mock('../../components/SmartImage', async original => ({
 }));
 
 beforeEach(async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ media, matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   sessionStorage.clear();
   localStorage.clear();
   emitCloudQueueStatus(null);
@@ -36,6 +37,22 @@ const renderPreview = (onGenerate: () => void, isGenerating = false) => renderIn
 }));
 
 describe('四模式的分享入口', () => {
+  it.each(['text-to-image', 'image-to-image', 'inpaint', 'outpaint'] as const)('%s 只有一张封面时仍能点选，不显示前后翻图', operation => {
+    const item = { id: '__chain_cover__', imageUrl: '/synthetic-cover.png' };
+    const select = vi.fn();
+    const common = { historyItems: [item], activeHistoryId: item.id, onSelectHistoryIndex: select,
+      getDownloadFilename: () => 'test.png', generationCostLabel: '免费' };
+    if (operation === 'text-to-image') renderInDialog(React.createElement(ChainEditorPreview, {
+      ...common, isGenerating: false, handleGenerate: vi.fn(), errorMsg: null, generatedImage: null, previewImage: item.imageUrl,
+      setLightboxImg: vi.fn(), isOwner: true, isUploading: false, handleSavePreview: vi.fn(),
+    }));
+    else renderInDialog(React.createElement(ImageEditPreview, {
+      ...common, operation, image: item.imageUrl, error: null, canGenerate: true, onGenerate: vi.fn(), onOpenLightbox: vi.fn(),
+    }));
+    fireEvent.click(screen.getByRole('option', { selected: true }));
+    expect(select).toHaveBeenCalledWith(0);
+    expect(screen.queryByRole('button', { name: /[上下]一张历史图/ })).toBeNull();
+  });
   it('历史前后翻图共用触屏长按显露规则，按钮点击不误开大图', () => {
     const previous = vi.fn(), next = vi.fn(), open = vi.fn();
     renderInDialog(React.createElement(ChainEditorPreview, { isGenerating: false, handleGenerate: vi.fn(), errorMsg: null, generatedImage: '/synthetic.png', previewImage: undefined,
@@ -58,6 +75,7 @@ describe('四模式的分享入口', () => {
       onGenerate: generate, onOpenLightbox: vi.fn(), getDownloadFilename: () => 'test.png',
     }));
     const empty = screen.getByText('暂无生成结果');
+    expect(screen.queryByRole('listbox')).toBeNull();
     const stage = empty.closest('.lab-preview-stage')!;
     expect(stage.classList.contains('appearance-group')).toBe(false);
     expect(stage.classList.contains('nai-alpha-checker')).toBe(false);

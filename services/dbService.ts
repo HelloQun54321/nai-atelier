@@ -19,7 +19,7 @@ const isSessionOnlyUrl = (url: unknown): url is string => typeof url === 'string
 const sanitizeChain = <T extends PromptChain>(chain: T): T => ({
   ...chain,
   tags: normalizeChainTags(chain.tags),
-  ...(isSessionOnlyUrl(chain.previewImage) ? { previewImage: undefined } : {}),
+  ...(isSessionOnlyUrl(chain.previewImage) ? { previewImage: undefined, coverHistoryId: undefined } : {}),
 });
 
 class DBService {
@@ -44,6 +44,7 @@ class DBService {
       payload.modules = copyFrom.modules;
       payload.params = copyFrom.params;
       payload.previewImage = isSessionOnlyUrl(copyFrom.previewImage) ? undefined : copyFrom.previewImage;
+      if (type === 'style' && payload.previewImage && copyFrom.coverHistoryId) payload.coverHistoryId = copyFrom.coverHistoryId;
       // Don't copy type if it's explicitly passed, otherwise assume same type
       if (!type && copyFrom.type) payload.type = copyFrom.type;
 
@@ -94,10 +95,15 @@ class DBService {
     success?: boolean;
     updatedAt?: number | null;
     previewImage?: string | null;
+    coverHistoryId?: string | null;
     params?: PromptChain['params'];
     tags?: string[];
   } | void> {
-    if (isSessionOnlyUrl(updates.previewImage)) delete updates.previewImage;
+    if (isSessionOnlyUrl(updates.previewImage)) {
+      updates = { ...updates };
+      delete updates.previewImage;
+      delete updates.coverHistoryId;
+    }
     if (updates.tags !== undefined) updates = { ...updates, tags: normalizeChainTags(updates.tags) };
     const result = await api.put(`/chains/${id}`, updates);
     publishWorkspaceSync('chains', { action: 'update', id });

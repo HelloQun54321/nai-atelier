@@ -10,6 +10,9 @@ import { createAgentPromptChange } from '../../services/agentPromptChanges.mjs';
 import { cloneDefaultLabPageLayouts, DEFAULT_GENERATION_MEMORY_PREFERENCES, type GenerationMemoryPreferences } from '../../services/appearancePreferences';
 import { blobToDataUrl, createLabWorkspaceSession, loadLabWorkspaceSession, saveLabWorkspaceSession } from '../../services/labWorkspace';
 import { ChainEditor, type ChainEditorSaveHandle } from '../../components/ChainEditor';
+import { TrajectoryContext } from '../../components/trajectory/useTrajectoryView';
+import TrajectoryStage from '../../components/trajectory/TrajectoryStage';
+import { trajectoryCoverId } from '../../services/labTrajectory';
 import { getGenerationSeriesSession, getQueuedGenerationSeries, stopGenerationSeriesSession } from '../../services/generationSeries';
 import { GenerationCountControl } from '../../components/GenerationCountControl';
 import { DEFAULT_NAI_RUNTIME, type NaiRuntimeConfig } from '../../services/naiRuntime';
@@ -35,6 +38,7 @@ const syntheticImageResponse = () => {
 type JobScriptSnapshot = Omit<GenerationJobSnapshot, 'token'>;
 // 后台任务由 services/generationJob 唯一持有：本文件只脚本化它的 snapshot，不再驱动逐张生成。
 const state = vi.hoisted(() => ({
+  realPreview: false,
   agent: null as React.ComponentProps<typeof import('../../components/chain/PresetSourceBadges').PromptAgentOverlayController> | null,
   lookup: vi.fn(async (_ids: string[]): Promise<LocalGenItem[]> => []),
   history: vi.fn(async (_id: string): Promise<LocalGenItem[]> => []),
@@ -144,7 +148,11 @@ vi.mock('../../components/ChainEditorParams', () => ({ ChainEditorParams: (props
     {['nai-diffusion-4-5-full', 'nai-diffusion-4-full', 'nai-diffusion-5-full', 'nai-diffusion-5-curated', 'nai-diffusion-5-full-medium'].map(model => <option key={model}>{model}</option>)}
   </select>
 </> }));
-vi.mock('../../components/ChainEditorPreview', () => ({ ChainEditorPreview: (props: React.ComponentProps<typeof import('../../components/ChainEditorPreview').ChainEditorPreview>) => <section aria-label="文生图预览">
+vi.mock('../../components/ChainEditorPreview', async original => {
+  const { ChainEditorPreview } = await original<typeof import('../../components/ChainEditorPreview')>();
+  return { ChainEditorPreview: (props: React.ComponentProps<typeof ChainEditorPreview>) => state.realPreview
+    ? <ChainEditorPreview {...props} />
+    : <section aria-label="文生图预览">
   <output aria-label="文生图结果">{props.generatedImage}</output>
   <output aria-label="文生图当前显示">{props.generatedImage || props.previewImage}</output>
   <button onClick={props.handleSavePreview}>合成设为封面</button>
@@ -157,7 +165,8 @@ vi.mock('../../components/ChainEditorPreview', () => ({ ChainEditorPreview: (pro
   {props.onSaveArtistSample && <button onClick={props.onSaveArtistSample}>保存为画师样张</button>}
   <button disabled={props.generationDisabled} onClick={() => { fireEvent.keyDown(window, { key: 'Escape' }); void props.handleGenerate(); }}>生成合成文生图</button>
   {props.generationCountControl && <GenerationCountControl {...props.generationCountControl} disabled={props.isGenerating} busy={props.isGenerating || props.generationDisabled} />}
-</section> }));
+</section> };
+});
 vi.mock('../../components/VibeManager', () => ({ VibeManager: () => <input aria-label="合成 Vibe 草稿" defaultValue="已有编码" /> }));
 vi.mock('../../components/CharacterReferenceManager', () => ({ CharacterReferenceManager: () => <div data-testid="precise-reference-manager" /> }));
 vi.mock('../../components/chain/ChainEditorCharacters', () => ({ ChainEditorCharacters: () => null }));
@@ -176,7 +185,9 @@ vi.mock('../../components/ImageEditPanel', () => ({ ImageEditPanel: (props: Imag
     strength: 1, noise: 0, prompt: draft.basePrompt, negativePrompt: draft.negativePrompt, promptSource: 'custom',
     baseImageSource, parentHistoryId: linkedParentHistoryId,
   }, { params: draft.params, onApproved, agent: true, count, placement }).then(value => value ?? true)); });
+  const trajectory = React.useContext(TrajectoryContext);
   return <section aria-label={props.operation}>
+  {state.realPreview && trajectory && <TrajectoryStage model={trajectory} />}
   {props.onForceEmptySeedChange && <button onClick={() => props.onForceEmptySeedChange?.(!props.forceEmptySeed)}>{props.forceEmptySeed ? '强制置空 ON' : '强制置空 OFF'}</button>}
   {props.generationCountControl && <GenerationCountControl {...props.generationCountControl} disabled={props.isGenerating} busy={props.isGenerating} />}
   <input aria-label="编辑提示词" value={props.draft.prompt} onChange={event => props.onPromptChange(event.target.value)} />
@@ -685,6 +696,7 @@ const switchTo = async (label: string) => {
 };
 
 beforeEach(() => {
+  state.realPreview = false;
   state.delayedMaskSave = null;
   state.classify.mockReset().mockResolvedValue({ items: [] });
   state.savePromptVersion.mockReset().mockResolvedValue({ id: 'old-page', versionId: 'old-page', fingerprint: 'synthetic' });
@@ -746,6 +758,119 @@ afterEach(async () => {
 
 describe('自定义封面保存与回显', () => {
   afterEach(() => vi.restoreAllMocks());
+  const thumbnails = () => within(screen.getByRole('listbox', { name: '最近生成历史' })).getAllByRole('option');
+  it.each([false, true])('仅有封面，浏览保留草稿，明确继续才恢复已保存配方（窄屏 %s）', async phone => {
+    if (phone) usePhoneViewport();
+    state.realPreview = true;
+    const entry = { ...chain, previewImage: '/synthetic/cover.png' };
+    const view = setup(entry);
+    const cover = screen.getByRole('option', { name: '封面', selected: true });
+    expect(cover).toBeTruthy();
+    fireEvent.change(textPrompt(), { target: { value: 'not saved' } });
+    fireEvent.click(screen.getByRole('button', { name: '创作轨迹' }));
+    const stage = await screen.findByRole('region', { name: '创作轨迹画布' });
+    expect(within(stage).getByRole('button', { name: /生成起点.*封面/ })).toBeTruthy();
+    expect(thumbnails()).toHaveLength(1);
+    expect(textPrompt().value).toBe('not saved');
+    fireEvent.click(within(stage).getByRole('button', { name: '从这里继续' }));
+    await waitFor(() => expect(textPrompt().value).toBe('saved style, subject'));
+    const workspace = loadLabWorkspaceSession(entry.id, fallback(), false);
+    expect(workspace.trajectoryOrigins?.['text-to-image']).toBe(trajectoryCoverId(entry.id, entry.previewImage));
+    expect(workspace.textToImage.activeModules.light).toBe(true);
+    expect(state.addHistory).not.toHaveBeenCalled();
+    expect(state.startJob).not.toHaveBeenCalled();
+    expect(view.props.onUpdateChain).not.toHaveBeenCalled();
+  });
+
+  it('把较早的历史图设为封面，重开仍只显示两张，从封面继续用原图配方', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => syntheticImageResponse()));
+    vi.spyOn(api, 'uploadFile').mockResolvedValue({ url: '/api/assets/covers/copy.png' });
+    const original = savedItem('chosen', { createdAt: 1, prompt: 'older recipe', sourceChainId: chain.id });
+    const recent = savedItem('latest', { createdAt: 2, prompt: 'newer recipe', sourceChainId: chain.id });
+    state.history.mockResolvedValue([recent, original]);
+    const view = setup({ ...chain, previewImage: '/synthetic/before.png' });
+    await waitFor(() => expect(screen.getByLabelText('文生图当前显示').textContent).toBe(recent.imageUrl));
+    fireEvent.click(screen.getByRole('button', { name: '浏览下一张' }));
+    fireEvent.click(screen.getByRole('button', { name: '合成设为封面' }));
+    await waitFor(() => expect(view.props.onUpdateChain).toHaveBeenCalledWith(chain.id, expect.objectContaining({
+      previewImage: '/api/assets/covers/copy.png', coverHistoryId: original.id,
+    })));
+    const entry = { ...chain, previewImage: '/api/assets/covers/copy.png', coverHistoryId: original.id };
+    state.realPreview = true;
+    view.rerender(<ChainEditor {...view.props} chain={entry} allChains={[entry]} />);
+    expect(thumbnails()).toHaveLength(2);
+    view.unmount();
+    setup(entry);
+    await waitFor(() => expect(thumbnails()).toHaveLength(2));
+    expect(thumbnails()[1].getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '创作轨迹' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从这里继续' }));
+    await waitFor(() => expect(textPrompt().value).toBe('older recipe'));
+    expect(loadLabWorkspaceSession(chain.id, fallback(), false).trajectoryOrigins?.['text-to-image']).toBe(original.id);
+    expect(state.startJob).not.toHaveBeenCalled();
+  });
+
+  it('从串外历史封面继续用原始词参，保留正面锁定且不修改原图归属', async () => {
+    state.realPreview = true;
+    const original = savedItem('roll-result', { sourceChainId: 'roll', prompt: 'artist from roll', negativePrompt: 'original negative' });
+    state.lookup.mockResolvedValue([original]);
+    const draft = fallback();
+    draft.textToImage.basePrompt = 'locked draft';
+    draft.textToImage.locks = { positive: true };
+    saveLabWorkspaceSession(chain.id, draft, false);
+    setup({ ...chain, previewImage: '/synthetic/copy.png', coverHistoryId: original.id });
+    fireEvent.click(screen.getByRole('button', { name: '创作轨迹' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从这里继续' }));
+    const saved = () => loadLabWorkspaceSession(chain.id, fallback(), false);
+    await waitFor(() => expect(saved().trajectoryOrigins?.['text-to-image']).toBe(original.id));
+    expect(saved().textToImage.negativePrompt).toBe('original negative');
+    expect(textPrompt().value).toContain('locked draft');
+    expect(thumbnails()).toHaveLength(1);
+    expect(state.unlinkHistory).not.toHaveBeenCalled();
+    expect(state.addHistory).not.toHaveBeenCalled();
+    expect(state.startJob).not.toHaveBeenCalled();
+  });
+
+  it('会话起点在最近历史之外时优先定位它，手动点回封面后再打开则定位封面', async () => {
+    state.realPreview = true;
+    const saved = savedItem('early-origin', { prompt: 'old recipe' });
+    const draft = fallback();
+    draft.trajectoryOrigins = { 'text-to-image': saved.id };
+    saveLabWorkspaceSession(chain.id, draft, false);
+    state.lookup.mockResolvedValue([saved]);
+    setup({ ...chain, previewImage: '/synthetic/cover.png' });
+    await waitFor(() => expect(state.lookup).toHaveBeenCalledWith([saved.id]));
+    fireEvent.click(screen.getByRole('button', { name: '创作轨迹' }));
+    const stage = await screen.findByRole('region', { name: '创作轨迹画布' });
+    expect(within(stage).getByRole('button', { name: /生成起点.*文生图/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '返回图片预览' }));
+    fireEvent.click(screen.getByRole('option', { name: '封面' }));
+    fireEvent.click(screen.getByRole('button', { name: '创作轨迹' }));
+    expect(await screen.findByRole('button', { name: /浏览.*封面/ })).toBeTruthy();
+    expect(loadLabWorkspaceSession(chain.id, fallback(), false).trajectoryOrigins?.['text-to-image']).toBe(saved.id);
+    expect(state.startJob).not.toHaveBeenCalled();
+  });
+
+  it.each(['图生图', '局部重绘', '扩图'])('从独立封面继续到%s 以封面为底图，换成粘贴图片后解除该来源', async label => {
+    state.realPreview = true;
+    const entry = { ...chain, previewImage: 'data:image/png;base64,AQID' };
+    setup(entry);
+    await switchTo(label);
+    fireEvent.click(screen.getByRole('button', { name: '创作轨迹' }));
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: '从这里继续' })));
+    await waitFor(() => expect(screen.getByLabelText('编辑底图').textContent).toBe(entry.previewImage));
+    const saved = () => loadLabWorkspaceSession(chain.id, fallback(), false);
+    const mode = saved().activeMode;
+    if (mode === 'text-to-image') throw new Error('应在编辑模式');
+    expect(saved().trajectoryOrigins?.[mode]).toBe(trajectoryCoverId(entry.id, entry.previewImage));
+    expect(saved().edits[mode].parentHistoryId).toBeUndefined();
+    expect(saved().edits[mode].prompt).toContain('soft light');
+    fireEvent.click(screen.getByRole('button', { name: '返回图片预览' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '粘贴合成底图' })));
+    await waitFor(() => expect(saved().trajectoryOrigins?.[mode]).toBeUndefined());
+    expect(state.startJob).not.toHaveBeenCalled();
+  });
+
   it.each(['image/jpeg', 'image/webp'])('当前图片设为封面保留真实 %s 格式，不冒充 PNG', async type => {
     const item = { id: 'cover-history', imageUrl: '/synthetic/current-image', createdAt: 1, params: {}, prompt: 'old' } as LocalGenItem;
     state.history.mockResolvedValue([item]);
@@ -2386,7 +2511,97 @@ describe('后台任务只提交一次并只观察后端状态', () => {
   };
   const mobileActions = () => within(document.querySelector('.mobile-lab-dock') as HTMLElement);
 
-  it('风格串从首次生成就记录轨迹，重开沿用本串的会话起点，不把封面或最近历史当成来源', async () => {
+  it('从 Roll 保存的封面不在本串历史中，第一次生成等待原图，且不重挂原图', async () => {
+    prepare();
+    const source = savedItem('roll-sample', { sourceChainId: 'roll-experiment', prompt: 'original random artists' });
+    let finish!: (items: LocalGenItem[]) => void;
+    state.lookup.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    setupSeries({ ...chain, coverHistoryId: source.id });
+    fireEvent.change(textPrompt(), { target: { value: 'different recipe' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成文生图' })));
+    await waitFor(() => expect(state.buildDescriptor).toHaveBeenCalledOnce());
+    expect(state.startJob).not.toHaveBeenCalled();
+    await act(async () => { finish([source]); });
+    await waitFor(() => expect(state.started[0]?.descriptor.history.trajectory?.parentId).toBe(source.id));
+    expect(state.lookup).toHaveBeenCalledExactlyOnceWith([source.id]);
+    expect(state.started[0].descriptor.history.sourceChainId).toBe(chain.id);
+    expect(source.sourceChainId).toBe('roll-experiment');
+    expect(state.addHistory).not.toHaveBeenCalled();
+  });
+
+  it('原图已删除时仍能从独立副本起步，后续选新起点不再接回封面', async () => {
+    prepare();
+    state.realPreview = true;
+    const view = setupSeries({ ...chain, coverHistoryId: 'removed' });
+    fireEvent.click(screen.getByRole('button', { name: '创作轨迹' }));
+    fireEvent.click(await screen.findByRole('button', { name: '从这里继续' }));
+    const id = trajectoryCoverId(chain.id, '/synthetic/cover.png');
+    await waitFor(() => expect(loadLabWorkspaceSession(chain.id, fallback(), false).trajectoryOrigins?.['text-to-image']).toBe(id));
+    fireEvent.click(screen.getByRole('button', { name: '新起点' }));
+    await waitFor(() => expect(loadLabWorkspaceSession(chain.id, fallback(), false).trajectoryOrigins?.['text-to-image']).toBeNull());
+    view.unmount();
+    state.realPreview = false;
+    setupSeries({ ...chain, coverHistoryId: 'removed' });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成文生图' })));
+    await waitFor(() => expect(state.startJob).toHaveBeenCalledOnce());
+    expect(state.started[0].descriptor.history.trajectory?.parentId).toBeUndefined();
+  });
+
+  it('更换封面时，旧查询迟到也不会改动当前草稿和已有分支的生成起点', async () => {
+    prepare();
+    const original = savedItem('working', { prompt: 'working recipe', trajectory: { groupId: 'ongoing', parentId: 'earlier' } });
+    const previous = savedItem('previous-cover');
+    const next = savedItem('new-cover');
+    let finish!: (items: LocalGenItem[]) => void;
+    state.lookup.mockImplementation(async ids => {
+      if (ids.includes(previous.id)) return new Promise(resolve => { finish = resolve; });
+      return [original, next].filter(item => ids.includes(item.id));
+    });
+    const draft = fallback();
+    draft.textToImage.basePrompt = 'unsaved work';
+    draft.trajectoryOrigins = { 'text-to-image': original.id };
+    saveLabWorkspaceSession(chain.id, draft, false);
+    const view = setupSeries({ ...chain, coverHistoryId: previous.id });
+    await waitFor(() => expect(state.lookup).toHaveBeenCalledWith([previous.id]));
+    const replacement = { ...chain, previewImage: '/synthetic/replacement.png', coverHistoryId: next.id };
+    view.rerender(<ChainEditor {...view.props} chain={replacement} allChains={[replacement]} />);
+    await act(async () => { finish([previous]); });
+    expect(textPrompt().value).toContain('unsaved work');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成文生图' })));
+    await waitFor(() => expect(state.started[0]?.descriptor.history.trajectory?.parentId).toBe(original.id));
+  });
+
+  it('恢复未保存的独立草稿后不会把封面设为它的来源', async () => {
+    prepare();
+    const draft = fallback();
+    draft.textToImage.basePrompt = 'independent draft';
+    saveLabWorkspaceSession(chain.id, draft, false);
+    setupSeries();
+    expect(textPrompt().value).toContain('independent draft');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成文生图' })));
+    await waitFor(() => expect(state.startJob).toHaveBeenCalledOnce());
+    expect(state.started[0].descriptor.history.trajectory?.parentId).toBeUndefined();
+  });
+
+  it('更换独立封面保留编辑中的旧底图，生成不会错接到新图或失效封面', async () => {
+    prepare();
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 832, height: 1216, close: vi.fn() })));
+    const entry = { ...chain, previewImage: 'data:image/png;base64,AQID' };
+    const view = setup(entry);
+    await switchTo('图生图');
+    fireEvent.change(screen.getByLabelText('编辑提示词'), { target: { value: 'my current prompt' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '当前预览' })));
+    expect(screen.getByLabelText('编辑底图').textContent).toBe(entry.previewImage);
+    const replacement = { ...chain, previewImage: '/synthetic/new-cover.png' };
+    view.rerender(<ChainEditor {...view.props} chain={replacement} allChains={[replacement]} />);
+    expect(screen.getByLabelText('编辑底图').textContent).toBe(entry.previewImage);
+    expect((screen.getByLabelText('编辑提示词') as HTMLInputElement).value).toBe('my current prompt');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成编辑' })));
+    await waitFor(() => expect(state.startJob).toHaveBeenCalledOnce());
+    expect(state.started[0].descriptor.history.trajectory?.parentId).toBeUndefined();
+  });
+
+  it('风格串首次生成从独立封面起步，重开沿用已保存的会话起点，不接到无关历史', async () => {
     prepare();
     const first = savedItem('style-first', { trajectory: { groupId: 'style-group' }, sourceChainId: chain.id });
     state.history.mockResolvedValue([savedItem('unrelated-older-picture')]);
@@ -2398,7 +2613,7 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     expect(state.started[0].descriptor.history).toMatchObject({
       sourceChainId: chain.id, sourceChainType: 'style', trajectory: { groupId: expect.any(String) },
     });
-    expect(state.started[0].descriptor.history.trajectory?.parentId).toBeUndefined();
+    expect(state.started[0].descriptor.history.trajectory?.parentId).toBe(trajectoryCoverId(chain.id, '/synthetic/cover.png'));
     expect(loadLabWorkspaceSession('playground', fallback()).trajectoryOrigins).toBeUndefined();
     expect(localStorage.getItem(`nai-lab-workspace-v1:${chain.id}`)).toBeNull();
     view.unmount();
