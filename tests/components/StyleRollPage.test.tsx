@@ -12,14 +12,14 @@ import { setLanguage } from '../../services/i18n';
 import { emitCloudQueueStatus } from '../../services/cloudQueue';
 import { clearImageDisplayPageOverride, setMobileImageDisplayPreferences } from '../../services/imageDisplayPreferences';
 
-const mocks = vi.hoisted(() => ({ load: vi.fn(), loadOne: vi.fn(), save: vi.fn(), history: vi.fn(), dictionary: vi.fn(), sampled: vi.fn(), generate: vi.fn(), confirm: vi.fn(), alert: vi.fn(), upload: vi.fn(), stop: vi.fn(), approve: vi.fn(), pause: vi.fn(), session: null as any, remove: vi.fn(), setupRules: null as RollRules | null, key: 'synthetic-key', cost: 0, mobile: false, setupHistory: false, ensureCollection: vi.fn(), favorites: new Set<string>(), collectionRevision: 0, collectionListeners: new Set<() => void>(), interrupted: [] as any[], clearInterrupted: vi.fn(), restore: vi.fn(async () => {}), getQueue: vi.fn(async () => ({ intervalSeconds: 2, intervalJitterPercent: 0, busy: false, completed: 0, total: 0, paused: false, pausing: false, waiting: [] })), setIntervalPref: vi.fn(async (_key: string, seconds: number, jitterPercent?: number) => ({ intervalSeconds: seconds, intervalJitterPercent: jitterPercent ?? 0, busy: false, completed: 0, total: 0, paused: false, pausing: false, waiting: [] })) }));
+const mocks = vi.hoisted(() => ({ load: vi.fn(), loadOne: vi.fn(), blocklist: vi.fn(), save: vi.fn(), history: vi.fn(), dictionary: vi.fn(), sampled: vi.fn(), generate: vi.fn(), confirm: vi.fn(), alert: vi.fn(), upload: vi.fn(), stop: vi.fn(), approve: vi.fn(), pause: vi.fn(), session: null as any, remove: vi.fn(), setupRules: null as RollRules | null, key: 'synthetic-key', cost: 0, mobile: false, setupHistory: false, ensureCollection: vi.fn(), favorites: new Set<string>(), collectionRevision: 0, collectionListeners: new Set<() => void>(), interrupted: [] as any[], clearInterrupted: vi.fn(), restore: vi.fn(async () => {}), getQueue: vi.fn(async () => ({ intervalSeconds: 2, intervalJitterPercent: 0, busy: false, completed: 0, total: 0, paused: false, pausing: false, waiting: [] })), setIntervalPref: vi.fn(async (_key: string, seconds: number, jitterPercent?: number) => ({ intervalSeconds: seconds, intervalJitterPercent: jitterPercent ?? 0, busy: false, completed: 0, total: 0, paused: false, pausing: false, waiting: [] })) }));
 vi.mock('../../services/artistSamples', async original => ({ ...await original<typeof import('../../services/artistSamples')>(), getArtistSampleStatus: async () => ({ available: true, canManage: true, packs: [] }), ARTIST_SAMPLES_CHANGED: 'nai-artist-samples-changed', getArtistSampleLibrary: mocks.dictionary, normalizeArtistSampleTag: (tag: string) => tag.trim().replaceAll('_', ' ').replace(/\s+/g, ' ').toLowerCase() }));
 vi.mock('../../services/tagDictionary', async original => ({ ...await original<typeof import('../../services/tagDictionary')>(), searchArtistDictionary: async () => [] }));
 const sampleUrls = new Map<string, string>();
 vi.mock('../../services/artistSampleUrls', () => ({ loadArtistSampleUrls: async () => sampleUrls }));
 vi.mock('../../services/collectionFavorites', () => ({ collectionSnapshot: () => preferredItems, subscribeCollection: (listener: () => void) => { mocks.collectionListeners.add(listener); return () => { mocks.collectionListeners.delete(listener); }; }, collectionRevision: () => mocks.collectionRevision, ensureCollection: mocks.ensureCollection, toggleArtistPreference: vi.fn(), collectionTargetActive: (target: { sourceId?: string }) => mocks.favorites.has(target.sourceId || '') }));
 vi.mock('../../services/artistSampleDrafts', async original => ({ ...await original<typeof import('../../services/artistSampleDrafts')>(), getArtistSampleData: async () => ({ templates: {}, samples: [] }), getSampledArtistTags: mocks.sampled }));
-vi.mock('../../services/styleRollApi', async original => ({ ...await original<typeof import('../../services/styleRollApi')>(), loadRollExperiments: mocks.load, loadRollExperiment: mocks.loadOne, saveRollExperiment: mocks.save, deleteRollExperiment: mocks.remove, loadRollHistory: mocks.history, loadRollBlocklist: async () => [], saveRollBlocklist: async (tags: string[]) => tags }));
+vi.mock('../../services/styleRollApi', async original => ({ ...await original<typeof import('../../services/styleRollApi')>(), loadRollExperiments: mocks.load, loadRollExperiment: mocks.loadOne, saveRollExperiment: mocks.save, deleteRollExperiment: mocks.remove, loadRollHistory: mocks.history, loadRollBlocklist: mocks.blocklist, saveRollBlocklist: async (tags: string[]) => tags }));
 vi.mock('../../services/styleRollGeneration', () => ({ beginRollGeneration: mocks.generate, readRollApiKey: () => mocks.key }));
 vi.mock('../../services/localHistory', () => ({ localHistory: { subscribe: () => () => {} } }));
 vi.mock('../../services/generationSeries', () => ({ getActiveGenerationKeys: () => new Set(), getGenerationSeriesSession: () => mocks.session, subscribeGenerationSeries: () => () => {}, stopGenerationSeriesSession: mocks.stop, approveGenerationSeries: mocks.approve, restoreGenerationSeriesSessions: mocks.restore, listInterruptedGenerationSeries: () => mocks.interrupted, clearInterruptedGenerationSeries: mocks.clearInterrupted }));
@@ -60,7 +60,7 @@ const preferredItems: any[] = [];
 let experiment: RollExperiment;
 const rows = (e: RollExperiment) => e.candidates.map(candidate => rollImageFixture(e, candidate));
 beforeEach(() => {
-  sampleUrls.clear(); mocks.sampled.mockResolvedValue(new Set(['alpha']));
+  sampleUrls.clear(); mocks.blocklist.mockReset().mockResolvedValue([]); mocks.sampled.mockResolvedValue(new Set(['alpha']));
   preferredItems.length = 0; vi.clearAllMocks(); mocks.ensureCollection.mockReset().mockResolvedValue(undefined); mocks.favorites = new Set(); mocks.collectionRevision = 0; mocks.collectionListeners.clear(); mocks.cost = 0; mocks.remove.mockReset().mockResolvedValue(undefined); mocks.mobile = false; mocks.setupHistory = false; mocks.session = null; mocks.setupRules = null; mocks.key = 'synthetic-key'; localStorage.clear(); sessionStorage.clear();
   mocks.interrupted = []; mocks.clearInterrupted.mockReset(); mocks.restore.mockClear();
   experiment = rollFixture(); experiment.candidates = [candidateFixture('a', 'alpha'), candidateFixture('b', 'beta')];
@@ -465,15 +465,19 @@ it.each([['', '1.4'], ['1.5', '1.4'], ['0.7', '3.1'], ['0.75', '1.4']])('无效�
   expect(await screen.findByText(/请检查画师数量和权重范围/)).toBeTruthy();
   expect(mocks.save).not.toHaveBeenCalled(); expect(mocks.generate).not.toHaveBeenCalled();
 });
-it('整轮按总费用确认，拒绝不提交，顶栏不临时插入补图按钮，队头卡片一键继续剩余队列而其余卡仅生此张', async () => {
+it('取消费用确认不创建新轮，也不执行已开启的上一轮清理', async () => {
+  experiment.rounds = [{ id: 'original', candidateIds: ['a', 'b'], createdAt: 1 }];
+  localStorage.setItem('nai-roll-auto-prune-keep-rounds', '1');
+  mocks.history.mockResolvedValue([]);
   mocks.cost = 7; await setup(); configure('本轮生成张数', '2');
   mocks.confirm.mockResolvedValueOnce(false); fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
   await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce()); expect(mocks.confirm.mock.calls[0][0].message).toContain('预计共消耗 14 Anlas'); expect(mocks.generate).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: /补齐剩余/ })).toBeNull();
+  expect(mocks.save).not.toHaveBeenCalled();
   const resumeBatch = await screen.findByRole('button', { name: '继续生成剩余 2 张' });
   expect(screen.getAllByRole('button', { name: '仅生此张' })).toHaveLength(2);
   fireEvent.click(resumeBatch); await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
-  expect(mocks.generate.mock.calls[0][1]).toHaveLength(2); expect(mocks.save).toHaveBeenCalledOnce();
+  expect(mocks.generate.mock.calls[0][1]).toEqual(experiment.candidates); expect(mocks.save).not.toHaveBeenCalled();
 });
 it('普通轮次第六张失败后仅在卡片内就地重试，保留五张成品，不显示无效刷新操作', async () => {
   experiment.candidates = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => candidateFixture(id));
@@ -1296,7 +1300,9 @@ it('旧轮清理支持再 Roll 自动清上一轮（保护已收藏与已存风�
   // 再 Roll 下一轮时，上一轮那 2 个未保留候选被自动清掉，仅剩 fav-id、saved-id 和最新的 2 个候选
   fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
   await waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(2));
-  const afterSecondRoll = mocks.save.mock.calls[1][0] as RollExperiment;
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(3));
+  expect(mocks.save.mock.calls[1][0].candidates).toHaveLength(6);
+  const afterSecondRoll = mocks.save.mock.calls[2][0] as RollExperiment;
   expect(afterSecondRoll.candidates.map(item => item.id)).toContain('fav-id');
   expect(afterSecondRoll.candidates.map(item => item.id)).toContain('saved-id');
   expect(afterSecondRoll.candidates).toHaveLength(4);
@@ -1417,4 +1423,111 @@ it('未出图的候选送往实验室使用与生成一致的独立角色参数'
   fireEvent.click(screen.getByRole('button', { name: '查看候选 1' }));
   fireEvent.click(screen.getByRole('button', { name: '送往实验室' }));
   expect(JSON.parse(sessionStorage.getItem('nai_pending_import')!).params.characters).toEqual(experiment.template.characters);
+});
+
+it.each(['无密钥', '提交异常', '后台拒绝', '用户停止', '记账异常'])('手动开启自动清理时，%s 不会移除旧轮配方', async reason => {
+  localStorage.setItem('nai-roll-auto-prune-keep-rounds', '1');
+  experiment.rounds = [{ id: 'old', candidateIds: ['a', 'b'], createdAt: 1 }];
+  if (reason === '无密钥') mocks.key = '';
+  if (reason === '提交异常') mocks.generate.mockRejectedValueOnce(new Error('提交失败'));
+  if (reason === '后台拒绝') mocks.generate.mockResolvedValueOnce({ session: {}, settle: Promise.resolve({ success: false, outcome: 'blocked', error: '后台忙碌' }) });
+  if (reason === '用户停止') mocks.generate.mockResolvedValueOnce({ session: {}, settle: Promise.resolve({ success: false, outcome: 'cancelled' }) });
+  if (reason === '记账异常') mocks.generate.mockResolvedValueOnce({ session: { accountingFailed: true }, settle: Promise.resolve({ success: true }) });
+  await setup();
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' })));
+  expect(mocks.save).toHaveBeenCalledTimes(reason === '无密钥' ? 0 : 1);
+  for (const [record] of mocks.save.mock.calls) expect(record.candidates.slice(0, 2)).toEqual(experiment.candidates);
+  expect(mocks.generate).toHaveBeenCalledTimes(reason === '无密钥' ? 0 : 1);
+});
+
+it('自动清理再次检查本轮生成期间新增的收藏，清理冲突不重试出图', async () => {
+  localStorage.setItem('nai-roll-auto-prune-keep-rounds', '1');
+  experiment.rounds = [{ id: 'old', candidateIds: ['a', 'b'], createdAt: 1 }];
+  mocks.generate.mockImplementationOnce(async () => {
+    mocks.favorites.add('history-a');
+    mocks.save.mockRejectedValueOnce(new Error('更新冲突'));
+    return { session: {}, settle: Promise.resolve({ success: true }) };
+  });
+  const { props } = await setup();
+  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
+  await waitFor(() => expect(props.notify).toHaveBeenCalledWith('本轮已生成，旧轮清理失败', 'error'));
+  expect(mocks.save.mock.calls[1][0].candidates.slice(0, 1)).toEqual(experiment.candidates.slice(0, 1));
+  expect(mocks.generate).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('button', { name: /重试/ })).toBeNull();
+});
+
+it.each([false, true])('保存风格串不丢失刚固定的下一轮画师，手机=%s', async mobile => {
+  mocks.mobile = mobile;
+  await setup();
+  fireEvent.click(screen.getByRole('button', { name: '查看候选 1' }));
+  fireEvent.click(screen.getByRole('button', { name: '固定画师 alpha' }));
+  fireEvent.click(screen.getByRole('button', { name: '存为风格串' }));
+  await screen.findByLabelText('已保存候选 1');
+  expect(screen.getByRole('button', { name: '取消固定画师 alpha' }).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('删除其他候选保留调整过的人数与样张过滤', async () => {
+  await setup(); configure('每串总人数', '3');
+  fireEvent.click(screen.getByRole('button', { name: '设置' }));
+  fireEvent.click(screen.getByRole('button', { name: /偏好与画师范围/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '只从有样张的画师中抽取' }));
+  fireEvent.keyDown(window, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: '删除候选 2' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: '查看候选 2' })).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: '设置' }));
+  expect(screen.getByRole('spinbutton', { name: '最多画师人数' })).toHaveProperty('value', '3');
+  fireEvent.click(screen.getByRole('button', { name: /偏好与画师范围/ }));
+  expect(screen.getByRole('checkbox', { name: '只从有样张的画师中抽取' })).toHaveProperty('checked', true);
+});
+
+it('屏蔽名单未到不能抽或修改，收到跨窗口更新后旧读请求不能覆盖新名单', async () => {
+  let finish!: (value: string[]) => void;
+  mocks.blocklist.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await setup();
+  const start = screen.getByRole('button', { name: '再 Roll 一轮' });
+  expect(start).toHaveProperty('disabled', true);
+  fireEvent.click(start);
+  expect(mocks.save).not.toHaveBeenCalled();
+  act(() => { window.dispatchEvent(new CustomEvent('nai-roll-blocklist-changed', { detail: ['alpha', 'beta', 'gamma', 'delta'] })); });
+  await act(async () => finish([]));
+  fireEvent.click(start);
+  await waitFor(() => expect(mocks.generate).toHaveBeenCalledOnce());
+  expect(mocks.generate.mock.calls[0][1].every((candidate: any) => candidate.tags.every((item: any) => !['alpha', 'beta', 'gamma', 'delta'].includes(item.tag)))).toBe(true);
+});
+
+it.each(['屏蔽画师列表读取失败', '样张读取失败'])('%s 时停止新抽取并允许原位重读', async message => {
+  if (message === '样张读取失败') {
+    experiment.sampledOnly = true;
+    mocks.sampled.mockRejectedValueOnce(new Error('合成读取失败')).mockResolvedValueOnce(new Set(experiment.artists.map(item => item.tag)));
+  } else mocks.blocklist.mockRejectedValueOnce(new Error('合成读取失败'));
+  await setup();
+  const start = screen.getByRole('button', { name: '再 Roll 一轮' });
+  expect(start).toHaveProperty('disabled', true);
+  fireEvent.click(screen.getByRole('button', { name: '设置' }));
+  expect(screen.getByText(message)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '重新加载' }));
+  await waitFor(() => expect(start).toHaveProperty('disabled', false));
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it('确认费用时屏蔽名单发生变化，旧配方不再保存或提交', async () => {
+  mocks.cost = 7;
+  mocks.confirm.mockImplementationOnce(async () => {
+    window.dispatchEvent(new CustomEvent('nai-roll-blocklist-changed', { detail: ['alpha'] }));
+    return true;
+  });
+  await setup();
+  fireEvent.click(screen.getByRole('button', { name: '再 Roll 一轮' }));
+  await waitFor(() => expect(mocks.alert).toHaveBeenCalledWith('屏蔽名单已更新，请重新抽取'));
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.generate).not.toHaveBeenCalled();
+});
+
+it('跨窗口未携带新名单时先重读，无法取得名单时不允许覆盖', async () => {
+  await setup();
+  mocks.blocklist.mockRejectedValueOnce(new Error('合成读取失败'));
+  await act(async () => { window.dispatchEvent(new CustomEvent('nai-roll-blocklist-changed')); });
+  expect(screen.getByRole('button', { name: '再 Roll 一轮' })).toHaveProperty('disabled', true);
+  fireEvent.click(screen.getByRole('button', { name: '查看候选 1' }));
+  expect(screen.getByRole('button', { name: '屏蔽画师 alpha' })).toHaveProperty('disabled', true);
 });

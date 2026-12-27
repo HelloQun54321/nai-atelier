@@ -27,13 +27,13 @@ export async function deleteArtistSample(removal: ArtistSampleRemoval): Promise<
 /** 有可用样张的画师集合（图包 + 自建样张），归一化后用于抽取过滤。 */
 export async function getSampledArtistTags(): Promise<Set<string>> {
   const [status, data] = await Promise.all([
-    getArtistSampleStatus().catch(() => null),
+    getArtistSampleStatus(),
     getArtistSampleData(),
   ]);
   const tags = new Set<string>();
   for (const sample of data.samples) if (isArtistOwnSampleForPack(sample) && !isArtistOwnSampleRemoved(sample, data.removedSamples)) tags.add(normalizeArtistSampleTag(sample.tag));
   const ready = (['v45', 'v5'] as const).filter(pack => status?.packs.some(item => item.id === pack && item.phase === 'ready' && isArtistSampleSourceForPack(pack, item)));
-  const catalogs = await Promise.all(ready.map(pack => getArtistSampleCatalog(pack).catch(() => null)));
+  const catalogs = await Promise.all(ready.map(pack => getArtistSampleCatalog(pack)));
   for (const catalog of catalogs) if (catalog && isArtistSampleSourceForPack(catalog.pack, catalog)) for (const tag of getAvailableArtistSampleCatalogTags(catalog, data.removedSamples)) tags.add(normalizeArtistSampleTag(tag));
   return tags;
 }

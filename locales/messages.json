@@ -58294,5 +58294,23 @@
     "On macOS, get the new version from the download page and drag it into Applications to replace the old one; your data is kept.",
     "macOS 版はダウンロードページから新しいバージョンを入手し、「アプリケーション」にドラッグして置き換えてください。個人データは保持されます。",
     "macOS 버전은 다운로드 페이지에서 새 버전을 받아 '응용 프로그램'으로 끌어 기존 버전을 덮어쓰면 됩니다. 개인 데이터는 유지됩니다."
+  ],
+  "屏蔽画师列表读取失败": [
+    "無法讀取封鎖畫師名單",
+    "Couldn’t load blocked artists",
+    "ブロックリストを読み込めませんでした",
+    "차단 작가 목록을 불러오지 못했습니다"
+  ],
+  "屏蔽名单已更新，请重新抽取": [
+    "封鎖名單已更新，請重新抽取",
+    "Blocked artists changed. Roll again.",
+    "ブロックリストが更新されました。もう一度抽選してください",
+    "차단 목록이 변경되었습니다. 다시 추첨하세요."
+  ],
+  "本轮已生成，旧轮清理失败": [
+    "本輪已生成，舊輪清理失敗",
+    "Generation finished, but earlier rounds couldn’t be cleared.",
+    "生成は完了しましたが、過去の回を整理できませんでした",
+    "생성은 완료했지만 이전 회차 정리에 실패했습니다"
   ]
 }

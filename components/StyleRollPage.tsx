@@ -208,6 +208,12 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const [pinnedArtists, setPinnedArtists] = useState<string[]>([]);
   const [chainArtistSource, setChainArtistSource] = useState<RollChainArtistSource | undefined>();
   const [blocklist, setBlocklist] = useState<string[]>([]);
+  const [blocklistState, setBlocklistState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [sampleError, setSampleError] = useState(false);
+  const blocklistSequence = useRef(0);
+  const draftRecordId = useRef('');
+  const latestRecord = useRef(experiment);
+  latestRecord.current = experiment;
   const [sampledOnly, setSampledOnly] = useState(false);
   const [sampledTags, setSampledTags] = useState<Set<string> | null>(null);
   const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches);
@@ -419,30 +425,64 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     const sequence = ++historySequence.current;
     if (!id) { setHistory([]); return; }
     setHistoryLoading(true); setHistoryReadyId('');
-    try { const values = await loadRollHistory(id); if (mounted.current && selectedExperimentRef.current === id && sequence === historySequence.current) { setHistory(values); setHistoryReadyId(id); } }
+    try { const values = await loadRollHistory(id); if (mounted.current && selectedExperimentRef.current === id && sequence === historySequence.current) { setHistory(values); setHistoryReadyId(id); return values; } }
     catch (cause) { if (mounted.current && selectedExperimentRef.current === id && sequence === historySequence.current) setError((cause as Error).message); }
     finally { if (mounted.current && sequence === historySequence.current) setHistoryLoading(false); }
   }, []);
   useEffect(() => { setHistory([]); setSelectedId(''); setSelectedIds(new Set()); setSelecting(false); setQuery(''); }, [experimentId]);
-  useEffect(() => { setRoundRules(experiment ? { ...experiment.rules, ...getRollArtistRange(experiment) } : { ...DEFAULT_NEW_ROLL_RULES }); }, [experimentId, experiment?.rules]);
-  useEffect(() => { setArtistOverrides(experiment?.artists ?? []); }, [experimentId, experiment?.artists]);
-  useEffect(() => { setPinnedArtists(experiment ? getRollPinnedArtists(experiment) : []); }, [experimentId, experiment?.pinnedArtists, experiment?.drawPlan, experiment?.artists]);
-  useEffect(() => { setChainArtistSource(experiment?.chainArtistSource); }, [experimentId, experiment?.chainArtistSource]);
-  useEffect(() => { setSampledOnly(experiment?.sampledOnly ?? false); }, [experimentId, experiment?.sampledOnly]);
-  const [sampleRetry, setSampleRetry] = useState(0);
-  useEffect(() => { const changed = () => { sampleLoaded.current = false; setSampledTags(null); setSampleRetry(value => value + 1); if (active) void reloadLibrary(); }; window.addEventListener(ARTIST_SAMPLES_CHANGED, changed); return () => window.removeEventListener(ARTIST_SAMPLES_CHANGED, changed); }, [active, reloadLibrary]);
-  useEffect(() => { let current = true; if (active) void getSampledArtistTags().then(tags => { if (current) setSampledTags(tags); }).catch(() => { if (current) setSampledTags(new Set()); }); return () => { current = false; }; }, [active, sampleRetry]);
+  // 保存成图、重命名和删候选都会换掉记录对象。只有明确换记录或保存配置时才能覆盖下一轮草稿。
+  const fillDraft = useCallback((record?: RollExperiment) => {
+    draftRecordId.current = record?.id ?? '';
+    setRoundRules(record ? { ...record.rules, ...getRollArtistRange(record) } : { ...DEFAULT_NEW_ROLL_RULES });
+    setArtistOverrides(record?.artists ?? []);
+    setPinnedArtists(record ? getRollPinnedArtists(record) : []);
+    setChainArtistSource(record?.chainArtistSource);
+    setSampledOnly(record?.sampledOnly ?? false);
+  }, []);
   useEffect(() => {
-    let stale = false;
+    if (draftRecordId.current === experimentId || (experimentId && experiment?.id !== experimentId)) return;
+    fillDraft(experimentId ? experiment : undefined);
+  }, [experimentId, experiment, fillDraft]);
+  const [sampleRetry, setSampleRetry] = useState(0);
+  const reloadSamples = useCallback(() => {
+    sampleLoaded.current = false;
+    setSampledTags(null); setSampleError(false); setSampleRetry(value => value + 1);
+  }, []);
+  useEffect(() => {
+    const changed = () => { reloadSamples(); if (active) void reloadLibrary(); };
+    window.addEventListener(ARTIST_SAMPLES_CHANGED, changed);
+    return () => window.removeEventListener(ARTIST_SAMPLES_CHANGED, changed);
+  }, [active, reloadLibrary, reloadSamples]);
+  useEffect(() => {
+    if (!active) return;
+    let current = true;
+    setSampledTags(null); setSampleError(false);
+    void getSampledArtistTags().then(tags => { if (current) setSampledTags(tags); }).catch(() => { if (current) setSampleError(true); });
+    return () => { current = false; };
+  }, [active, sampleRetry]);
+  const reloadBlocklist = useCallback(async () => {
+    const sequence = ++blocklistSequence.current;
+    setBlocklistState('loading');
+    try {
+      const tags = await loadRollBlocklist();
+      if (mounted.current && sequence === blocklistSequence.current) { setBlocklist(tags); setBlocklistState('ready'); }
+    } catch {
+      if (mounted.current && sequence === blocklistSequence.current) setBlocklistState('failed');
+    }
+  }, []);
+  useEffect(() => {
     const changed = (event: Event) => {
-      stale = true;
-      const tags = (event as CustomEvent<string[]>).detail, keys = new Set(tags.map(normalizeRollArtistKey));
-      setBlocklist(tags); setPinnedArtists(current => current.filter(tag => !keys.has(normalizeRollArtistKey(tag))));
+      const tags = (event as CustomEvent<string[] | undefined>).detail;
+      if (!Array.isArray(tags)) { void reloadBlocklist(); return; }
+      ++blocklistSequence.current;
+      const keys = new Set(tags.map(normalizeRollArtistKey));
+      setBlocklist(tags); setBlocklistState('ready');
+      setPinnedArtists(current => current.filter(tag => !keys.has(normalizeRollArtistKey(tag))));
     };
     window.addEventListener(ROLL_BLOCKLIST_CHANGED, changed);
-    if (active) void loadRollBlocklist().then(tags => { if (!stale) setBlocklist(tags); }).catch(() => {});
-    return () => { stale = true; window.removeEventListener(ROLL_BLOCKLIST_CHANGED, changed); };
-  }, [active]);
+    if (active) void reloadBlocklist();
+    return () => { ++blocklistSequence.current; window.removeEventListener(ROLL_BLOCKLIST_CHANGED, changed); };
+  }, [active, reloadBlocklist]);
   useEffect(() => { if (active && experimentId) void refreshHistory(experimentId); }, [active, experimentId, refreshHistory]);
   useEffect(() => localHistory.subscribe(() => { if (selectedExperimentRef.current) void refreshHistory(selectedExperimentRef.current); }), [refreshHistory]);
   useEffect(() => {
@@ -514,7 +554,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
   const store = async (next: RollExperiment, options: { updateDetail?: boolean } = {}) => {
     const saved = await saveRollExperiment({ ...next, rules: { ...next.rules, ...getRollArtistRange(next) }, drawPlan: undefined, pinnedArtists: getRollPinnedArtists(next) });
     if (mounted.current) {
-      if (options.updateDetail !== false) { setExperiment(saved); setDetailId(saved.id); setDetailLoading(false); }
+      if (options.updateDetail !== false) { latestRecord.current = saved; setExperiment(saved); setDetailId(saved.id); setDetailLoading(false); }
       setExperiments(current => [rollExperimentSummary(saved), ...current.filter(item => item.id !== saved.id)].sort((a, b) => b.updatedAt - a.updatedAt));
     }
     return saved;
@@ -536,12 +576,15 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       if (!mounted.current) return;
       // 一律用弹窗报错；生成过程失败同时落在候选卡占位区，方便就地重试。
       // 请求类错误交给 error 状态的 effect 弹窗，这里不重复弹。
-      if (source === 'generation') reportGeneration((cause as Error).message);
+      if (source === 'generation' && session) reportGeneration((cause as Error).message);
       else setError((cause as Error).message);
     }
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }
   };
-  const updateBlocklist = async (tags: string[]) => { setBlocklist(await saveRollBlocklist(tags)); };
+  const updateBlocklist = async (tags: string[]) => {
+    if (blocklistState !== 'ready') throw new Error(t('屏蔽画师列表读取失败'));
+    setBlocklist(await saveRollBlocklist(tags));
+  };
   const openFromSettings = (close: () => void, open: () => void) => {
     // 手机先退出设置的历史层，再打开画师／配置窗口，避免返回事件连带关闭新弹窗。
     const returned = window.history.state?.__naiMobileLayer?.startsWith('sheet-')
@@ -603,17 +646,37 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     })();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPinned?.token]);
-  const generate = async (candidates: RollCandidate[] = selected ? [selected] : [], target = experiment, options: { skipConfirmation?: boolean } = {}): Promise<RollGenerateOutcome> => {
+  // 只有整批成功、历史可见且本轮仍是当前轮时才执行自动清理。清理失败不能把成功出图变为重试。
+  const pruneAfterSuccess = async (saved: RollExperiment, rows: LocalGenItem[]) => {
+    const latest = latestRecord.current;
+    if (!mounted.current || !autoPruneKeepRounds || !collectionSettled || !latest || latest.id !== saved.id ||
+      selectedExperimentRef.current !== saved.id || currentRollRound(latest)?.id !== currentRollRound(saved)?.id || busyRef.current) return;
+    const refreshed = rollCandidateImages(latest, rows);
+    const protectedIds = new Set(favoriteIds);
+    for (const [id, image] of refreshed) {
+      if (collectionTargetActive({ imageUrl: image.imageUrl, sourceType: 'history', sourceId: image.id })) protectedIds.add(id);
+    }
+    const ids = collectPrunableRollCandidateIds(latest, protectedIds, autoPruneKeepRounds);
+    if (!ids.length) return;
+    busyRef.current = true; setBusy(true);
+    try { await store(removeRollCandidates(latest, ids)); }
+    catch { notify(t('本轮已生成，旧轮清理失败'), 'error'); }
+    finally { busyRef.current = false; if (mounted.current) setBusy(false); }
+  };
+  const generate = async (candidates: RollCandidate[] = selected ? [selected] : [], target = experiment,
+    options: { skipConfirmation?: boolean; newRound?: 'manual' | 'series'; blocklistVersion?: number } = {}): Promise<RollGenerateOutcome> => {
     if (restoring || !target || target.archived || !candidates.length || candidates.some(candidate => candidate.archived || images.has(candidate.id)) || loadingRef.current || generatingRef.current || session || (target.id === experiment?.id && (historyLoading || !historyReady))) return { ok: false, reason: 'skipped' };
     if (!continuousGenerationEnabled && candidates.length > 1) { const message = t('连续生成已关闭，请开启后生成本轮'); reportGeneration(message); return { ok: false, reason: 'error', error: message }; }
     const candidateIds = candidates.map(candidate => candidate.id);
     const submitted = { experimentId: target.id, candidateIds };
-    generatingRef.current = true; setPreparing(true); setGenerationError(null); setBatch(submitted);
+    let persisted = !options.newRound;
+    generatingRef.current = true; setPreparing(true); setGenerationError(null);
+    if (persisted) setBatch(submitted);
     const reportError = (message: string, tone: 'error' | 'warning' = 'error') => {
       const text = t(parseHttpError(message).message);
       if (!mounted.current) return text;
-      if (selectedExperimentRef.current === target.id) setGenerationError({ experimentId: target.id, message: text, tone });
-      else notify(t('画风记录 {0}：{1}', [target.name, text]), 'error');
+      if (persisted && selectedExperimentRef.current === target.id) setGenerationError({ experimentId: target.id, message: text, tone });
+      else if (persisted) notify(t('画风记录 {0}：{1}', [target.name, text]), 'error');
       // 出图回执里的错误与警告同样用一次弹窗说清楚，候选卡占位区仍保留就地重试；连续 Roll 停下后统一提示一次。
       if (!getRollSeries().running) alertDialog(text);
       return text;
@@ -636,7 +699,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       } else {
         void subscription.refreshIfStale();
       }
-      if (!key) { const message = t('请先在“全局设置”中配置 NovelAI API Key'); reportGeneration(message); return { ok: false, reason: 'error', error: message }; }
+      if (!key) { const message = t('请先在“全局设置”中配置 NovelAI API Key'); reportError(message); return { ok: false, reason: 'error', error: message }; }
       const effectiveRollParams = applyForceFreeResolution(target.template.params, forceFreeResolution, runtime.freeMaxArea || OPUS_FREE_PIXEL_LIMIT);
       const eachCost = perUseNaiChannel && !poolCheck.pooled ? 0 : estimateV45GenerationCost(effectiveRollParams, isActiveOpusSubscription(activeSub), activeSub?.usage?.isNegative ?? true), totalCost = eachCost * candidates.length;
       if (totalCost > 0 && !options.skipConfirmation && !await confirm({ rememberKey: 'roll.generate', rememberScope: confirmationCostScope(key, eachCost, candidates.length, budget.remaining, effectiveRollParams.model), title: budget.remaining <= 0 ? 'Anlas 预算已用尽' : '确认生成图片',
@@ -645,8 +708,23 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
         setBatch(batch);
         return { ok: false, reason: 'declined' };
       }
-      const sourceRound = target.rounds.find(item => candidateIds.every(id => item.candidateIds.includes(id)));
-      const started = await beginRollGeneration(target, candidates.length === 1 ? candidates[0] : candidates, key, eachCost, generationStreamPreview && getRuntimeNaiModelInfo(effectiveRollParams.model, runtime).supportsStreamedResponses, sourceRound?.id, forceEmptySeed, forceFreeResolution, selectedKeyEntry?.id);
+      if (!mounted.current || selectedExperimentRef.current !== experimentId) return { ok: false, reason: 'cancelled' };
+      const verifyBlocklist = () => {
+        if (options.newRound && options.blocklistVersion !== blocklistSequence.current) throw new Error(t('屏蔽名单已更新，请重新抽取'));
+      };
+      verifyBlocklist();
+      // 费用确认前只在内存中抽取。先保留新旧配方，后端拒绝或网络中断都不会丢失上一轮。
+      const record = options.newRound ? await store(target) : target;
+      if (options.newRound) {
+        persisted = true;
+        if (!mounted.current || selectedExperimentRef.current !== experimentId) return { ok: false, reason: 'cancelled' };
+        selectedExperimentRef.current = record.id;
+        setExperimentId(record.id); setSelectedId(''); setSelectedIds(new Set()); setSelecting(false); setQuery('');
+        setBatch(submitted); selectionAnchor.clearAnchor(); scrollRef.current?.scrollTo?.({ top: 0 });
+        verifyBlocklist();
+      }
+      const sourceRound = record.rounds.find(item => candidateIds.every(id => item.candidateIds.includes(id)));
+      const started = await beginRollGeneration(record, candidates.length === 1 ? candidates[0] : candidates, key, eachCost, generationStreamPreview && getRuntimeNaiModelInfo(effectiveRollParams.model, runtime).supportsStreamedResponses, sourceRound?.id, forceEmptySeed, forceFreeResolution, selectedKeyEntry?.id);
       const receipt = await started.settle;
       if (mounted.current) setBatch(receipt.success ? undefined : { ...submitted, completed: receipt.completedCount ?? started.session.progress?.current ?? 0 });
       if (receipt.success) {
@@ -668,7 +746,8 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       if (mounted.current && selectedExperimentRef.current === target.id) {
         const saved = started.session.lastSavedItem;
         if (saved) setHistory(current => [...current.filter(item => item.id !== saved.id), saved]);
-        await refreshHistory(target.id);
+        const rows = await refreshHistory(target.id);
+        if (outcome.ok && rows && options.newRound === 'manual') await pruneAfterSuccess(record, rows);
       }
       return outcome;
     } catch (cause) { return { ok: false, reason: 'error', error: reportError((cause as Error).message) }; }
@@ -683,30 +762,27 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     if (!matchesSessionKey(current)) throw new Error('NovelAI Key 已变化，请重新发起生成');
     await approveGenerationSeries(current, nextCost);
   }, 'generation');
-  /** 抽取一轮候选并保存记录；手动 Roll、助手单轮与连续 Roll 共用同一份校验与落库。 */
-  const createRound = async (requested: number, useSamples: boolean, options: { autoPrune?: boolean } = {}) => {
+  /** 用清理前的记录计算去重与近期降权，确认通过后再落库。 */
+  const createRound = async (requested: number, useSamples: boolean) => {
+    if (blocklistState !== 'ready') throw new Error(t('屏蔽画师列表读取失败'));
+    const blocklistVersion = blocklistSequence.current;
     if (chainArtistSource === undefined && (libraryLoading || libraryError || !library.length)) throw new Error(libraryError || '画师词库尚未就绪，请重新加载');
     if (useSamples && sampledTags === null) throw new Error('正在读取画师样张，请稍候');
     if (useSamples && !effectiveLibrary.length && pinnedArtists.length < roundRules.maxArtists) throw new Error('没有可用的有样张画师，请先在画师库下载图包或生成样张');
     let source = experiment || makeExperiment();
     if (round && !round.closedAt) source = { ...source, rounds: source.rounds.map(item => item.id === round.id ? { ...item, closedAt: Date.now() } : item) };
-    // 仅手动点「再 Roll 一轮」且历史与收藏均已就绪时，按设定档位清理超出保留轮数的未收藏／未保存旧候选。
-    if (options.autoPrune && autoPruneKeepRounds > 0 && experiment && historyReady && collectionSettled) {
-      const pruneIds = collectPrunableRollCandidateIds(source, favoriteIds, autoPruneKeepRounds - 1);
-      if (pruneIds.length) source = removeRollCandidates(source, pruneIds);
-    }
     source = { ...source, artists: artistOverrides, drawPlan: undefined, pinnedArtists, chainArtistSource, rules: roundRules, sampledOnly: useSamples };
     const next = beginRollRound(source, useSamples ? effectiveLibrary : library, requested, { blockedTags: blocklist, sampledOnly: useSamples, preferredTags: await readPreferredTags() });
-    const saved = await store(next), created = currentRollRound(saved)!;
-    selectedExperimentRef.current = saved.id; setExperimentId(saved.id); setSelectedId(''); setSelectedIds(new Set()); setSelecting(false); setQuery('');
-    return { saved, created, candidates: saved.candidates.filter(candidate => created.candidateIds.includes(candidate.id)) };
+    if (blocklistVersion !== blocklistSequence.current) throw new Error(t('屏蔽名单已更新，请重新抽取'));
+    const created = currentRollRound(next)!;
+    return { next, blocklistVersion, candidates: next.candidates.slice(-created.candidateIds.length) };
   };
   const runRound = () => void perform(async () => {
     if (session || generatingRef.current) return;
     if (experiment && (!historyReady || historyLoading)) throw new Error('历史暂不可用，请重新加载后再生成。');
     if (!continuousGenerationEnabled && count > 1) throw new Error('连续生成已关闭，请开启后生成本轮');
-    const { saved, candidates } = await createRound(count, sampledOnly, { autoPrune: true });
-    void generate(candidates, saved);
+    const { next, candidates, blocklistVersion } = await createRound(count, sampledOnly);
+    void generate(candidates, next, { newRound: 'manual', blocklistVersion });
   }, 'generation');
   /**
    * 连续 Roll 的一轮：抽取并等本批出图结束，把结果交回循环判断。
@@ -721,7 +797,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     try { created = await createRound(count, sampledOnly); }
     catch (cause) { return { ok: false, reason: 'error', error: t(parseHttpError((cause as Error).message).message) }; }
     finally { busyRef.current = false; if (mounted.current) setBusy(false); }
-    const outcome = await generate(created.candidates, created.saved, { skipConfirmation: getRollSeries().skipConfirmation });
+    const outcome = await generate(created.candidates, created.next, { newRound: 'series', blocklistVersion: created.blocklistVersion, skipConfirmation: getRollSeries().skipConfirmation });
     return !outcome.ok && outcome.reason === 'skipped' ? { ok: false, reason: 'error', error: t('本轮候选已抽取，但生成未能发起') } : outcome;
   };
   const runSeriesRoundRef = useRef(runSeriesRound);
@@ -953,11 +1029,16 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
       confirmLabel: t('清理'),
       tone: 'danger',
     })) return;
-    const next = removeRollCandidates(experiment, ids);
+    const remaining = ids.filter(id => {
+      const image = images.get(id);
+      return !image || !collectionTargetActive({ imageUrl: image.imageUrl, sourceType: 'history', sourceId: image.id });
+    });
+    if (!remaining.length) return;
+    const next = removeRollCandidates(experiment, remaining);
     await store(next);
     setSelectedIds(new Set());
-    if (selectedId && ids.includes(selectedId)) setSelectedId('');
-    notify(t('已清理 {0} 个未保留候选', [ids.length]), 'success');
+    if (selectedId && remaining.includes(selectedId)) setSelectedId('');
+    notify(t('已清理 {0} 个未保留候选', [remaining.length]), 'success');
   });
   // 归档候选只来自更早的丢弃方式；现在「丢弃」就是直接删除，容量立即回到记录上，不再有可永久清理的归档项。
   // 记录删除与候选一致：二次确认后彻底移除，不保留回收站；历史原图与已保存的风格串独立保存。
@@ -1031,7 +1112,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     if (!trimmed) return;
     const target = experiment?.id === id ? experiment : await loadRollExperiment(id);
     if (target.name === trimmed) return;
-    await store({ ...target, name: trimmed });
+    await store({ ...target, name: trimmed }, { updateDetail: selectedExperimentRef.current === target.id });
   });
   /** 新建记录：直接建好并切过去，沿用当前抽取规则与默认生成模板，不再先弹配置大窗。 */
   const createRecord = () => void perform(async () => {
@@ -1168,8 +1249,8 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
               <span className="min-w-0 truncate text-micro text-gray-400" title={chinese || undefined}>{chinese || ''}</span>
               <div className="flex flex-none items-center gap-0.5">
                 <ArtistFavoriteButton tag={entry.tag} sampleUrl={sampleUrl} />
-                <button type="button" aria-label={t(isPinned ? '取消固定画师 {0}' : '固定画师 {0}', [entry.tag])} title={t(isPinned ? '取消固定（下一轮不锁定）' : '固定到下一轮')} aria-pressed={isPinned} disabled={busy || isBlocked} onClick={() => toggleDetailPin(entry.tag)} className={`mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40 ${isPinned ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'text-gray-400 hover:bg-gray-100 hover:text-indigo-500 dark:text-gray-500 dark:hover:bg-gray-800'}`}><Pin aria-hidden="true" className={`h-3.5 w-3.5 ${isPinned ? 'fill-current' : ''}`} /></button>
-                <button type="button" aria-label={t(isBlocked ? '取消屏蔽画师 {0}' : '屏蔽画师 {0}', [entry.tag])} title={t(isBlocked ? '取消屏蔽画师' : '屏蔽画师（下一轮不再抽取）')} aria-pressed={isBlocked} disabled={busy || detailBlockBusy !== null} onClick={() => void toggleDetailBlock(entry.tag)} className={`mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40 ${isBlocked ? 'bg-red-50 text-red-600 dark:bg-red-950/60 dark:text-red-400' : 'text-gray-400 hover:bg-gray-100 hover:text-red-500 dark:text-gray-500 dark:hover:bg-gray-800'}`}><Ban aria-hidden="true" className="h-3.5 w-3.5" /></button>
+                <button type="button" aria-label={t(isPinned ? '取消固定画师 {0}' : '固定画师 {0}', [entry.tag])} title={t(isPinned ? '取消固定（下一轮不锁定）' : '固定到下一轮')} aria-pressed={isPinned} disabled={busy || isBlocked || blocklistState !== 'ready'} onClick={() => toggleDetailPin(entry.tag)} className={`mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40 ${isPinned ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' : 'text-gray-400 hover:bg-gray-100 hover:text-indigo-500 dark:text-gray-500 dark:hover:bg-gray-800'}`}><Pin aria-hidden="true" className={`h-3.5 w-3.5 ${isPinned ? 'fill-current' : ''}`} /></button>
+                <button type="button" aria-label={t(isBlocked ? '取消屏蔽画师 {0}' : '屏蔽画师 {0}', [entry.tag])} title={t(isBlocked ? '取消屏蔽画师' : '屏蔽画师（下一轮不再抽取）')} aria-pressed={isBlocked} disabled={busy || detailBlockBusy !== null || blocklistState !== 'ready'} onClick={() => void toggleDetailBlock(entry.tag)} className={`mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-40 ${isBlocked ? 'bg-red-50 text-red-600 dark:bg-red-950/60 dark:text-red-400' : 'text-gray-400 hover:bg-gray-100 hover:text-red-500 dark:text-gray-500 dark:hover:bg-gray-800'}`}><Ban aria-hidden="true" className="h-3.5 w-3.5" /></button>
               </div>
             </div>
           </div>
@@ -1254,7 +1335,9 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     }
   };
   const hasAnyPendingInRecord = Boolean(experiment && experiment.candidates.some(candidate => !candidate.archived && !images.has(candidate.id)));
-  const canStart = !frozen && !working && (chainArtistSource !== undefined || (!libraryLoading && !libraryError && library.length > 0)) && (!experiment || historyReady) && (!sampledOnly || (sampledTags !== null && (effectiveLibrary.length > 0 || pinnedArtists.length >= roundRules.maxArtists)));
+  const loadFailure = blocklistState === 'failed' ? t('屏蔽画师列表读取失败') : sampledOnly && sampleError ? t('样张读取失败') : '';
+  const retryLoad = () => { if (blocklistState === 'failed') void reloadBlocklist(); else reloadSamples(); };
+  const canStart = !frozen && !working && blocklistState === 'ready' && (chainArtistSource !== undefined || (!libraryLoading && !libraryError && library.length > 0)) && (!experiment || historyReady) && (!sampledOnly || (sampledTags !== null && (effectiveLibrary.length > 0 || pinnedArtists.length >= roundRules.maxArtists)));
   const firstRoundAction = <div className="flex items-stretch justify-center gap-2">
     <ToolbarButton tone="primary" disabled={!canStart} onClick={() => runRound()}><Dice5 />{t('开始第一轮')}</ToolbarButton>
     <div ref={firstRoundRef} className="flex">
@@ -1352,7 +1435,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
           ) : (
             <ToolbarButton className="max-md:hidden xl:min-w-[92px]" aria-label={t('批量选择候选')} title={t('多选')} disabled={frozen || !experiment || !visible.length} onClick={() => { setSelectedId(''); setSelecting(true); setSelectedIds(new Set()); }}><ListChecks /><span className="toolbar-responsive-label hidden xl:inline">{t('多选')}</span></ToolbarButton>
           )}
-          {stopAction || <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={t('本轮将生成 {0} 张，点击后确认费用', [count])} tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>}
+          {stopAction || <ToolbarButton aria-label={t(experiment ? '再 Roll 一轮' : '开始 Roll')} title={loadFailure || t('本轮将生成 {0} 张，点击后确认费用', [count])} tone="primary" disabled={!canStart} className="mobile-touch !px-2.5 font-bold shadow-sm transition-transform active:scale-95 md:!px-3" onClick={() => runRound()}><Dice5 className="h-4 w-4" /><span className="toolbar-responsive-label hidden md:inline">{t(experiment ? '再 Roll 一轮' : '开始 Roll')}</span></ToolbarButton>}
           <GenerationOptionsPopover label={isMobile ? 'Roll 串设置' : '设置'} compactButton disabled={frozen || working} width={360}
             anchorOverride={settingsAnchor === 'first-round' ? firstRoundRef : undefined}
             above="auto" open={settingsOpen} onOpenChange={open => {
@@ -1407,6 +1490,9 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
               const menuRowClass = 'mobile-touch -mx-2 flex w-[calc(100%+1rem)] items-center gap-2 rounded-lg px-2 py-2 text-xs font-medium text-gray-800 transition-colors hover:bg-gray-100 dark:text-gray-100 dark:hover:bg-gray-800 [&>svg]:h-4 [&>svg]:w-4 [&>svg]:shrink-0';
               return <div className="space-y-3">
               <GenerationKeySelect {...rollKeyControl} />
+              {loadFailure && <div role="status" className="flex items-center justify-between gap-2 text-xs text-amber-700 dark:text-amber-400">
+                {loadFailure}<ToolbarButton onClick={retryLoad}>{t('重新加载')}</ToolbarButton>
+              </div>}
               <section className="space-y-2.5">
                 <label className="grid grid-cols-[6.25rem_minmax(0,1fr)] items-center gap-2.5 text-xs font-semibold text-gray-700 dark:text-gray-200"><span>{t('本轮张数')}</span><input type="number" aria-label={t('本轮生成张数')} className={`${TOOLBAR_FIELD_CLASS} !mt-0 !h-9 text-center tabular-nums`} min={1} max={24} value={count} onChange={event => setCount(Math.min(24, Math.max(1, Number(event.target.value) || 1)))} /></label>
                 <StyleRollRuleFields rules={roundRules} onChange={setRoundRules} disabled={frozen} />
@@ -1544,7 +1630,7 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
                   <span>{t('提示词与生成设置')}</span>
                   <ChevronRight className="ml-auto !h-3.5 !w-3.5 text-gray-400" />
                 </button>
-                <button type="button" className={menuRowClass} onClick={() => openFromSettings(close, () => setArtistDialogOpen(true))}>
+                <button type="button" className={menuRowClass} disabled={blocklistState !== 'ready'} onClick={() => openFromSettings(close, () => setArtistDialogOpen(true))}>
                   <Users className="text-gray-500 dark:text-gray-400" />
                   <span>{t('管理画师与偏好')}</span>
                   <span className="ml-auto text-micro font-normal tabular-nums text-gray-500 dark:text-gray-400">{t('固定 {0} 位', [pinnedArtists.length])}</span>
@@ -1619,8 +1705,8 @@ export const StyleRollPage: React.FC<Props> = ({ active, chains, enforceFreeStep
     </MobileBottomSheet></ImagePreviewPortal>}
     {experiment && isMobile && <ImagePreviewPortal><MobileDetailView open={Boolean(selected)} title={t('候选 {0}', [experiment.candidates.findIndex(candidate => candidate.id === selectedId) + 1])} onClose={() => setSelectedId('')} actions={detailActions}>{detail}</MobileDetailView></ImagePreviewPortal>}
     {active && chainTarget !== null && chainTarget === experimentId && !setup && <StyleRollChainArtistDialog knownArtists={knownArtists} source={chainArtistSource} blocked={[...blocklist, ...excludedArtistTags]} onConfirm={source => { if (active && !frozen && !working && chainTarget === experimentId) setChainArtistSource(source); }} onClose={() => setChainTarget(null)} />}
-    {setup && <StyleRollSetup key={setup.id} initial={setup} keyControl={rollKeyControl} enforceFreeStepLimit={enforceFreeStepLimit} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} forceFreeResolution={forceFreeResolution} onForceFreeResolutionChange={onForceFreeResolutionChange} onClose={() => setSetup(null)} onSave={async value => { await store(value); if (!experiments.some(item => item.id === value.id)) setExperimentId(value.id); }} />}
-    {artistDialogOpen && <StyleRollArtistDialog enforceFreeStepLimit={enforceFreeStepLimit} library={libraryEntries} loading={libraryLoading} libraryError={libraryError} pinned={pinnedArtists} onPinnedChange={setPinnedArtists} blocked={blocklist} onBlockedChange={updateBlocklist} excluded={excludedArtistTags} onExcludedChange={tags => setArtistOverrides(current => current.map(artist => ({ ...artist, excluded: tags.includes(artist.tag) })))} rules={roundRules} onClose={() => setArtistDialogOpen(false)} />}
+    {setup && <StyleRollSetup key={setup.id} initial={setup} keyControl={rollKeyControl} enforceFreeStepLimit={enforceFreeStepLimit} forceEmptySeed={forceEmptySeed} onForceEmptySeedChange={onForceEmptySeedChange} forceFreeResolution={forceFreeResolution} onForceFreeResolutionChange={onForceFreeResolutionChange} onClose={() => setSetup(null)} onSave={async value => { const saved = await store(value); fillDraft(saved); if (experimentId !== saved.id) setExperimentId(saved.id); }} />}
+    {artistDialogOpen && blocklistState === 'ready' && <StyleRollArtistDialog enforceFreeStepLimit={enforceFreeStepLimit} library={libraryEntries} loading={libraryLoading} libraryError={libraryError} pinned={pinnedArtists} onPinnedChange={setPinnedArtists} blocked={blocklist} onBlockedChange={updateBlocklist} excluded={excludedArtistTags} onExcludedChange={tags => setArtistOverrides(current => current.map(artist => ({ ...artist, excluded: tags.includes(artist.tag) })))} rules={roundRules} onClose={() => setArtistDialogOpen(false)} />}
     {lightbox && <ImageLightbox src={lightbox.imageUrl} generationData={lightbox} favorite={{ imageUrl: lightbox.imageUrl, sourceType: 'history', sourceId: lightbox.id }} notify={notify} onClose={() => setLightbox(null)}>
       {formatGenerationDuration(readGenerationDurationMs(lightbox)) && <div data-image-preview-footer className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded bg-black/60 px-3 py-1.5 text-xs tabular-nums text-white">{new Date(lightbox.createdAt).toLocaleString(getLanguage())} · {formatGenerationDuration(readGenerationDurationMs(lightbox))}</div>}
     </ImageLightbox>}

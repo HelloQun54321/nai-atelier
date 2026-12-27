@@ -132,3 +132,14 @@ describe('按需自建画师样张', () => {
     expect(api.post).toHaveBeenCalledWith('/artist-sample-data', expect.objectContaining({ sample: expect.objectContaining({ negativePrompt: '' }) }));
   });
 });
+
+it('读取可用样张时区分空图包与状态或目录读取失败', async () => {
+  vi.mocked(api.get).mockResolvedValue({ templates: {}, samples: [] });
+  const status = vi.spyOn(artistSamples, 'getArtistSampleStatus').mockRejectedValueOnce(new Error('状态不可用'));
+  const catalog = vi.spyOn(artistSamples, 'getArtistSampleCatalog').mockRejectedValueOnce(new Error('目录不可用'));
+  try {
+    await expect(getSampledArtistTags()).rejects.toThrow('状态不可用');
+    status.mockResolvedValue({ packs: [{ id: 'v5', phase: 'ready', model: 'nai-diffusion-5-full' }] } as any);
+    await expect(getSampledArtistTags()).rejects.toThrow('目录不可用');
+  } finally { status.mockRestore(); catalog.mockRestore(); }
+});
