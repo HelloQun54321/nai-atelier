@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  ChevronLeft, ChevronRight, Crosshair, Expand, GitBranch, History,
+  ChevronLeft, ChevronRight, CirclePlus, Crosshair, Expand, Eye, GitBranch, History, Link2, Undo2, Unlink2,
   ImagePlus, Images, Maximize2, Minus, PanelLeft, Plus, Scan, Sparkles, X,
 } from 'lucide-react';
 import type { LocalGenItem } from '../../types';
@@ -182,6 +182,10 @@ export default function TrajectoryStage({ model, stream }: { model: TrajectoryVi
   const [large, setLarge] = useState<LocalGenItem | string>();
   const largeItem = typeof large === 'string' ? undefined : large;
   const originNode = origin && graph.byImage.get(origin.id);
+  const browsing = selected && origin?.id !== selected.id;
+  const originNumber = originNode && origin ? originNode.items.findIndex(item => item.id === origin.id) + 1 : 0;
+  const originLabel = originNode ? 'V' + originNode.version + (originNode.items.length > 1 ? ' · ' + originNumber + '/' + originNode.items.length : '') : '';
+  const newLabel = model.canUndoStart ? t('撤销新起点') : t('新起点');
   const visible = graph.visible.filter(n =>
     n.x * view.scale + view.x < size.width + 240 && (n.x + CARD_WIDTH) * view.scale + view.x > -240 &&
     n.y * view.scale + view.y < size.height + 240 && (n.y + CARD_HEIGHT) * view.scale + view.y > -240);
@@ -224,7 +228,9 @@ export default function TrajectoryStage({ model, stream }: { model: TrajectoryVi
                 <span className="trajectory-node-top"><b>{label}</b>
                   {isPin && <strong>A</strong>}
                   {item.trajectory?.assistant && <Sparkles aria-label={t('助手生成')} />}
-                  {origin?.id === item.id && <GitBranch aria-label={t('当前起点')} />}
+                  {origin?.id === item.id
+                    ? <span className="trajectory-badge" data-current="true"><GitBranch />{t('生成起点')}</span>
+                    : active === node && <span className="trajectory-badge"><Eye />{t('浏览')}</span>}
                 </span>
                 <SmartImage src={item.imageUrl} thumbnailVariant="thumb-960" alt="" className="trajectory-photo" />
                 <span className="trajectory-caption">{t(trajectoryLabel(node))}</span>
@@ -245,7 +251,14 @@ export default function TrajectoryStage({ model, stream }: { model: TrajectoryVi
             <PanelLeft /><span className="lg:hidden">{t('编辑')}</span>
           </Tool>
           <Tool label={t('选择历史图片')} onClick={() => setPicker(true)}><History /></Tool>
-          {origin && <Tool label={t('定位生成起点')} onClick={() => { model.follow(); if (originNode) moveTo(originNode); }}><Crosshair /></Tool>}
+          {origin && <Tool label={t('定位生成起点')} className="trajectory-locate" data-browsing={!!browsing}
+            onClick={() => { model.follow(); if (originNode) moveTo(originNode); }}>
+            <Crosshair />{browsing && <span>{originLabel || t('生成起点')}</span>}
+          </Tool>}
+          {(origin || model.fresh) && <Tool label={newLabel} className="trajectory-start" aria-pressed={model.fresh}
+            disabled={!origin && !model.canUndoStart} onClick={model.startNew}>
+            {model.canUndoStart ? <Undo2 /> : <CirclePlus />}<span>{newLabel}</span>
+          </Tool>}
         </div>
         {selected && <div className="trajectory-tools">
           <Tool label={t('缩小')} onClick={() => zoom(view.scale / 1.2)}><Minus /></Tool>
@@ -270,6 +283,10 @@ export default function TrajectoryStage({ model, stream }: { model: TrajectoryVi
           </> : <>
             <Tool label={t('查看大图')} onClick={() => setLarge(selected)}><Maximize2 /></Tool>
             <Tool label={t('对比')} onClick={() => model.setCompare([selected])}><Images /><span>{t('对比')}</span></Tool>
+            {model.canToggleBranch && <Tool label={t(model.reconnect ? '接回原分支' : '断开分支')}
+              className="trajectory-link" aria-pressed={model.reconnect} disabled={model.branchBusy} onClick={() => void model.toggleBranch()}>
+              {model.reconnect ? <Link2 /> : <Unlink2 />}<span>{t(model.reconnect ? '接回' : '断开')}</span>
+            </Tool>}
             {canReuseMask && <Tool label={t('复用原蒙版')} disabled={busy} aria-pressed={maskId === selected.id}
               onClick={() => setMaskId(maskId === selected.id ? undefined : selected.id)}><Scan /></Tool>}
             <Tool label={t('从这里继续')} disabled={busy} className="trajectory-primary" onClick={() => void model.resume(selected, !!canReuseMask && maskId === selected.id)}>

@@ -2,6 +2,7 @@
 import { ImageEditMetadata, LocalGenItem, NAIParams } from '../types';
 import { api } from './api';
 import { createUuid } from './id';
+import { applyTrajectoryBranch, trajectoryBranchChange, type TrajectoryBranchChange } from './trajectoryBranch';
 import { relatedHistoryIds, trajectoryRow } from './labTrajectory';
 import { buildBrowserHistoryOrder, historyBrowseParams, isSystemManagedHistorySource, resolveHistoryFavoriteFilter, type HistoryBrowseOrder, type HistoryBrowseQuery } from './historyBrowse';
 export { isSystemManagedHistorySource } from './historyBrowse';
@@ -89,8 +90,9 @@ const binVersion = (item: LocalHistoryRecycleBinItem): string => item.version ||
 const uniqueHistoryIds = (ids: string[]) => [...new Set(ids.map(id => String(id || '').trim()).filter(Boolean))];
 
 export type LocalHistoryChange = {
-    type: 'add' | 'delete' | 'clear' | 'cleanup' | 'favorite' | 'link' | 'remote-takeover' | 'move' | 'restore' | 'purge' | 'migration-failed';
+    type: 'add' | 'delete' | 'clear' | 'cleanup' | 'favorite' | 'link' | 'trajectory' | 'remote-takeover' | 'move' | 'restore' | 'purge' | 'migration-failed';
     completedIds?: string[];
+    branch?: TrajectoryBranchChange;
     id?: string;
     favorite?: boolean;
     sourceChainId?: string;
@@ -981,12 +983,45 @@ class LocalHistoryService {
         if (!result.success) throw new Error('部分历史受保护或无法确认引用，已保留源记录');
     }
 
-    /**
-     * 分页查询历史记录
-     * @param page 页码（从0开始）
-     * @param pageSize 每页数量
-     * @returns 当前页的记录数组
-     */
+    async setTrajectoryDetached(id: string, detached: boolean): Promise<TrajectoryBranchChange> {
+        const change = await this.isRemoteEnabled()
+            ? (await api.post('/local-history/trajectory', { id, detached })).change as TrajectoryBranchChange
+            : await this.updateBrowserTrajectory(id, detached);
+        if (!change || change.id !== id || change.detached !== detached) throw new Error('轨迹更新失败');
+        this.emit({ type: 'trajectory', id, branch: change });
+        return change;
+    }
+
+    private async updateBrowserTrajectory(id: string, detached: boolean): Promise<TrajectoryBranchChange> {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const store = tx.objectStore(STORE_NAME);
+            let change: TrajectoryBranchChange | undefined;
+            const source = store.get(id);
+            source.onsuccess = () => {
+                const item = source.result as LocalGenItem | undefined;
+                change = item && trajectoryBranchChange(item, detached);
+                if (!change) return tx.abort();
+                const parent = store.getKey(change.parentId);
+                parent.onsuccess = () => {
+                    if (!parent.result) return tx.abort();
+                    const cursor = store.openCursor();
+                    cursor.onsuccess = () => {
+                        const row = cursor.result;
+                        if (!row || !change) return;
+                        const original = row.value as LocalGenItem;
+                        const updated = applyTrajectoryBranch(original, change);
+                        if (updated !== original) row.update(updated);
+                        row.continue();
+                    };
+                };
+            };
+            tx.oncomplete = () => resolve(change!);
+            tx.onabort = () => reject(tx.error || new Error('来源图片已不可用或连线已变化'));
+        });
+    }
+
     async getTrajectoryIds(id: string): Promise<string[]> {
         if (await this.isRemoteEnabled()) {
             const result = await api.get('/local-history?trajectoryId=' + encodeURIComponent(id), { cache: 'no-store' });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { GenerationMode, LabTrajectoryOrigins, LabWorkspaceSession, LocalGenItem } from '../../types';
 import { validTrajectoryId } from '../../services/labTrajectory';
+import { applyTrajectoryBranch } from '../../services/trajectoryBranch';
 import { TrajectoryLane } from '../../services/trajectoryLane';
 import { localHistory } from '../../services/localHistory';
 
@@ -50,6 +51,16 @@ export function useTrajectoryOrigins(setWorkspace: Dispatch<SetStateAction<LabWo
   useEffect(() => {
     if (typeof localHistory.subscribe !== 'function') return;
     return localHistory.subscribe(change => {
+      if (change.type === 'trajectory' && change.branch) {
+        for (const [mode, { lane }] of lanes.current) {
+          if (!lane.origin) continue;
+          const updated = applyTrajectoryBranch(lane.origin, change.branch);
+          if (updated === lane.origin) continue;
+          lane.origin = updated;
+          setOrigins(current => ({ ...current, [mode]: updated }));
+        }
+        return;
+      }
       if (!['delete', 'move', 'clear', 'cleanup', 'purge'].includes(change.type)) return;
       const removed = new Set(change.completedIds ?? (change.id ? [change.id] : []));
       for (const [mode, { source }] of lanes.current) {

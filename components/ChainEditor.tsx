@@ -34,6 +34,7 @@ import { TagAutocompleteTextarea } from './TagAutocompleteTextarea';
 import { dataUrlToBlob, prepareImageEdit, type PreparedImageEdit } from '../services/imageEdit';
 import { useConfirmDialog } from './ConfirmDialog';
 import { SmartImage } from './SmartImage';
+import { applyTrajectoryBranch } from '../services/trajectoryBranch';
 import { useTrajectoryOrigins } from './chain/useTrajectoryOrigins';
 import { createUuid } from '../services/id';
 import { vibeService } from '../services/vibeService';
@@ -912,6 +913,11 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             }, 120);
         };
         const unsubscribe = localHistory.subscribe(change => {
+            const branch = change.branch;
+            if (change.type === 'trajectory' && branch) {
+                setPreviewHistory(items => items.map(item => applyTrajectoryBranch(item, branch)));
+                return;
+            }
             if (
                 change.type === 'link'
                 || change.type === 'delete'
@@ -4505,6 +4511,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         scope: sourceChainId, active: labActive && isPlayground, mode: activeGenerationMode, history: previewHistory, notify,
         preview: activeEditOperation ? imageEditPreviewItem : displayedPreviewItem,
         origin: trajectory.origins[activeGenerationMode],
+        lastSaved: trajectory.saved,
+        fresh: workspaceSession.trajectoryOrigins?.[activeGenerationMode] === null,
+        onSetOrigin: item => trajectory.choose(activeGenerationMode, item),
+        hasQueued: queuedGenerations.length > 0,
         busy: modeSwitchLocked || isSwitchingMode || imageEditBaseLoading,
         onContinue: async (item, reuseMask) => {
             if (modeSwitchLocked || modeTransitionRef.current || imageEditBaseLoading) return false;

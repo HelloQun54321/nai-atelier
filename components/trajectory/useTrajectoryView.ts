@@ -1,6 +1,7 @@
 import { createContext, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { GenerationMode, LocalGenItem } from '../../types';
 import { localHistory } from '../../services/localHistory';
+import { applyTrajectoryBranch } from '../../services/trajectoryBranch';
 import { relatedHistoryIds, trajectoryRow } from '../../services/labTrajectory';
 import { layoutTrajectory, type GraphView, type TrajectoryNode } from '../../services/trajectoryGraph';
 import { t } from '../../services/i18n';
@@ -18,6 +19,10 @@ interface Options {
   history: LocalGenItem[];
   preview?: LocalGenItem | null;
   origin?: LocalGenItem;
+  lastSaved?: LocalGenItem;
+  fresh: boolean;
+  onSetOrigin: (item: LocalGenItem | null) => void;
+  hasQueued: boolean;
   busy: boolean;
   onContinue: (item: LocalGenItem, reuseMask?: boolean) => Promise<boolean>;
   notify: (message: string, type?: 'success' | 'error') => void;
@@ -31,6 +36,7 @@ export function useTrajectoryView(options: Options) {
   const [canvasOnly, setCanvasOnly] = useState(false);
   const panel = compact ? (editorOnly ? 'edit' : 'canvas') : (canvasOnly ? 'canvas' : 'split');
   const [chosen, setChosen] = useState<LocalGenItem>();
+  const [priorOrigin, setPriorOrigin] = useState<LocalGenItem>();
   const [external, setExternal] = useState<LocalGenItem[]>([]);
   const [filter, setFilter] = useState<string>();
   const [collapsed, setCollapsed] = useState(new Set<string>());
@@ -58,9 +64,23 @@ export function useTrajectoryView(options: Options) {
   }, [scope]);
   useEffect(() => {
     setChosen(undefined);
+    setPriorOrigin(undefined);
     setCompare([]);
     setFilter(undefined);
   }, [scope, mode]);
+
+  // 只跟随这个草稿实际接纳的新结果。切换模式、回看历史或迟到的任务都不抢焦点。
+  const seenSave = useRef(options.lastSaved);
+  useEffect(() => {
+    if (seenSave.current === options.lastSaved || (open && compare.length)) return;
+    seenSave.current = options.lastSaved;
+    if (!options.lastSaved || options.lastSaved.id !== origin?.id) return;
+    setPriorOrigin(undefined);
+    if (!open) return;
+    setFilter(undefined);
+    setChosen(undefined);
+    navigate(n => n + 1);
+  }, [options.lastSaved, origin, open, compare.length]);
 
   const closeView = () => {
     setOpen(false);
@@ -77,21 +97,32 @@ export function useTrajectoryView(options: Options) {
   };
 
   useEffect(() => {
-    if (!open || typeof localHistory.subscribe !== 'function') return;
+    if ((!open && !priorOrigin) || typeof localHistory.subscribe !== 'function') return;
     return localHistory.subscribe(change => {
-      if (change.type === 'add' && !change.external) return;
+      const branch = change.branch;
+      if (change.type === 'trajectory' && branch) {
+        const update = (item: LocalGenItem) => applyTrajectoryBranch(item, branch);
+        setChosen(current => current && update(current));
+        setPriorOrigin(current => current && update(current));
+        setExternal(items => items.map(update));
+        setCompare(items => items.map(update));
+        setFilter(undefined);
+        viewport.current = null;
+        navigate(n => n + 1);
+      }
       if (change.type === 'favorite' || change.type === 'migration-failed') return;
       loaded.current.clear();
       if (['delete', 'clear', 'move', 'purge', 'cleanup'].includes(change.type)) {
         const removed = new Set(change.completedIds ?? (change.id ? [change.id] : []));
         if (!removed.size || (selectedId && removed.has(selectedId))) setChosen(undefined);
+        setPriorOrigin(previous => previous && removed.size && !removed.has(previous.id) ? previous : undefined);
         setCompare([]);
         setFilter(undefined);
         setExternal([]);
       }
       refresh(n => n + 1);
     });
-  }, [open, selectedId]);
+  }, [open, selectedId, priorOrigin]);
 
   // 底部只加载最近一批图。按需取回当前轨迹中更早的版本，不扩大普通实验室的历史队列。
   useEffect(() => {
@@ -151,6 +182,35 @@ export function useTrajectoryView(options: Options) {
     setChosen(undefined);
     navigate(n => n + 1);
   };
+  const startNew = () => {
+    if (pending) return;
+    if (options.fresh && priorOrigin) {
+      options.onSetOrigin(priorOrigin);
+      setPriorOrigin(undefined);
+      follow();
+      return;
+    }
+    if (!origin) return;
+    setPriorOrigin(origin);
+    setChosen(selected);
+    options.onSetOrigin(null);
+    setCompare([]);
+    setFilter(undefined);
+  };
+  const reconnect = !!(selected?.trajectory?.detached && selected.trajectory.parentId);
+  const canToggleBranch = !!active?.parent || reconnect;
+  const toggleBranch = async () => {
+    if (!selected || !canToggleBranch || pending || options.busy || options.hasQueued) return;
+    setPending(true);
+    try {
+      await localHistory.setTrajectoryDetached(selected.id, !reconnect);
+      notify(t(reconnect ? '已接回原分支' : '已断开分支'), 'success');
+    } catch {
+      notify(t('无法更新连线，请刷新后重试'), 'error');
+    } finally {
+      setPending(false);
+    }
+  };
   const resume = async (item: LocalGenItem, reuseMask?: boolean) => {
     if (pending || options.busy) return;
     setPending(true);
@@ -183,7 +243,8 @@ export function useTrajectoryView(options: Options) {
     scope, history, open, toggle, panel, toggleEditor, mode, origin, selected, graph, active, filtered,
     viewItem, follow, resume, busy: pending || options.busy, notify, viewport, navigation,
     collapsed, setCollapsed, setFilter, compare, setCompare,
-    show,
+    show, startNew, fresh: options.fresh, canUndoStart: !!priorOrigin && options.fresh,
+    canToggleBranch, toggleBranch, reconnect, branchBusy: pending || options.busy || options.hasQueued,
   } as const;
 }
 

@@ -1,4 +1,5 @@
 import { HISTORY_ALL, ensureHistoryRecycleSchema, claimHistoryWrite } from './historyRecycleSchema';
+import { changeHistoryBranch } from './trajectoryRoutes';
 import { handleRecycleRoute, moveHistoryRows } from './historyRecycleRoutes';
 import { ARTIST_DICTIONARY_UNAVAILABLE, ensureArtistHistoryIndex, recordArtistHistory, deactivateArtistHistory, readArtistHistorySnapshots, readArtistGenerationCounts, loadArtistUsageDictionary } from './artistUsageIndex';
 import { ensureArtistChainUsage, readArtistChainCounts } from './artistChainUsage';
@@ -943,6 +944,8 @@ export async function handleHistoryRoute(ctx: RouteContext): Promise<Response | 
     }
 
     // POST 仅承载只读批量查询，绑定当前用户且最多一页，不读取或写入 R2。
+    if (path === '/api/local-history/trajectory' && method === 'POST') return await changeHistoryBranch(ctx);
+
     if (path === '/api/local-history/browse-page' && method === 'POST') {
       const body = await request.json() as { ids?: unknown };
       if (!Array.isArray(body.ids) || body.ids.length > 100 || body.ids.some(id => typeof id !== 'string' || id.length > 200)) {

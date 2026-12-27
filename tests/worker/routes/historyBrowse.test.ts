@@ -215,3 +215,54 @@ it('轨迹按实际来源跨组读取，隔离其他用户、回收站与无关�
   expect(item.trajectory).toEqual(trajectory);
   expect(item.params).not.toHaveProperty('_local_trajectory');
 });
+
+describe('创作轨迹只切换已存在的连线', () => {
+  const call = async (suffix: string, body?: unknown, role = 'admin') => {
+    const request = new Request('http://localhost/api/local-history' + suffix, body === undefined ? undefined
+      : { method: 'POST', body: JSON.stringify(body) });
+    const url = new URL(request.url);
+    return (await handleHistoryRoute({ request, url, path: url.pathname, method: request.method, db,
+      currentUser: { id: 'owner', role }, env: { LOCAL_HISTORY_ENABLED: 'true', BUCKET: bucket } } as unknown as RouteContext))!;
+  };
+  const setParams = (id: string, params: unknown) => sqlite.prepare('UPDATE local_generation_history SET params = ? WHERE id = ?')
+    .run(JSON.stringify(params), id);
+  const params = (id: string) => JSON.parse(sqlite.prepare('SELECT params FROM local_generation_history WHERE id = ?').get(id)!.params as string);
+  const related = async (id: string) => ((await (await call('?trajectoryId=' + id)).json()).ids as string[]).sort();
+
+  it('整组断开、重新连接都保留底图和下游关系，其他用户同名分组完全不动', async () => {
+    const link = { groupId: 'same-recipe', parentId: 'row-000' };
+    const edit = { operation: 'inpaint', parentHistoryId: 'row-000', strength: 0.88 };
+    setParams('row-001', { _local_trajectory: { ...link, assistant: true }, _local_edit: edit });
+    setParams('row-002', { _local_trajectory: { ...link, maskMark: 'b'.repeat(32) }, _local_edit: edit });
+    setParams('row-003', { _local_trajectory: { groupId: 'next', parentId: 'row-002' } });
+    setParams('private-other', { _local_trajectory: link });
+    expect(await related('row-000')).toEqual(['row-000', 'row-001', 'row-002', 'row-003']);
+    const detach = { id: 'row-002', detached: true, parentId: 'private-other', groupId: 'next' };
+    expect((await call('/trajectory', detach, 'guest')).status).toBe(403);
+    expect((await call('/trajectory', detach)).status).toBe(200);
+    expect((await call('/trajectory', detach)).status).toBe(409);
+    expect(await related('row-000')).toEqual(['row-000']);
+    expect(await related('row-002')).toEqual(['row-001', 'row-002', 'row-003']);
+    expect(params('row-001')).toEqual({ _local_trajectory: { ...link, assistant: true, detached: true }, _local_edit: edit });
+    expect(params('row-002')).toEqual({ _local_trajectory: { ...link, maskMark: 'b'.repeat(32), detached: true }, _local_edit: edit });
+    expect(params('private-other')).toEqual({ _local_trajectory: link });
+    expect((await call('/trajectory', { id: 'row-001', detached: false })).status).toBe(200);
+    expect(await related('row-003')).toEqual(['row-000', 'row-001', 'row-002', 'row-003']);
+    expect(bucket.get).not.toHaveBeenCalled();
+    expect(bucket.put).not.toHaveBeenCalled();
+    expect(bucket.delete).not.toHaveBeenCalled();
+  });
+  it('旧编辑图可以撤销断开，新起点不能凭底图恢复连接，拒绝其他用户和无效历史', async () => {
+    const edit = { operation: 'image-to-image', parentHistoryId: 'row-000' };
+    setParams('row-001', { _local_edit: edit });
+    setParams('row-002', { _local_edit: edit, _local_trajectory: { groupId: 'new', detached: true } });
+    expect((await call('/trajectory', { id: 'private-other', detached: true })).status).toBe(404);
+    expect((await call('/trajectory', { id: 'row-001', detached: 'true' })).status).toBe(400);
+    expect((await call('/trajectory', { id: 'row-001', detached: true })).status).toBe(200);
+    expect(await related('row-001')).toEqual(['row-001']);
+    expect((await call('/trajectory', { id: 'row-001', detached: false })).status).toBe(200);
+    expect(await related('row-000')).toEqual(['row-000', 'row-001']);
+    expect((await call('/trajectory', { id: 'row-002', detached: false })).status).toBe(409);
+    expect(params('row-002')._local_edit).toEqual(edit);
+  });
+});

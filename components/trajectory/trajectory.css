@@ -118,6 +118,26 @@
 .trajectory-node-top { display: flex; align-items: center; gap: 5px; padding-inline: 4px; }
 .trajectory-node-top b { margin-right: auto; font-variant-numeric: tabular-nums; }
 .trajectory-stage .trajectory-node-top svg, .trajectory-stage .trajectory-stack svg { width: 13px; height: 13px; }
+.trajectory-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding-inline: 5px;
+  border-radius: 6px;
+  font-size: 10px;
+  line-height: 18px;
+  color: var(--tr-muted);
+  background: var(--tr-faint);
+  max-width: 88px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.trajectory-badge[data-current="true"], .trajectory-tools .trajectory-locate[data-browsing="true"] {
+  color: var(--tr-accent);
+  background: color-mix(in srgb, var(--tr-accent) 10%, var(--tr-paper));
+}
+.trajectory-tools .trajectory-start[aria-pressed="true"]:disabled { opacity: 1; }
+.trajectory-locate { font-variant-numeric: tabular-nums; }
 .trajectory-caption {
   align-self: center;
   padding-inline: 4px;
@@ -225,13 +245,25 @@
 .trajectory-chip { margin-top: 10px; font-size: 12px; background: var(--nai-canvas); color: var(--color-indigo-500); border-color: currentColor; box-shadow: none; }
 .trajectory-strip { display: flex; min-width: 0; align-items: center; flex: none; }
 .trajectory-strip .preview-filmstrip { min-width: 0; flex: 1; }
+@container trajectory (width < 540px) {
+  .trajectory-tools .trajectory-link span, .trajectory-locate span { display: none; }
+  .trajectory-editor-toggle span { display: none; }
+  .trajectory-toolbar .trajectory-start span { max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
+}
+@container trajectory (width < 440px) {
+  .trajectory-toolbar .trajectory-percent { display: none; }
+  .trajectory-bottom .trajectory-tools button:not(.trajectory-primary) > span { display: none; }
+}
 @container trajectory (width < 380px) {
   .trajectory-toolbar { left: 6px; right: 6px; top: 6px; }
-  .trajectory-toolbar .trajectory-percent { display: none; }
-  .trajectory-editor-toggle span { display: none; }
+  .trajectory-toolbar .trajectory-start span { max-width: 56px; }
+  .trajectory-bottom .trajectory-tools { max-width: 100%; }
+  .trajectory-primary { min-width: 0; overflow: hidden; }
   .trajectory-bottom .trajectory-tools button { padding-inline: 6px; }
   .trajectory-compare-top .trajectory-tools:first-child button:not([aria-pressed="true"]) span { display: none; }
-  .trajectory-bottom .trajectory-tools button:not(.trajectory-primary) > span { display: none; }
+}
+@container trajectory (width < 340px) {
+  .trajectory-toolbar .trajectory-start span { display: none; }
 }
 @container trajectory (width < 300px) {
   .trajectory-compare-top .trajectory-tools:first-child button span { display: none; }
