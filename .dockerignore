@@ -1,0 +1,57 @@
+# Git 元数据
+.git
+
+# 依赖及构建产物
+**/node_modules
+dist
+dist-ssr
+release
+.desktop-build
+.android-build
+
+# 用户数据及生成资源
+local-data
+local-cache
+backups
+tests/.tmp
+public/tag-data
+public/tag-data.staging
+local-cache.atelier-preserved-*
+
+# 本地运行状态
+.wrangler
+.wrangler-logs
+.atelier-storage*
+atelier-storage-workspace.json
+.verify-persist
+
+# 本地部署覆盖配置
+compose.override.yaml
+compose.override.yml
+
+# 个人配置及凭据
+**/.env
+**/.env.*
+**/.dev.vars
+**/.dev.vars.*
+**/.npmrc
+**/.ssh
+**/.docker
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/id_rsa
+**/id_dsa
+**/id_ecdsa
+**/id_ed25519
+**/credentials.json
+**/secrets.json
+**/cloud-queue.json
+**/*.queue.json
+
+# 临时文件
+**/*.local
+**/*.log
+**/*.tmp
+**/*.bak

@@ -7,6 +7,13 @@ import {
   resolveCheckScope,
 } from '../../scripts/check-staged.mjs';
 import { validateCommitMessage } from '../../scripts/check-commit-msg.mjs';
+import { isSensitivePath } from '../../scripts/secret-scan.mjs';
+
+test('阻止提交 Docker 备份目录中的原图和备份元数据', () => {
+  assert.equal(isSensitivePath('backups/example/local-data/image.png'), true);
+  assert.equal(isSensitivePath('backups\\example\\backup-metadata.json'), true);
+  assert.equal(isSensitivePath('docs/backups/README.md'), false);
+});
 
 test('extractWranglerStorageKeys 提取并锁死本地 D1/R2 存储定位键', () => {
   const sample = `

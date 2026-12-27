@@ -19,10 +19,11 @@ test('源码更新验证官方远端（含大小写与后缀），允许 schema.
     ['1.2.0', '1.3.0', ['migration_foo.sql']],
     ['1.2.0', '1.3.0', ['wrangler.toml']],
     ['1.2.0', '1.3.0', ['local-data/asset']],
+    ['1.2.0', '1.3.0', ['backups/example/backup-metadata.json']],
   ]) {
     assert.throws(() => verifyUpdateTarget(...args));
   }
-  for (const file of ['local-data', 'local-cache', 'public/tag-data']) {
+  for (const file of ['local-data', 'local-cache', 'backups', 'public/tag-data']) {
     assert.throws(() => verifyUpdateTarget('1.2.0', '1.3.0', [file]));
   }
   verifyUpdateTarget('1.2.0', '1.3.0', ['components/App.tsx', 'schema.sql']);
@@ -48,7 +49,7 @@ test('真实合成 Git 从官方 main 分支更新：保留数据、按依赖变
     gitUp(['init', '-b', 'main']);
     gitUp(['config', 'user.name', 'Synthetic']);
     gitUp(['config', 'user.email', 'test@example.invalid']);
-    await writeFile(join(upstream, '.gitignore'), 'local-data/\nlocal-cache/\npublic/tag-data/\nnode_modules/\n');
+    await writeFile(join(upstream, '.gitignore'), 'local-data/\nlocal-cache/\nbackups/\npublic/tag-data/\nnode_modules/\n');
     await writeFile(join(upstream, 'package.json'), JSON.stringify({ version: '1.0.0', dependencies: { a: '1.0.0' } }, null, 2));
     await writeFile(join(upstream, 'package-lock.json'), JSON.stringify({ name: 'nai-atelier', version: '1.0.0', lockfileVersion: 3, packages: { '': { version: '1.0.0', dependencies: { a: '1.0.0' } } } }, null, 2));
     await writeFile(join(upstream, 'schema.sql'), 'CREATE TABLE t1(id TEXT);\n');
@@ -70,7 +71,7 @@ test('真实合成 Git 从官方 main 分支更新：保留数据、按依赖变
     gitRepo(['config', 'user.email', 'test@example.invalid']);
     gitRepo(['checkout', '-B', 'main', initialCommit]);
 
-    for (const path of ['local-data', 'local-cache', 'public/tag-data']) {
+    for (const path of ['local-data', 'local-cache', 'backups', 'public/tag-data']) {
       await mkdir(join(repo, path), { recursive: true });
       await writeFile(join(repo, path, 'synthetic.txt'), '保留');
     }
@@ -94,7 +95,7 @@ test('真实合成 Git 从官方 main 分支更新：保留数据、按依赖变
     assert.ok(calls1.some(args => Array.isArray(args) && args.includes('ci')));
     assert.ok(calls1.some(args => Array.isArray(args) && args.includes('build:local')));
     assert.equal(calls1.at(-1), 'close');
-    for (const path of ['local-data', 'local-cache', 'public/tag-data']) {
+    for (const path of ['local-data', 'local-cache', 'backups', 'public/tag-data']) {
       assert.equal(await readFile(join(repo, path, 'synthetic.txt'), 'utf8'), '保留');
     }
 

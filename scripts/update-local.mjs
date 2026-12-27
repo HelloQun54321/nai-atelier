@@ -13,11 +13,12 @@ const officialRemotes = new Set([
 ].map(item => item.toLowerCase()));
 
 export const isOfficialRemote = value => officialRemotes.has(String(value).trim().toLowerCase());
+const isPrivateDirectory = file => /^(?:local-data|local-cache|backups|public\/tag-data)(?:\/|$)/i.test(file);
 
 export function verifyUpdateTarget(current, target, files) {
   if (!releaseVersion(target) || compareReleaseVersions(target, current) < 0) throw new Error('目标版本无效或低于当前版本');
   if (releaseVersion(target)[0] !== releaseVersion(current)?.[0]) throw new Error('跨主要版本更新需要先完整备份，再按发行说明手动升级');
-  if (files.some(file => /(^|\/)migration[^/]*\.sql$|^wrangler\.toml$|^(?:local-data|local-cache|public\/tag-data)(?:\/|$)/i.test(file))) {
+  if (files.some(file => isPrivateDirectory(file) || /(^|\/)migration[^/]*\.sql$|^wrangler\.toml$/i.test(file))) {
     throw new Error('此更新改变数据结构或存储定位，请先完整备份并按发行说明手动升级');
   }
 }
@@ -124,7 +125,7 @@ export async function updateLocal({
   const changed = git(['diff', '--name-only', 'HEAD', targetCommit]).split(/\r?\n/).filter(Boolean);
   verifyUpdateTarget(pkg.version, target, changed);
   const tracked = git(['ls-tree', '-r', '--name-only', targetCommit]).split(/\r?\n/);
-  if (tracked.some(file => /^(?:local-data|local-cache|public\/tag-data)(?:\/|$)/i.test(file))) {
+  if (tracked.some(isPrivateDirectory)) {
     throw new Error('官方源码包含受保护目录，已停止更新');
   }
 

@@ -35,6 +35,7 @@ NAI Atelier 是執行於個人電腦或 Android 手機上的 NovelAI 本地創�
 | --- | --- | --- |
 | **Windows 安裝版**（推薦） | Windows 10/11 x64，免裝 Node.js / Git | 前往 [Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下載 `NAI-Atelier-Setup-*.exe` 安裝 |
 | **原始碼部署** | Node.js 22+（建議 24.x）、Git | 複製儲存庫並執行下方啟動命令 |
+| **Docker Compose** | Docker Engine、Docker Compose v2、Git | 從原始碼建構並啟動容器 |
 | **獨立 Android APK** | Android 8.0+（ARM64） | 安裝建構好的 APK，詳見 [Android 說明](./docs/ANDROID_STANDALONE.md) |
 
 ### Windows 安裝版與更新
@@ -50,6 +51,23 @@ npm ci
 npm run dev:local
 ```
 終端機顯示就緒後開啟 [http://localhost:3000](http://localhost:3000)。更新時關閉服務視窗並執行根目錄的 `更新 NAI Atelier.bat`（macOS / Linux 執行 `sh scripts/update-local.sh`）。
+
+### Docker Compose（從原始碼建構）
+
+適用於 NAS 或 Linux 伺服器，主機無需安裝 Node.js。首次部署和升級舊版時，請在儲存庫根目錄執行以下指令。
+
+```bash
+mkdir -p -m 700 local-data local-cache backups
+docker compose up -d --build
+```
+
+在主機開啟 [http://localhost:3000](http://localhost:3000)，其他裝置請使用 NAS 的區域網路位址，例如 `http://192.168.1.20:3000`。首次連線若需要四位數 PIN，請在 NAS 執行 `docker compose logs atelier` 查看。請勿公開含有 PIN 的記錄。
+
+**僅限可信任的區域網路。** 預設會在主機的所有網路介面開放連接埠 3000，請勿直接對外網開放。
+
+`local-data/` 存放作品和設定，`local-cache/` 存放快取和詞庫，`backups/` 存放一鍵備份。請讓容器使用者（預設 UID/GID 為 `1000:1000`）可寫入這三個目錄。若目錄屬於其他一般使用者，請在儲存庫根目錄的 `.env` 中將 `ATELIER_UID` 和 `ATELIER_GID` 設為該使用者的數字 ID 後重新建構。若變更工坊內的備份路徑，請在 `compose.override.yaml` 另行掛載對應目錄。
+
+透過 Git 更新原始碼後，執行 `docker compose up -d --build` 重新建構並更新容器。
 
 ### 多語言與手機連線
 - **五語切換**：「全局設定 → 外觀與畫廊 → 語言」支援簡中、繁中、English、日本語、한국어 即時切換；內建「創作助手」下一輪對話自動跟隨所選語言，並保留英文生圖 Tag 與資產原名。
@@ -71,6 +89,7 @@ npm run dev:local
 | --- | --- | --- |
 | **Windows 安裝版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 設定頁「重要資料備份」一鍵備份，或完全退出工坊後複製 `local-data` |
 | **原始碼部署** | `<專案根目錄>/local-data/` | 設定頁一鍵備份，或停止服務後複製 `local-data/` |
+| **Docker Compose** | 主機的 `./local-data/` | 一鍵備份預設寫入主機的 `./backups/`，重建容器後仍會保留。建議另存一份至其他磁碟。 |
 | **獨立 Android** | 手機應用私有目錄（與電腦獨立） | **解除安裝會清除私有資料**，請先於「資料與維護」設密碼匯出 `.naiatelier` 加密備份 |
 
 > ⚠️ 請勿修改 `wrangler.toml` 中的 `database_id`、`database_name` 與 `bucket_name` 定位鍵，否則程式會載入全新空資料庫。

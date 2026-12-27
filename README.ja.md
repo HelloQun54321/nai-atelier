@@ -35,6 +35,7 @@ NAI Atelier は Windows パソコンまたは Android スマートフォンで�
 | --- | --- | --- |
 | **Windows インストーラー版**（推奨） | Windows 10/11 x64（Node.js / Git 不要） | [Releases](https://github.com/HelloQun54321/nai-atelier/releases) から `NAI-Atelier-Setup-*.exe` をダウンロードして実行 |
 | **ソースコード実行** | Node.js 22+（24.x 推奨）、Git | リポジトリをクローンして下記コマンドを実行 |
+| **Docker Compose** | Docker Engine、Docker Compose v2、Git | ソースからコンテナをビルドして起動 |
 | **独立 Android APK** | Android 8.0+（ARM64） | ビルド済み APK をインストール（詳細は [Android ガイド](./docs/ANDROID_STANDALONE.md)） |
 
 ### Windows インストーラー版と更新
@@ -50,6 +51,23 @@ npm ci
 npm run dev:local
 ```
 起動完了後、[http://localhost:3000](http://localhost:3000) を開きます。更新時はサーバーを停止し、`更新 NAI Atelier.bat`（macOS / Linux は `sh scripts/update-local.sh`）を実行してください。
+
+### Docker Compose（ソースからビルド）
+
+NAS や Linux サーバー向けです。ホストに Node.js は不要です。初回の導入時も更新時も、リポジトリのルートで次のコマンドを実行します。
+
+```bash
+mkdir -p -m 700 local-data local-cache backups
+docker compose up -d --build
+```
+
+ホストでは [http://localhost:3000](http://localhost:3000) を、ほかの端末では NAS の LAN 内アドレス（例 `http://192.168.1.20:3000`）を開きます。初回接続時に 4 桁の PIN を求められたら、NAS で `docker compose logs atelier` を実行して確認してください。PIN を含むログは公開しないでください。
+
+**信頼できる LAN 内でのみご利用ください。** 既定ではホストのすべてのネットワークインターフェースでポート 3000 が開きます。インターネットには直接公開しないでください。
+
+作品と設定は `local-data/`、キャッシュとタグ辞書は `local-cache/`、バックアップは `backups/` に保存されます。コンテナユーザー（既定の UID/GID は `1000:1000`）に 3 つのディレクトリへの書き込み権限が必要です。別の一般ユーザーが所有している場合は、リポジトリ直下の `.env` で `ATELIER_UID` と `ATELIER_GID` にそのユーザーの数値 ID を設定し、再ビルドしてください。アプリでバックアップ先を変更した場合は、`compose.override.yaml` で変更先もマウントしてください。
+
+更新時は Git でソースを更新し、`docker compose up -d --build` を実行します。
 
 ### 多言語対応とスマートフォン連携
 - **5言語切り替え**：「外観とギャラリー → 言語」から簡体字・繁体字・英語・日本語・韓国語へ即座に切り替え可能。内蔵「創作アシスタント」も選択言語で応答しつつ、英語の生成 Tag や資産名は原文を保ちます。
@@ -71,6 +89,7 @@ npm run dev:local
 | --- | --- | --- |
 | **Windows インストーラー版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 設定画面の「重要データのバックアップ」、またはトレイから終了後に `local-data` を丸ごとコピー |
 | **ソースコード実行** | `<プロジェクトルート>/local-data/` | 設定画面の一括バックアップ、またはサーバー停止後に `local-data/` をコピー |
+| **Docker Compose** | ホストの `./local-data/` | 一括バックアップは既定でホストの `./backups/` に保存され、コンテナの再作成後も残ります。別のドライブにもコピーを保管してください。 |
 | **独立 Android** | アプリ専用領域（PC とは独立） | **アンインストールすると専用データが消去されます**。事前に設定画面からパスワード付き `.naiatelier` バックアップを書き出してください |
 
 > ⚠️ `wrangler.toml` 内の `database_id`・`database_name`・`bucket_name` はローカル DB の識別キーです。変更すると空の新しい DB が読み込まれるため書き換えないでください。

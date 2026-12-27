@@ -31,7 +31,7 @@ const PLACEHOLDER = /^(?:<|\$|your[-_ ]|replace[-_ ]|example[-_ ]|test[-_ ]|dumm
 
 export const isSensitivePath = file => {
   const normalized = file.replaceAll('\\', '/');
-  if (/^local-data\//i.test(normalized)) return true;
+  if (/^(?:local-data|backups)\//i.test(normalized)) return true;
   const base = path.posix.basename(normalized).toLowerCase();
   if (['.env.example', '.env.sample', '.dev.vars.example', '.dev.vars.sample'].includes(base)) return false;
   return /^\.env(?:\.|$)/i.test(base)

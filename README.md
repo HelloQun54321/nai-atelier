@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [![Version](https://img.shields.io/badge/version-1.290.13-6366f1?style=flat-square)](./CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-1.290.14-6366f1?style=flat-square)](./CHANGELOG.md)
   [![NovelAI](https://img.shields.io/badge/NovelAI-V4%20%7C%20V4.5%20%7C%20V5-8b5cf6?style=flat-square)](https://novelai.net/)
   [![Local First](https://img.shields.io/badge/data-local--first-10b981?style=flat-square)](#-本地数据主权与备份)
   [![Mobile](https://img.shields.io/badge/mobile-LAN%20optimized-0ea5e9?style=flat-square)](#-手机局域网创作体验)
@@ -96,6 +96,7 @@ NAI Atelier 是运行在个人电脑或 Android 手机上的 NovelAI 本地创�
 | :--- | :--- | :--- | :--- |
 | **EXE 安装版** | 日常桌面使用（推荐） | Windows 10/11 x64（免装 Node.js / Git） | 前往 [GitHub Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下载 `NAI-Atelier-Setup-*.exe` 安装 |
 | **源码本地部署** | 开发者 / 深度定制 | Node.js 22+（推荐 24.x）与 Git | 克隆仓库后执行下方启动命令 |
+| **Docker Compose** | NAS / Linux 服务器（从源码构建） | Docker Engine、Docker Compose v2 与 Git | 在源码仓库根目录构建并启动容器 |
 | **Android 独立 APK** | 手机离线独立管理资产 | Android 8.0+（ARM64） | 安装构建好的 APK，详见 [Android 独立版说明](./docs/ANDROID_STANDALONE.md) |
 
 ### 方式一：Windows EXE 安装版（推荐）
@@ -115,10 +116,26 @@ npm run dev:local
 
 依赖安装完成后会自动在 Windows 桌面创建 `NAI Atelier` 启动快捷方式；终端提示就绪后，浏览器打开 [http://localhost:3000](http://localhost:3000) 即可使用。
 
+### 方式三：Docker Compose（从源码构建）
+
+适用于 NAS 或 Linux 服务器，宿主机无需安装 Node.js。在仓库根目录执行以下命令。初次部署和旧版升级都需要这三个目录。
+
+```bash
+mkdir -p -m 700 local-data local-cache backups
+docker compose up -d --build
+```
+
+在宿主机打开 [http://localhost:3000](http://localhost:3000)，其他设备用 NAS 的局域网地址，如 `http://192.168.1.20:3000`。首次连接需要四位 PIN 时，在 NAS 上运行 `docker compose logs atelier` 查看。请勿公开含 PIN 的日志。
+
+**仅限可信局域网。** 默认端口映射会监听宿主机的所有网络接口，请勿将 3000 端口直接暴露到公网。
+
+`local-data/` 存放作品和设置，`local-cache/` 存放缓存和词库，`backups/` 存放一键备份。三个目录都需要容器用户可写（默认 UID/GID 为 `1000:1000`）。若目录属于其他普通用户，在仓库根目录的 `.env` 中将 `ATELIER_UID` 和 `ATELIER_GID` 设为该用户的数字 ID 后重新构建。若更改工坊内的备份路径，请在 `compose.override.yaml` 中另行挂载对应目录。
+
 ### 更新工坊
 
 - **EXE 安装版**：在「全局设置 → 数据与维护 → 应用更新」检查并下载 GitHub Release 新版，点击「重启并安装」即可原位覆盖升级。
 - **源码本地部署**：关闭正在运行的服务窗口，Windows 双击根目录的 `更新 NAI Atelier.bat`（macOS / Linux 执行 `sh scripts/update-local.sh`），自动从官方 `main` 分支拉取最新源码并重新构建启动。
+- **Docker Compose**：通过 Git 更新源码后，执行 `docker compose up -d --build` 重新构建并更新容器。
 - **Android 独立版**：使用同一签名且构建号更高的新版 APK 直接覆盖安装，手机内资料原样保留。
 
 ### 🎨 生成第一张图（5 步上手）
@@ -311,6 +328,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **EXE 安装版** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 在「全局设置 → 数据与维护 → 重要数据备份」一键完整备份；或托盘「退出工坊」后完整复制 `local-data` |
 | **源码本地部署** | `<项目根目录>/local-data/` | 使用设置页一键完整备份；或停止服务后完整复制 `local-data/` |
+| **Docker Compose** | 宿主机的 `./local-data/` | 一键备份默认写入宿主机的 `./backups/`，重建容器后保留。建议另存一份到其他磁盘。 |
 | **独立 Android** | 手机应用私有目录（与电脑独立） | **卸载 APK 会清除私有数据**，换机或卸载前务必在「数据与维护」设密码导出 `.naiatelier` 加密备份 |
 
 在 Windows 端的「存储位置」设置中，还可一键将工坊数据目录或缓存资源目录迁移至其他硬盘，并自定义图片与文件的默认导出文件夹。

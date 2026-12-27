@@ -1,0 +1,91 @@
+name: Docker Compose
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    name: 备份与容器重建
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 准备独立的测试数据
+        run: |
+          mkdir -m 700 local-data local-cache backups
+          echo "ATELIER_UID=$(id -u)" >> "$GITHUB_ENV"
+          echo "ATELIER_GID=$(id -g)" >> "$GITHUB_ENV"
+          echo "$GITHUB_SHA" > local-data/backup-probe.txt
+          echo "$GITHUB_SHA" > local-cache/cache-probe.txt
+          git check-ignore -q backups/example/backup-metadata.json
+
+      - name: 构建并启动工坊
+        run: |
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 240
+          test "$(docker compose exec -T atelier id -u)" = "$(id -u)"
+          test "$(id -u)" != 0
+          docker compose ps -q atelier > "$RUNNER_TEMP/original-container"
+
+      - name: 调用一键备份并比对宿主机上的文件
+        run: |
+          docker compose exec -T atelier node --input-type=module - <<'JS'
+          import assert from 'node:assert/strict';
+          import { setTimeout as wait } from 'node:timers/promises';
+          const api = async (path, options) => {
+            const response = await fetch('http://127.0.0.1:3000/api/local-maintenance/backup/' + path, {
+              ...options, signal: AbortSignal.timeout(5000),
+            });
+            assert.ok(response.ok, '备份请求失败 ' + response.status);
+            return response.json();
+          };
+          const { backup } = await api('start', { method: 'POST', body: JSON.stringify({ label: 'ci' }) });
+          let status = await api('status');
+          for (let i = 0; status.running && i < 120; i++) {
+            await wait(500);
+            status = await api('status');
+          }
+          assert.equal(status.phase, 'completed', status.error || '备份未完成');
+          assert.equal(status.lastBackup.name, backup.name);
+          JS
+          cmp local-data/backup-probe.txt backups/*-ci/local-data/backup-probe.txt
+          test -s backups/*-ci/backup-metadata.json
+
+      - name: 重新构建镜像并强制替换容器
+        run: |
+          docker compose up -d --build --force-recreate --wait --wait-timeout 240
+          test "$(docker compose ps -q atelier)" != "$(cat "$RUNNER_TEMP/original-container")"
+          # 单独查看无挂载的镜像，防止把数据、缓存或备份打进镜像。
+          docker run --rm --network none nai-atelier:local sh -ec '
+            test ! -e /app/local-data/backup-probe.txt
+            test ! -e /app/local-cache/cache-probe.txt
+            test ! -e /app/backups
+          '
+
+      - name: 核对新容器中的备份列表和文件内容
+        run: |
+          docker compose exec -T atelier node --input-type=module - "$GITHUB_SHA" <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const response = await fetch('http://127.0.0.1:3000/api/local-maintenance/backup/status', {
+            signal: AbortSignal.timeout(5000),
+          });
+          assert.ok(response.ok);
+          const { backups } = await response.json();
+          const backup = backups.find(item => item.label === 'ci');
+          assert.ok(backup?.hasLocalData);
+          for (const path of ['local-data/backup-probe.txt', 'local-cache/cache-probe.txt', join(backup.path, 'local-data/backup-probe.txt')]) {
+            assert.equal((await readFile(path, 'utf8')).trim(), process.argv[2]);
+          }
+          JS
+
+      - name: 停止测试服务
+        if: always()
+        run: docker compose down

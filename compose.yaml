@@ -1,0 +1,65 @@
+name: nai-atelier
+
+services:
+  atelier:
+    image: nai-atelier:local
+    pull_policy: never
+
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        ATELIER_UID: "${ATELIER_UID:-1000}"
+        ATELIER_GID: "${ATELIER_GID:-1000}"
+
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+
+    ports:
+      - "3000:3000"
+
+    volumes:
+      - type: bind
+        source: ./local-data
+        target: /app/local-data
+        bind:
+          create_host_path: false
+
+      - type: bind
+        source: ./local-cache
+        target: /app/local-cache
+        bind:
+          create_host_path: false
+
+      # 与源码版默认备份路径一致，单独持久化，清缓存不影响备份。
+      - type: bind
+        source: ./backups
+        target: /NaiPromptManager-Backups
+        bind:
+          create_host_path: false
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/api/local-maintenance/status',
+          {signal: AbortSignal.timeout(5000)})
+          .then(async r => {
+          const s = await r.json();
+          if (!r.ok || !s.gatewayReady || !s.workerReady)
+          process.exit(1);
+          })
+          .catch(() => process.exit(1))
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

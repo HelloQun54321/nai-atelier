@@ -35,6 +35,7 @@ Style chains, characters, prompt snippets, persistent Vibe encodings, collection
 | --- | --- | --- |
 | **Windows Installer** (Recommended) | Windows 10/11 x64 (no Node.js or Git needed) | Download `NAI-Atelier-Setup-*.exe` from [Releases](https://github.com/HelloQun54321/nai-atelier/releases) |
 | **Source Deployment** | Node.js 22+ (24.x recommended), Git | Clone the repository and run the commands below |
+| **Docker Compose** | Docker Engine, Docker Compose v2, Git | Build and start the container from source |
 | **Standalone Android APK** | Android 8.0+ (ARM64) | Install the APK; see the [Android guide (Chinese)](./docs/ANDROID_STANDALONE.md) |
 
 ### Windows Installer & Updates
@@ -50,6 +51,23 @@ npm ci
 npm run dev:local
 ```
 Once ready, open [http://localhost:3000](http://localhost:3000). To update a source checkout, stop the server and run `更新 NAI Atelier.bat` on Windows (or `sh scripts/update-local.sh` on macOS/Linux).
+
+### Docker Compose (Build from Source)
+
+On a NAS or Linux server, run these commands from the repository root for both new deployments and upgrades. The host does not need Node.js.
+
+```bash
+mkdir -p -m 700 local-data local-cache backups
+docker compose up -d --build
+```
+
+Open [http://localhost:3000](http://localhost:3000) on the host. On other devices, use the NAS address on your LAN, such as `http://192.168.1.20:3000`. If prompted for a four-digit PIN, run `docker compose logs atelier` on the NAS. Keep logs containing the PIN private.
+
+**Use a trusted LAN only.** The default mapping publishes port 3000 on all host interfaces. Keep it off the public internet.
+
+The container user (default UID/GID `1000:1000`) needs write access to `local-data/` for your work and settings, `local-cache/` for caches and tag dictionaries, and `backups/` for backups. If another non-root user owns these directories, set `ATELIER_UID` and `ATELIER_GID` to their numeric IDs in the repository’s `.env` and rebuild. If you change the backup path in Atelier, mount that path in `compose.override.yaml` too.
+
+To update, sync the source code with Git and run `docker compose up -d --build`.
 
 ### Multi-Language & Mobile Access
 - **Five UI Languages**: Switch instantly between Simplified Chinese, Traditional Chinese, English, Japanese, and Korean under **Appearance & Gallery → Language**. The built-in Creative Assistant replies in your chosen language while keeping English generation tags and asset names intact.
@@ -71,6 +89,7 @@ Once ready, open [http://localhost:3000](http://localhost:3000). To update a sou
 | --- | --- | --- |
 | **Windows Installer** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | One-click backup in **Data & Maintenance**, or quit from tray and copy `local-data` |
 | **Source Deployment** | `<repo-root>/local-data/` | One-click backup in settings, or stop the server and copy `local-data/` |
+| **Docker Compose** | `./local-data/` on the host | One-click backups default to `./backups/` on the host and survive container recreation. Keep an extra copy on another drive. |
 | **Standalone Android** | Private app storage (separate from PC) | **Uninstalling deletes private app data** — export a password-encrypted `.naiatelier` backup first |
 
 > ⚠️ Never modify `database_id`, `database_name`, or `bucket_name` in `wrangler.toml`; they locate your existing local SQLite/R2 storage.

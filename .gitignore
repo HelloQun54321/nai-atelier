@@ -74,6 +74,9 @@ docs/plans/
 # local-cache/ 为可再生成缓存（缩略图/模型），可清理但删除只影响速度。
 local-data/
 local-cache/
+/backups/
+/compose.override.yaml
+/compose.override.yml
 .atelier-storage*.json
 .atelier-storage-switch.lock/
 atelier-storage-workspace.json

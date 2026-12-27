@@ -35,6 +35,7 @@ NAI Atelier는 개인 PC(Windows) 또는 Android 스마트폰에서 실행되는
 | --- | --- | --- |
 | **Windows 설치판** (권장) | Windows 10/11 x64 (Node.js / Git 불필요) | [Releases](https://github.com/HelloQun54321/nai-atelier/releases)에서 `NAI-Atelier-Setup-*.exe` 다운로드 후 설치 |
 | **소스 직접 실행** | Node.js 22+ (24.x 권장), Git | 저장소 클론 후 아래 명령 실행 |
+| **Docker Compose** | Docker Engine, Docker Compose v2, Git | 소스에서 컨테이너 빌드 및 실행 |
 | **독립 Android APK** | Android 8.0+ (ARM64) | 빌드된 APK 설치 ([Android 안내 문서](./docs/ANDROID_STANDALONE.md) 참고) |
 
 ### Windows 설치판 및 업데이트
@@ -50,6 +51,23 @@ npm ci
 npm run dev:local
 ```
 준비가 완료되면 브라우저에서 [http://localhost:3000](http://localhost:3000)을 엽니다. 업데이트할 때는 서버를 종료한 뒤 `更新 NAI Atelier.bat`(macOS / Linux는 `sh scripts/update-local.sh`)를 실행하세요.
+
+### Docker Compose (소스에서 빌드)
+
+NAS나 Linux 서버에 적합하며 호스트에 Node.js를 설치할 필요가 없습니다. 처음 설치하거나 이전 버전에서 업데이트할 때 저장소 루트에서 다음 명령을 실행하세요.
+
+```bash
+mkdir -p -m 700 local-data local-cache backups
+docker compose up -d --build
+```
+
+호스트에서는 [http://localhost:3000](http://localhost:3000)을 열고, 다른 기기에서는 NAS의 LAN 주소(예시 `http://192.168.1.20:3000`)로 접속하세요. 처음 연결할 때 4자리 PIN이 필요하면 NAS에서 `docker compose logs atelier`를 실행해 확인하세요. PIN이 포함된 로그는 공개하지 마세요.
+
+**신뢰할 수 있는 LAN에서만 사용하세요.** 기본 설정은 호스트의 모든 네트워크 인터페이스에서 3000번 포트를 엽니다. 인터넷에 직접 노출하지 마세요.
+
+작품과 설정은 `local-data/`, 캐시와 태그 사전은 `local-cache/`, 백업은 `backups/`에 저장됩니다. 컨테이너 사용자(기본 UID/GID `1000:1000`)에게 세 디렉터리의 쓰기 권한이 필요합니다. 다른 일반 사용자가 소유한 경우 저장소 루트의 `.env`에서 `ATELIER_UID`와 `ATELIER_GID`를 해당 사용자의 숫자 ID로 설정하고 다시 빌드하세요. 앱에서 백업 경로를 바꾸면 `compose.override.yaml`에 해당 경로도 마운트하세요.
+
+업데이트하려면 Git으로 소스를 갱신한 뒤 `docker compose up -d --build`를 실행하세요.
 
 ### 다국어 및 모바일 LAN 연동
 - **5개 국어 지원**: **외관 및 갤러리 → 언어**에서 간체·번체 중국어, 영어, 일본어, 한국어로 즉시 전환됩니다. 내장 창작 도우미도 선택한 언어로 대화하며 영어 생성 Tag와 자산 원본 이름은 그대로 보존합니다.
@@ -71,6 +89,7 @@ npm run dev:local
 | --- | --- | --- |
 | **Windows 설치판** | `%LOCALAPPDATA%\NAI Atelier\workspace\local-data` | 설정의 **중요 데이터 백업** 실행, 또는 트레이에서 공방 종료 후 `local-data` 전체 복사 |
 | **소스 직접 실행** | `<프로젝트 루트>/local-data/` | 설정에서 원클릭 백업, 또는 서버 중지 후 `local-data/` 복사 |
+| **Docker Compose** | 호스트의 `./local-data/` | 원클릭 백업은 기본적으로 호스트의 `./backups/`에 저장되어 컨테이너를 다시 만들어도 유지됩니다. 다른 디스크에도 사본을 보관하세요. |
 | **독립 Android** | 앱 전용 비공개 저장소 (PC와 별도) | **앱 삭제 시 내부 데이터가 모두 지워집니다** — 삭제·기기 변경 전 비밀번호가 설정된 `.naiatelier` 암호화 백업을 내보내세요 |
 
 > ⚠️ `wrangler.toml`의 `database_id`, `database_name`, `bucket_name`은 기존 로컬 데이터베이스를 찾는 식별자이므로 절대 수정하지 마세요.
