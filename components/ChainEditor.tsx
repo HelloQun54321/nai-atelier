@@ -26,6 +26,7 @@ import { extractEmbeddedRefImages, extractMetadata, parseNovelAIMetadata, IMPORT
 import { applyForceFreeResolution, OPUS_FREE_PIXEL_LIMIT } from '../services/aspectRatio';
 import { ChainEditorParams } from './ChainEditorParams';
 import { ChainEditorPreview } from './ChainEditorPreview';
+import type { PreviewFilmstripItem } from './PreviewFilmstrip';
 import { ImagePreviewActions } from './ImagePreviewActions';
 import { HistoryLinkChainDialog } from './HistoryLinkChainDialog';
 import { MobileLabDock } from './MobileLabDock';
@@ -642,10 +643,6 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         && !(coverSourceHistoryIdRef.current && previewHistory.some(item => item.id === coverSourceHistoryIdRef.current)),
     );
     const totalPreviewCount = previewHistory.length + (hasStandaloneCover ? 1 : 0);
-    // 移动端浮动圆圈：编辑模式显示最近一次编辑结果（底图已移入左侧「底图与导入」），文生图沿用最近生成结果
-    const mobileFloatingPreviewImage = activeEditOperation
-        ? imageEditPreviewImage
-        : (displayedPreviewImage || chain.previewImage);
     const imageEditPreviewHistoryIndex = imageEditPreviewImage ? previewHistory.findIndex(item => item.imageUrl === imageEditPreviewImage) : -1;
     // 顶栏反推入口只在文生图与图生图常驻：打开空面板让用户上传图片，不自动拿底图或结果去反推。
     const openReverseTagPanel = () => {
@@ -786,7 +783,6 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 setPreviewMode('cover');
                 setGeneratedImage(null);
             }
-            if (lightboxImg) setLightboxImg(chain.previewImage);
             return;
         }
         const nextImage = previewHistory[nextIndex].imageUrl;
@@ -798,9 +794,6 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             setPreviewMode('history');
             setGeneratedImage(nextImage);
         }
-        if (lightboxImg) {
-            setLightboxImg(nextImage);
-        }
     };
 
     const activePreviewIndex = activeEditOperation
@@ -808,10 +801,11 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             ? imageEditPreviewHistoryIndex
             : (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? previewHistory.length : selectedPreviewIndex))
         : (previewMode === 'cover' && hasStandaloneCover ? previewHistory.length : selectedPreviewIndex);
-    const showPreviousHistory = () => showHistoryAt(activePreviewIndex - 1);
-    const showNextHistory = () => showHistoryAt(activePreviewIndex + 1);
+    const activeHistoryId = activeEditOperation
+        ? imageEditPreviewItem?.id ?? (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? CHAIN_COVER_VIRTUAL_ID : null)
+        : displayedPreviewItem?.id ?? (previewMode === 'cover' && hasStandaloneCover ? CHAIN_COVER_VIRTUAL_ID : null);
     const previewFilmstripItems = useMemo(() => {
-        const items = previewHistory.map(item => ({
+        const items: PreviewFilmstripItem[] = previewHistory.map(item => ({
             id: item.id,
             imageUrl: item.imageUrl,
             width: item.params?.width,
@@ -829,6 +823,27 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         }
         return items;
     }, [previewHistory, hasStandaloneCover, chain.previewImage, params.width, params.height, chain.updatedAt, chain.createdAt]);
+
+    // 过程预览、未保存成图和恢复的编辑结果也能点开。翻看旧图时保留原结果，不用历史图覆盖它。
+    const extraPreviewImage = activeHistoryId ? null : (activeEditOperation ? imageEditPreviewImage : displayedPreviewImage);
+    const lightboxItems = useMemo(() => extraPreviewImage ? [{
+        id: EDIT_PREVIEW_VIRTUAL_ID, imageUrl: extraPreviewImage, label: '当前预览图',
+    }, ...previewFilmstripItems] : previewFilmstripItems, [extraPreviewImage, previewFilmstripItems]);
+    const openHistoryAt = (index: number) => {
+        const item = lightboxItems[index];
+        if (!item) return;
+        if (!extraPreviewImage) showHistoryAt(index);
+        setLightboxImg(item.imageUrl);
+    };
+    const stepPreview = (delta: number) => {
+        if (!lightboxImg) return showHistoryAt(activePreviewIndex + delta);
+        const count = lightboxItems.length;
+        if (count < 2) return;
+        const current = lightboxItems.findIndex(item => item.imageUrl === lightboxImg);
+        openHistoryAt(current < 0 ? 0 : (current + delta + count) % count);
+    };
+    const showPreviousHistory = () => stepPreview(-1);
+    const showNextHistory = () => stepPreview(1);
 
     const handleRemoveCurrentHistory = async (targetItem = selectedPreviewItem) => {
         if (!targetItem) return;
@@ -1160,8 +1175,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     const lightboxCloseBtnRef = useRef<HTMLButtonElement | null>(null);
     const lightboxOpenerRef = useRef<HTMLElement | null>(null);
     const lightboxSessionOpenRef = useRef(false);
-    const lightboxHistoryCountRef = useRef(totalPreviewCount);
-    lightboxHistoryCountRef.current = totalPreviewCount;
+    const lightboxHistoryCountRef = useRef(lightboxItems.length);
+    lightboxHistoryCountRef.current = lightboxItems.length;
     const lightboxNavRef = useRef({ showPreviousHistory, showNextHistory });
     lightboxNavRef.current = { showPreviousHistory, showNextHistory };
     const closeLightboxRef = useRef(() => setLightboxImg(null));
@@ -4564,6 +4579,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         onTrajectoryOpened?.();
     }, [labActive, isPlayground, trajectoryEntry, onTrajectoryOpened, trajectoryView.show]);
     const showTrajectory = isPlayground && trajectoryView.open;
+    // 轨迹画布已有支持选组、对比的历史条，只有窄屏编辑区把历史条移到底栏。
+    const showDockHistory = trajectoryView.compact && (!showTrajectory || trajectoryView.panel === 'edit');
     trajectoryOpenRef.current = showTrajectory;
     return (
         <TrajectoryContext.Provider value={showTrajectory ? trajectoryView : null}>
@@ -4867,8 +4884,8 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                     onPreviousHistory={showPreviousHistory}
                     onNextHistory={showNextHistory}
                     historyItems={previewFilmstripItems}
-                    activeHistoryId={selectedPreviewItem?.id || displayedPreviewItem?.id || (previewMode === 'cover' && hasStandaloneCover ? CHAIN_COVER_VIRTUAL_ID : null)}
-                    onSelectHistoryIndex={showHistoryAt}
+                    activeHistoryId={activeHistoryId}
+                    onSelectHistoryIndex={showDockHistory ? undefined : showHistoryAt}
                     canManageHistoryGroup={Boolean(selectedPreviewItem)}
                     onRemoveCurrentHistory={handleRemoveCurrentHistory}
                     onClearHistoryGroup={handleClearHistoryGroup}
@@ -4914,11 +4931,11 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 getDownloadFilename={getDownloadFilename}
                 canNavigateHistory={totalPreviewCount > 1 && (!isPlayground || isExtraPlaygroundDraft || Boolean(imageEditPreviewImage))}
                 historyLabel={imageEditPreviewHistoryLabel}
-                onPreviousHistory={() => showHistoryAt(activePreviewIndex - 1)}
-                onNextHistory={() => showHistoryAt(activePreviewIndex + 1)}
+                onPreviousHistory={showPreviousHistory}
+                onNextHistory={showNextHistory}
                 historyItems={previewFilmstripItems}
-                activeHistoryId={imageEditPreviewItem?.id || (hasStandaloneCover && imageEditPreviewImage === chain.previewImage ? CHAIN_COVER_VIRTUAL_ID : null)}
-                onSelectHistoryIndex={showHistoryAt}
+                activeHistoryId={activeHistoryId}
+                onSelectHistoryIndex={showDockHistory ? undefined : showHistoryAt}
                 canManageHistoryGroup={Boolean(imageEditPreviewItem)}
                 onRemoveCurrentHistory={() => { void handleRemoveCurrentHistory(imageEditPreviewItem); }}
                 onClearHistoryGroup={handleClearHistoryGroup}
@@ -5073,10 +5090,10 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 subscription={novelaiStatus}
                 runtime={naiRuntimeConfig}
                 keyboardOffset={keyboardOffset}
-                previewImage={showTrajectory && trajectoryView.panel === 'canvas'
-                    ? trajectoryView.selected?.imageUrl ?? mobileFloatingPreviewImage : mobileFloatingPreviewImage}
+                historyItems={showDockHistory ? lightboxItems : undefined}
+                activeHistoryId={extraPreviewImage ? EDIT_PREVIEW_VIRTUAL_ID : activeHistoryId}
+                onOpenHistory={openHistoryAt}
                 errorMsg={errorMsg}
-                onOpenLightbox={setLightboxImg}
                 generation={{
                     ...generationCountControl,
                     generationProgress,
@@ -5114,7 +5131,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                         onBack={() => setLightboxImg(null)}
                         backButtonRef={lightboxCloseBtnRef}
                     />
-                    {totalPreviewCount > 1 && (
+                    {lightboxItems.length > 1 && (
                         <button data-card-action="true" data-image-preview-navigation
                             className="appearance-media hover-reveal-touch absolute left-4 md:left-8 top-1/2 -translate-y-1/2 z-10 h-12 w-12 md:h-14 md:w-14 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
                             onClick={(e) => {
@@ -5129,7 +5146,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                             </svg>
                         </button>
                     )}
-                    {totalPreviewCount > 1 && (
+                    {lightboxItems.length > 1 && (
                         <button data-card-action="true" data-image-preview-navigation
                             className="appearance-media hover-reveal-touch absolute right-4 md:right-8 top-1/2 -translate-y-1/2 z-10 h-12 w-12 md:h-14 md:w-14 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors"
                             onClick={(e) => {

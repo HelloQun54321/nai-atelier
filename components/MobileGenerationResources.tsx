@@ -1,6 +1,6 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronUp, Gem, LoaderCircle } from 'lucide-react';
+import { ChevronUp, Gem, KeyRound, LoaderCircle } from 'lucide-react';
 import type { useAnlasBudget } from '../services/anlasBudget';
 import { formatSubscriptionExpiryDate, isActiveOpusSubscription, subscriptionExpiryStatus, usageRemainingPercent, usageRingPercent, type useNovelaiUsage } from '../services/naiUsage';
 import { useNaiChannelMode } from '../services/naiChannel';
@@ -106,8 +106,13 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
       window.history.back();
     } else navigate();
   };
-  // 按次渠道没有点数与额度可看，手机底部只保留生成相关操作。
-  if (isPerUseChannel) return null;
+  // 按次没有额度详情。底栏只标明计费方式，密钥选择仍在生成选项中。
+  if (isPerUseChannel) return variant === 'dock' ? (
+    <span className="inline-flex h-11 min-w-0 items-center justify-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-1 text-sm font-semibold text-gray-600 dark:border-gray-700 dark:bg-gray-900/80 dark:text-gray-300">
+      <KeyRound aria-hidden="true" className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
+      <span className="truncate">{t('按次')}</span>
+    </span>
+  ) : null;
   const AccountIcon = budget.loading || loading ? LoaderCircle : Gem;
   const sheet = <ImagePreviewPortal>
     <MobileBottomSheet open={open} allowWide={variant === 'dock'} title={t("账户资源")} onClose={() => setOpen(false)} footer={<button type="button" onClick={openSettings} className="mobile-touch w-full rounded-xl bg-indigo-700 dark:bg-gradient-to-r dark:from-indigo-600/90 dark:to-violet-700/90 dark:hover:from-indigo-500 dark:hover:to-violet-600 px-4 text-sm font-semibold text-white">{t("账户设置")}</button>}>
@@ -137,8 +142,8 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
   if (variant === 'dock') {
     return <>
       <button type="button" aria-label={t("查看账户资源：{0}", [summary])} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
-        className={`appearance-group mobile-touch inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-1.5 dark:border-gray-700 dark:bg-gray-900/80 ${footerTone}`}>
-        <span className="flex w-9 flex-col items-center gap-0.5" aria-hidden="true">
+        className={`appearance-group mobile-touch inline-flex h-11 items-center justify-center gap-1 rounded-xl border border-gray-200 bg-gray-50 px-1 dark:border-gray-700 dark:bg-gray-900/80 ${footerTone}`}>
+        <span className="flex w-9 min-w-0 flex-col items-center gap-0.5" aria-hidden="true">
           <AccountIcon className={`h-3 w-3 text-indigo-600 dark:text-indigo-300 ${budget.loading || loading ? 'animate-spin' : ''}`} />
           {gatewayManaged ? (
             <span className="text-tiny font-bold leading-none tabular-nums text-indigo-600 dark:text-indigo-300">{footerBalance}</span>
@@ -148,7 +153,7 @@ export const MobileGenerationResources: React.FC<MobileGenerationResourcesProps>
             <span className="text-tiny leading-none tabular-nums text-gray-500 dark:text-gray-400">{footerBalance}</span>
           </>}
         </span>
-        <span className={`relative flex h-8 w-8 items-center justify-center ${footerTone}`} aria-hidden="true">
+        <span className={`relative flex h-8 w-8 shrink-0 items-center justify-center ${footerTone}`} aria-hidden="true">
           <svg viewBox="0 0 24 24" className="absolute inset-0 h-full w-full -rotate-90">
             <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" className="text-gray-200 dark:text-gray-700" />
             <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"

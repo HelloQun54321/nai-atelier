@@ -119,6 +119,8 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
     const strip = useMemo(() => trajectoryItems?.map(item => ({
         id: item.id, imageUrl: item.imageUrl, width: item.params.width, height: item.params.height,
     })) ?? historyItems, [trajectoryItems, historyItems]);
+    const showSingle = trajectory?.compact && trajectory.panel === 'canvas';
+    const showStrip = strip && strip.length >= (showSingle ? 1 : 2) && onSelectHistoryIndex;
     const select = (index: number) => {
         if (trajectory && trajectoryItems) {
             const item = trajectoryItems[index];
@@ -220,13 +222,14 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                     />
                 </PressRevealSurface>}
 
-                {strip && strip.length >= 2 && onSelectHistoryIndex && (
+                {showStrip && (
                     <div className={trajectory ? 'trajectory-strip' : 'contents'}>
                         {group && <button type="button" className="trajectory-chip" aria-label={t('显示最近生成')} onClick={() => trajectory?.setFilter(undefined)}>
                             V{group.version}<X />
                         </button>}
                         <PreviewFilmstrip
                             items={strip}
+                            showSingle={showSingle}
                             activeId={trajectory ? trajectory.selected?.id : activeHistoryId}
                             onSelect={select}
                         />
@@ -234,7 +237,7 @@ export const ChainEditorPreview: React.FC<ChainEditorPreviewProps> = ({
                 )}
 
                 {/* 窄屏四种模式都由 MobileLabDock 提供生成操作，轨迹只复用上方的历史条。 */}
-                <div className={`${strip && strip.length >= 2 && onSelectHistoryIndex ? 'mt-2.5' : 'mt-4'} hidden flex-none flex-col items-center lg:flex`}>
+                <div className={`${showStrip ? 'mt-2.5' : 'mt-4'} hidden flex-none flex-col items-center lg:flex`}>
                     <div className="flex w-full items-stretch justify-center gap-2">
                     {generationCountControl ? <GenerationCountControl {...generationCountControl} generationProgress={generationProgress} showQueueStatus={showQueueStatus} onGenerate={handleGenerate} costLabel={generationCostLabel} unavailableLabel={unavailableLabel} busy={isGenerating} disabled={isGenerating || generationDisabled} /> : <>
                     <button onClick={handleGenerate} disabled={isGenerating || generationDisabled || (showQueueStatus && isCloudQueueTaskActive(queueStatus))} className={`generation-action-button generation-action-button--workbench flex min-h-11 w-full max-w-xs items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold ${isGenerating && (!isCloudQueueTaskActive(queueStatus) || queueStatus?.phase === 'generating' || Boolean(queueStatus?.proxy)) ? 'generation-action-button--loading' : 'disabled:opacity-50'}`}>

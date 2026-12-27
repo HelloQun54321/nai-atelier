@@ -1968,7 +1968,7 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
     background: var(--nai-accent, var(--color-indigo-500));
   }
 
-  /* 实验室底栏已含额度＋生成＋小图，贴 safe-area 即可。 */
+  /* 实验室的历史条与生成栏一起避让底部安全区。 */
   .mobile-generation-actions,
   .mobile-lab-dock {
     --mobile-generation-bottom: env(safe-area-inset-bottom);

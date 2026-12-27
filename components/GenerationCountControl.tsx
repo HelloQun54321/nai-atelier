@@ -13,6 +13,17 @@ import type { GenerationPlacement, GenerationQueueSnapshot } from '../services/g
 import type { GenerationJobStage, GenerationJobState } from '../services/generationJob';
 import { DEFAULT_GENERATION_INTERVAL_SECONDS, DEFAULT_GENERATION_INTERVAL_JITTER_PERCENT, MAX_GENERATION_INTERVAL_SECONDS, validateGenerationInterval, validateGenerationIntervalJitter } from '../worker/generationTasks.mjs';
 
+// 三栏底栏的主按钮还要容纳密钥备注。只缩短显示文案，读屏与标题保留完整原因。
+const compactDockLabel = (label: string) => {
+  switch (label) {
+    case '请先涂画重绘区域': return t('请先涂抹区域');
+    case '请先处理底图尺寸': return t('请先调整尺寸');
+    case '请先应用画布扩展': return t('请先应用扩展');
+    case '应用画布扩展中…': return t('扩展中…');
+    default: return t(label);
+  }
+};
+
 export interface GenerationKeyOption {
   id: string;
   name: string;
@@ -98,6 +109,7 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
     || total - completed > 1 || Boolean(series && series.total - series.current > 1)
   );
   const dock = layout === 'dock';
+  const dockCount = continuousGenerationEnabled ? count : 1;
   const hasKeySelector = Boolean(onSelectKeyId && keyOptions && keyOptions.length >= 2);
   const selectedKeyOption = selectedKeyId && keyOptions ? keyOptions.find(item => item.id === selectedKeyId) : undefined;
   // 底栏始终保留选项入口：费用全文与暂停／进度都在面板里，不挤主按钮；有多把 Key 时同样常驻入口。
@@ -154,7 +166,7 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
     paused,
     unavailableLabel: primaryUnavailable ? primaryUnavailableLabel : undefined,
   });
-  const primaryLabel = primaryStatus.label;
+  const primaryLabel = dock && primaryUnavailable ? compactDockLabel(primaryStatus.label) : primaryStatus.label;
   const primaryIcon = !dock ? (
     primaryStatus.icon === 'spin' ? <LoaderCircle aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />
       : primaryStatus.icon === 'pause' ? <Pause aria-hidden="true" className="h-4 w-4 shrink-0" />
@@ -170,7 +182,7 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
   const pauseLabel = t(queueState?.pausing ? "暂停中…" : paused ? "继续生成" : "暂停生成");
   const pauseTitle = t(queueState?.pausing ? "当前图片保存后暂停" : paused ? "继续生成" : "暂停生成");
   const primaryTitle = [
-    primaryLabel,
+    dock && primaryUnavailable ? t(primaryStatus.label) : primaryLabel,
     !primaryUnavailable && !occupied && costLabel ? costLabel : null,
     selectedKeyOption ? t("使用密钥：{0}", [selectedKeyOption.name]) : null,
   ].filter(Boolean).join(' · ');
@@ -282,7 +294,7 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
     </div>}
   </>;
   const hasRightWing = !dock && (hasMenuContent || showQueueStatus);
-  return <div className={'generation-count-control relative inline-flex w-full max-w-full min-w-0 items-stretch gap-2 ' + (dock ? '' : 'lg:w-80 ') + (showProgress && (showCloudQueue || hasMenuContent) && !dock ? 'lg:max-w-[calc(100%-14rem)]' : (showProgress || showCloudQueue || hasMenuContent) && !dock ? 'lg:max-w-[calc(100%-8rem)]' : '')}>
+  return <div className={dock ? 'generation-count-control contents' : 'generation-count-control relative inline-flex w-full max-w-full min-w-0 items-stretch gap-2 lg:w-80 ' + (showProgress && (showCloudQueue || hasMenuContent) ? 'lg:max-w-[calc(100%-14rem)]' : showProgress || showCloudQueue || hasMenuContent ? 'lg:max-w-[calc(100%-8rem)]' : '')}>
     {showProgress && !dock && <ToolbarButton onClick={onTogglePause || onStop} disabled={pauseDisabled}
       aria-label={pauseLabel} title={pauseTitle}
       className="appearance-reading-surface mobile-touch !h-auto min-h-10 !gap-1.5 !px-3 !text-xs tabular-nums rounded-full lg:rounded-xl lg:absolute lg:inset-y-0 lg:right-full lg:mr-2.5">
@@ -294,11 +306,11 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
       onClick={() => { if (!primaryBlocked) { close(); onGenerate?.(); } }}
       onKeyDown={event => { if (hasMenuContent && event.altKey && event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}
       className={'mobile-touch relative z-[1] flex min-w-0 flex-1 items-stretch rounded-full outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 lg:rounded-xl ' + (dock ? '!h-11 ' : '') + (executing ? 'generation-action-button--loading !bg-none !bg-transparent !shadow-none !filter-none' : '')}>
-      <span className={'relative flex min-w-0 flex-1 items-center justify-center ' + (selectedKeyOption ? (dock ? 'h-11 flex-col overflow-hidden px-3 py-0.5' : 'min-h-[3.25rem] flex-col gap-0.5 px-4 py-1.5 ') : (dock ? 'h-11 flex-nowrap gap-x-1.5 overflow-hidden px-3 text-sm' : 'flex-wrap gap-x-1.5 gap-y-0.5 px-4 py-2 ')) + (showCloudQueue && !dock ? 'max-lg:!px-2 ' : '') + (primaryBlocked && !occupied ? 'opacity-50' : '')}>
+      <span className={'relative flex min-w-0 flex-1 items-center justify-center ' + (selectedKeyOption ? (dock ? 'h-11 flex-col overflow-hidden px-2 py-0.5 ' : 'min-h-[3.25rem] flex-col gap-0.5 px-4 py-1.5 ') : (dock ? 'h-11 flex-nowrap gap-x-1.5 overflow-hidden px-2 text-sm ' : 'flex-wrap gap-x-1.5 gap-y-0.5 px-4 py-2 ')) + (showCloudQueue && !dock ? 'max-lg:!px-2 ' : '') + (primaryBlocked && !occupied ? 'opacity-50' : '')}>
         {selectedKeyOption ? <>
           <span className={'flex max-w-full items-center justify-center gap-x-1.5 leading-tight ' + (dock ? 'flex-nowrap text-[13px]' : 'flex-wrap gap-y-0.5')}>
             {primaryIcon}
-            <span>{primaryLabel}</span>
+            <span className={dock ? 'truncate' : undefined}>{primaryLabel}</span>
             {liveElapsedLabel && <span className="whitespace-nowrap text-xs font-medium tabular-nums opacity-90">{liveElapsedLabel}</span>}
             {showPrimaryCount && <span className="whitespace-nowrap text-xs font-medium opacity-80">{t("{0} 张", [count])}</span>}
             {showPrimaryCost && costLabel && <span className="generation-action-button__cost whitespace-nowrap">{costLabel}</span>}
@@ -309,7 +321,7 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
           </span>
         </> : <>
           {primaryIcon}
-          <span>{primaryLabel}</span>
+          <span className={dock ? 'text-balance leading-tight' : undefined}>{primaryLabel}</span>
           {liveElapsedLabel && <span className="whitespace-nowrap text-xs font-medium tabular-nums opacity-90">{liveElapsedLabel}</span>}
           {showPrimaryCount && <span className="whitespace-nowrap text-xs font-medium opacity-80">{t("{0} 张", [count])}</span>}
           {showPrimaryCost && costLabel && <span className="generation-action-button__cost whitespace-nowrap">{costLabel}</span>}
@@ -319,13 +331,16 @@ export const GenerationCountControl: React.FC<GenerationCountControlProps> = ({ 
     </div>
     {dock && hasMenuContent && <ToolbarButton
       aria-label={t("生成选项")}
+      aria-description={t("{0} 张", [dockCount])}
       title={selectedKeyOption ? t("生成选项 · 使用密钥：{0}", [selectedKeyOption.name]) : t("生成选项")}
       aria-haspopup="dialog"
       aria-expanded={open}
-      className="appearance-reading-surface mobile-touch !h-11 !w-11 !px-0 justify-center rounded-full shrink-0"
+      className="appearance-reading-surface mobile-touch !h-11 !gap-1 !px-1 tabular-nums"
       onClick={() => setOpen(value => !value)}
     >
-      <ChevronDown aria-hidden="true" className={'h-4 w-4 transition-transform ' + (open ? ' rotate-180' : '')} />
+      {dockCount < 1000 && <Images aria-hidden="true" />}
+      <span className="truncate" title={t("{0} 张", [dockCount])}>×{dockCount}</span>
+      <ChevronDown aria-hidden="true" className={'!h-3.5 !w-3.5 transition-transform ' + (open ? ' rotate-180' : '')} />
     </ToolbarButton>}
     {hasRightWing && <div className="generation-count-control__right-wing flex shrink-0 items-stretch gap-2 lg:absolute lg:inset-y-0 lg:left-full lg:ml-2.5">
       {hasMenuContent && <ToolbarButton

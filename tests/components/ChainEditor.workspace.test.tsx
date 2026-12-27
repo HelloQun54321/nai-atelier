@@ -1154,12 +1154,20 @@ it('保持打开的实验室继续接收运行时更新，按钮费用不冻结�
   expect(state.startJob).not.toHaveBeenCalled();
 });
 
-it('四模式共用手机底栏资源入口，切 Key 时继续使用当前工作台状态，不触发生成', async () => {
+const usePhoneViewport = () => {
   vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('matchMedia', (media: string) => ({
+    matches: media === '(width < 64rem)', media, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+};
+
+it('四模式共用手机底栏资源入口，切 Key 时继续使用当前工作台状态，不触发生成', async () => {
+  usePhoneViewport();
   setup();
   for (const label of ['文生图', '图生图', '局部重绘', '扩图']) {
     if (label !== '文生图') await switchTo(label);
     const dock = document.querySelector('.mobile-lab-dock') as HTMLElement;
+    expect(within(dock).queryByRole('listbox', { name: '最近生成历史' })).toBeNull();
     const resources = within(dock).getByRole('button', { name: /查看账户资源：未配置 Key/ });
     expect(resources.closest('.mobile-lab-dock')).toBe(dock);
     act(() => { sessionStorage.setItem('nai_api_key', 'mobile-workspace-fixture'); window.dispatchEvent(new CustomEvent('nai-api-key-changed', { detail: 'mobile-workspace-fixture' })); });
@@ -1169,35 +1177,61 @@ it('四模式共用手机底栏资源入口，切 Key 时继续使用当前工�
   expect(state.startJob).not.toHaveBeenCalled();
 });
 
-it('底栏小图展开预览后可进大图，关闭大图后底栏仍在', async () => {
-  vi.stubGlobal('innerWidth', 390);
+it('手机底栏的独立封面只有一张也能直接进大图，关闭后仍可回看', async () => {
+  usePhoneViewport();
   const { container } = setup({ ...chain, previewImage: '/synthetic/preview.png' });
   const dock = container.querySelector<HTMLElement>('.mobile-lab-dock')!;
-  const thumb = within(dock).getByRole('button', { name: '展开预览' });
+  const thumb = within(dock).getByRole('option');
   fireEvent.click(thumb);
-  const expanded = await screen.findByRole('button', { name: '查看当前预览图' });
-  expect(dock.contains(expanded)).toBe(true);
-  const generate = within(dock).getByRole('button', { name: generatePrimaryName });
-  expect(generate.closest('.mobile-lab-dock')).toBe(dock);
-  expect(within(dock).getByRole('button', { name: /^查看账户资源/ })).toBeTruthy();
-  fireEvent.click(expanded);
   const lightbox = await screen.findByRole('dialog', { name: '图片预览' });
+  expect(within(lightbox).getByRole('img').getAttribute('src')).toContain('/synthetic/preview.png');
   const imageStage = within(lightbox).getByLabelText('图片平移与缩放');
   longPress(within(lightbox).getByRole('img')); expect(imageStage.getAttribute('data-press-revealed')).toBe('true');
   expect(screen.queryByRole('button', { name: /^查看账户资源/ })).toBeNull();
   fireEvent.click(imageStage);
   expect(await screen.findByRole('button', { name: /^查看账户资源/ })).toBeTruthy();
+  const history = screen.getByRole('listbox', { name: '最近生成历史' });
+  expect(within(history).getByRole('option', { selected: true })).toBeTruthy();
   expect(state.startJob).not.toHaveBeenCalled();
 });
 
-it('提示词软键盘避让抬高整条实验室底栏，收起后贴回 safe-area', () => {
+it('手机四模式从历史条点开指定旧图，翻页后高亮跟随且不载入旧词、底图或生成起点', async () => {
+  usePhoneViewport();
+  state.history.mockResolvedValue([savedItem('newer', { createdAt: 20 }), savedItem('older', { createdAt: 10, prompt: 'old prompt' })]);
+  setup({ ...chain, id: 'playground' });
+  for (const label of ['文生图', '图生图', '局部重绘', '扩图']) {
+    if (label !== '文生图') await switchTo(label);
+    const prompt = label === '文生图' ? textPrompt() : screen.getByLabelText('编辑提示词') as HTMLInputElement;
+    const draft = prompt.value;
+    const before = loadLabWorkspaceSession('playground', fallback()).trajectoryOrigins;
+    const strip = await screen.findByRole('listbox', { name: '最近生成历史' });
+    fireEvent.click(within(strip).getAllByRole('option')[1]);
+    const lightbox = await screen.findByRole('dialog', { name: '图片预览' });
+    expect(within(lightbox).getByRole('img').getAttribute('src')).toContain('older.png');
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(within(lightbox).getByRole('img').getAttribute('src')).toContain('newer.png');
+    fireEvent.click(within(lightbox).getByLabelText('图片平移与缩放'));
+    const returned = await screen.findByRole('listbox', { name: '最近生成历史' });
+    expect(within(returned).getByRole('option', { selected: true })).toBe(within(returned).getAllByRole('option')[0]);
+    expect(prompt.value).toBe(draft);
+    if (label !== '文生图') expect(screen.getByLabelText('编辑底图').textContent).toBe('');
+    expect(loadLabWorkspaceSession('playground', fallback()).trajectoryOrigins).toEqual(before);
+  }
+  expect(state.startJob).not.toHaveBeenCalled();
+});
+
+it('提示词软键盘弹起时只保留生成操作，收起后恢复历史条并贴回安全区', async () => {
+  usePhoneViewport();
   // 与 TagAutocomplete 同源：真实 EventTarget，避免多 listener 只保留最后一个。
   const viewport = Object.assign(new EventTarget(), { height: 600, offsetTop: 0 }) as EventTarget & { height: number; offsetTop: number };
   vi.stubGlobal('visualViewport', viewport);
   Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
-  const { container } = setup();
+  state.history.mockResolvedValue([savedItem('only')]);
+  const { container } = setup({ ...chain, id: 'playground' });
+  await screen.findByRole('listbox', { name: '最近生成历史' });
   act(() => { textPrompt().focus(); });
   const dock = () => container.querySelector<HTMLElement>('.mobile-lab-dock')!;
+  expect(within(dock()).queryByRole('listbox', { name: '最近生成历史' })).toBeNull();
   expect(within(dock()).getByRole('button', { name: /^查看账户资源/ })).toBeTruthy();
   expect(dock().style.getPropertyValue('--mobile-generation-bottom')).toBe('calc(200px + env(safe-area-inset-bottom))');
   act(() => {
@@ -1205,6 +1239,7 @@ it('提示词软键盘避让抬高整条实验室底栏，收起后贴回 safe-a
     viewport.dispatchEvent(new Event('resize'));
   });
   expect(dock().style.getPropertyValue('--mobile-generation-bottom')).toBe('');
+  expect(within(dock()).getByRole('option')).toBeTruthy();
 });
 
 describe('蓝色导入明确指定文生图', () => {
@@ -2799,6 +2834,7 @@ describe('后台任务只提交一次并只观察后端状态', () => {
   }, 20000);
 
   it('保存失败的终态只展示后端未保存成图，不误报落库成功', async () => {
+    usePhoneViewport();
     prepare();
     const unsaved = 'data:image/png;base64,VU5TQVZFRA==';
     scriptJobs([
@@ -2816,6 +2852,15 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     expect(state.addHistory).not.toHaveBeenCalled();
     await waitFor(() => expect(getGenerationSeriesSession(chain.id)).toBeNull());
     expect(screen.getByLabelText('文生图结果').textContent).toBe(unsaved);
+    fireEvent.click(mobileActions().getByRole('option', { name: '当前预览图' }));
+    const lightbox = await screen.findByRole('dialog', { name: '图片预览' });
+    expect(within(lightbox).getByRole('img').getAttribute('src')).toBe(unsaved);
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(within(lightbox).getByRole('img').getAttribute('src')).toContain('cover.png');
+    fireEvent.click(within(lightbox).getByLabelText('图片平移与缩放'));
+    expect(await screen.findByRole('option', { name: '当前预览图' })).toBeTruthy();
+    expect(screen.getByLabelText('文生图结果').textContent).toBe(unsaved);
+    expect(state.startJob).toHaveBeenCalledOnce();
   }, 12000);
 
   it.each(['same-preview', 'partial-history'])('保存失败 %s 保留当前未保存产物和失败标记', async variant => {

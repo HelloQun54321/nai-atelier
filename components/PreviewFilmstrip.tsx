@@ -6,6 +6,7 @@ import './previewFilmstrip.css';
 export interface PreviewFilmstripItem {
   id: string;
   imageUrl: string;
+  label?: string;
   width?: number;
   height?: number;
   createdAt?: number;
@@ -15,6 +16,8 @@ interface PreviewFilmstripProps {
   items: PreviewFilmstripItem[];
   activeId?: string | null;
   onSelect: (index: number) => void;
+  /** 手机编辑区没有常驻大图，单张也要保留入口。 */
+  showSingle?: boolean;
 }
 
 const clampThumbRatio = (width?: number, height?: number): number => {
@@ -27,11 +30,13 @@ export const PreviewFilmstrip: React.FC<PreviewFilmstripProps> = ({
   items,
   activeId,
   onSelect,
+  showSingle = false,
 }) => {
   useLanguage();
   const trackRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const hasAlignedRef = useRef(false);
+  const visible = items.length >= (showSingle ? 1 : 2);
 
   const centerActiveItem = useCallback((smooth: boolean) => {
     const track = trackRef.current;
@@ -51,26 +56,26 @@ export const PreviewFilmstrip: React.FC<PreviewFilmstripProps> = ({
   }, [activeId]);
 
   useLayoutEffect(() => {
-    if (items.length < 2 || !activeId) {
+    if (!visible || !activeId) {
       hasAlignedRef.current = false;
       return;
     }
     const smooth = hasAlignedRef.current;
     hasAlignedRef.current = true;
     centerActiveItem(smooth);
-  }, [activeId, items.length, centerActiveItem]);
+  }, [activeId, items.length, centerActiveItem, visible]);
 
   useEffect(() => {
     const track = trackRef.current;
-    if (!track || typeof ResizeObserver === 'undefined' || items.length < 2) return;
+    if (!track || typeof ResizeObserver === 'undefined' || !visible) return;
     const observer = new ResizeObserver(() => {
       centerActiveItem(false);
     });
     observer.observe(track);
     return () => observer.disconnect();
-  }, [centerActiveItem, items.length]);
+  }, [centerActiveItem, visible]);
 
-  if (items.length < 2) return null;
+  if (!visible) return null;
 
   const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
     const track = trackRef.current;
@@ -105,7 +110,7 @@ export const PreviewFilmstrip: React.FC<PreviewFilmstripProps> = ({
               type="button"
               role="option"
               aria-selected={isActive}
-              aria-label={t('历史生成 {0} / {1}', [index + 1, items.length])}
+              aria-label={item.label ? t(item.label) : t('历史生成 {0} / {1}', [index + 1, items.length])}
               data-active={isActive}
               style={{ '--thumb-ratio': String(ratio) } as React.CSSProperties}
               onClick={() => onSelect(index)}

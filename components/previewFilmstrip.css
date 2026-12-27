@@ -37,6 +37,16 @@
   display: none;
 }
 
+/* 手机编辑区没有常驻大图。少量缩略图整体居中，溢出时从第一张开始横滑。 */
+.mobile-lab-dock .preview-filmstrip {
+  margin-top: 0;
+}
+
+.mobile-lab-dock .preview-filmstrip-track {
+  padding-inline: 20px;
+  justify-content: safe center;
+}
+
 .preview-filmstrip-item {
   --thumb-ratio: 0.72;
   --thumb-h: 46px;

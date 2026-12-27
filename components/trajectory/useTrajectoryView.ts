@@ -258,7 +258,7 @@ export function useTrajectoryView(options: Options) {
     navigate(n => n + 1);
   }, []);
   return {
-    scope, history, open, toggle, panel, toggleEditor, mode, origin, selected, graph, active, filtered,
+    scope, history, open, toggle, compact, panel, toggleEditor, mode, origin, selected, graph, active, filtered,
     viewItem, follow, resume, busy: pending || options.busy, notify, viewport, navigation,
     collapsed, setCollapsed, setFilter, compare, setCompare,
     show, startNew, fresh: options.fresh, canUndoStart: !!priorOrigin && options.fresh,

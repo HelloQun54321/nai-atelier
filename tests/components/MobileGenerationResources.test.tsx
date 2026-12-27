@@ -49,6 +49,16 @@ describe('手机实验室账户资源', () => {
     render(<MobileGenerationResources {...props()} />);
     expect(screen.queryByRole('button')).toBeNull();
   });
+  it('底栏按工作台选择显示按次标记，换回额度渠道才提供账户详情', () => {
+    const view = render(<MobileGenerationResources {...props()} variant="dock" perUseChannel />);
+    expect(screen.getByText('按次')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(fixture.list).not.toHaveBeenCalled();
+    fixture.channel = 'per-use';
+    view.rerender(<MobileGenerationResources {...props()} variant="dock" perUseChannel={false} />);
+    expect(screen.queryByText('按次')).toBeNull();
+    expect(screen.getByRole('button', { name: /^查看账户资源/ })).toBeTruthy();
+  });
   it.each(['正常', '旧值', '耗尽'])('成员摘要%s时五语完整翻译，数字保持原值', state => {
     fixture.subscription!.info!.source = 'gateway';
     if (state === '旧值') fixture.subscription!.error = '网关余额查询失败';

@@ -341,11 +341,10 @@ it('多把密钥时在生成选项内提供「使用密钥」并在主按钮底�
   expect(triggerLocked.textContent).toBe('');
   expect(triggerLocked.getAttribute('title')).toBe('生成选项 · 使用密钥：副号');
 
-  // 手机底栏同样在主按钮内双行展示密钥名，右侧保持紧凑图标钮。
+  // 手机底栏主按钮仍保留指定的密钥名。
   view.rerender(<GenerationCountControl {...props} layout="dock" keyOptions={options} selectedKeyId="k2" autoKeyLabel="自动（Key 池）" onSelectKeyId={onSelectKeyId} />);
   const dockPrimary = screen.getByRole('button', { name: /生成.*使用密钥：副号/ });
   expect(dockPrimary.textContent).toContain('副号');
-  expect(screen.getByRole('button', { name: '生成选项' }).textContent).toBe('');
 });
 
 it('关闭连续生成时保留真实忙碌、暂停与系列管理，但不把空队伍当成正在生成', () => {
@@ -492,6 +491,32 @@ it('画布未就绪主按钮不发送，菜单仍可查看；空闲恢复生成�
   view.rerender(<GenerationCountControl {...props} onGenerate={generate} queueState={{ ...state, busy: false, total: 0, completed: 0 }} />);
   expect(screen.queryByRole('button', { name: '暂停生成' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /生成.*3 张.*90 Anlas/ })); expect(generate).toHaveBeenCalledOnce();
+});
+
+it('底栏缺少蒙版时保留完整读屏原因，点击短提示不提交任务', () => {
+  const generate = vi.fn(), queue = vi.fn();
+  render(<GenerationCountControl {...props} layout="dock" disabled queueDisabled unavailableLabel="请先涂画重绘区域" onGenerate={generate} onQueue={queue} />);
+  const button = screen.getByRole('button', { name: '请先涂画重绘区域' });
+  expect(button.textContent).toBe('请先涂抹区域');
+  expect(button.getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(button);
+  expect(generate).not.toHaveBeenCalled();
+  expect(queue).not.toHaveBeenCalled();
+});
+
+it('底栏生成选项显示本次实际张数，关闭连生退回单张，点选项不生图', () => {
+  const generate = vi.fn();
+  const view = render(<GenerationCountControl {...props} layout="dock" onGenerate={generate} />);
+  const options = () => screen.getByRole('button', { name: '生成选项' });
+  expect(options().textContent).toBe('×3');
+  view.rerender(<GenerationCountControl {...props} layout="dock" count={12} onGenerate={generate} />);
+  expect(options().textContent).toBe('×12');
+  view.rerender(<GenerationCountControl {...props} layout="dock" count={12} onGenerate={generate} continuousGenerationEnabled={false} />);
+  expect(options().textContent).toBe('×1');
+  fireEvent.click(options());
+  const sheet = within(screen.getByRole('dialog', { name: '生成选项' }));
+  expect(sheet.queryByLabelText('生成张数')).toBeNull();
+  expect(generate).not.toHaveBeenCalled();
 });
 
 it('底栏主按钮只留短文案，费用与活动暂停收进生成选项', () => {

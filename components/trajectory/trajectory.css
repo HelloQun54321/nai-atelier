@@ -18,7 +18,7 @@
   .chain-editor-workspace[data-trajectory] .chain-editor-preview > div:first-child {
     padding: 8px 8px 4px;
   }
-  /* 画布不滚动，底栏直接参与布局。展开小图和底部安全区都按实际高度避让。 */
+  /* 画布不滚动，历史条留在画布下方，生成栏按实际高度和安全区参与布局。 */
   .chain-editor-workspace[data-trajectory="canvas"] .mobile-lab-dock {
     position: relative;
     bottom: auto;
