@@ -7,13 +7,13 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  [![Version](https://img.shields.io/badge/version-1.291.1-6366f1?style=flat-square)](./CHANGELOG.md)
+  [![Version](https://img.shields.io/badge/version-1.291.2-6366f1?style=flat-square)](./CHANGELOG.md)
   [![NovelAI](https://img.shields.io/badge/NovelAI-V4%20%7C%20V4.5%20%7C%20V5-8b5cf6?style=flat-square)](https://novelai.net/)
   [![Local First](https://img.shields.io/badge/data-local--first-10b981?style=flat-square)](#-本地数据主权与备份)
   [![Mobile](https://img.shields.io/badge/mobile-LAN%20optimized-0ea5e9?style=flat-square)](#-手机局域网创作体验)
   [![License](https://img.shields.io/badge/license-AGPL--3.0-f59e0b?style=flat-square)](./LICENSE)
 
-  **[源码版快速上手](#-快速上手)** · [项目定位](#-项目定位) · [界面预览](#-界面预览) · [语言](#-界面与助手语言) · [手机创作](#-手机局域网创作体验) · [核心工作流](#-核心创作工作流) · [资源资料库](#-tag-与资源资料库) · [费用与隐私](#-费用密钥与安全守卫) · [数据主权](#-本地数据主权与备份) · [生态互通](#-生态互通与扩展st-chatu8-联动) · [技术架构](#-技术架构) · [更新日志](./CHANGELOG.md)
+  **[源码版快速上手](#-快速上手)** · [自行构建安装包](#自行构建安装包) · [项目定位](#-项目定位) · [界面预览](#-界面预览) · [语言](#-界面与助手语言) · [手机创作](#-手机局域网创作体验) · [核心工作流](#-核心创作工作流) · [资源资料库](#-tag-与资源资料库) · [费用与隐私](#-费用密钥与安全守卫) · [数据主权](#-本地数据主权与备份) · [生态互通](#-生态互通与扩展st-chatu8-联动) · [技术架构](#-技术架构) · [更新日志](./CHANGELOG.md)
 
   > 基于 [kirafishy/NaiPromptManager](https://github.com/kirafishy/NaiPromptManager) 二次开发并独立维护，专注本地单人创作体验。
 </div>
@@ -111,16 +111,210 @@ npm run dev:local
 
 源码版默认将作品和设置保存在项目目录下的 `local-data/`，与安装版的数据目录分开。切换版本前请先备份。
 
-### 其他使用方式
+### 自行构建安装包
 
-| 使用方式 | 环境要求 | 说明 |
-| :--- | :--- | :--- |
-| **Windows EXE 安装版（旧版）** | Windows 10/11 x64，免装 Node.js 和 Git | [历史版本](https://github.com/HelloQun54321/nai-atelier/releases) · [安装、更新与卸载](./docs/WINDOWS_DESKTOP.md) |
-| **macOS 桌面版（测试中）** | Apple Silicon（M 系列） | [桌面版构建与验证](./docs/MACOS_DESKTOP.md) |
-| **Docker Compose** | Docker Engine、Docker Compose v2 和 Git | 在 NAS 或 Linux 服务器上从源码构建，见下方命令 |
-| **Android 独立 APK** | Android 8.0+（ARM64） | [Android 独立版说明](./docs/ANDROID_STANDALONE.md) |
+展开你需要的一项，把第一段指令复制给能操作本机终端的 AI Agent，或按下方命令手动构建。桌面版只针对本机系统和 Node.js 架构打包。
 
-### Docker Compose（从源码构建）
+<details>
+<summary><strong>Windows 安装版（EXE）</strong></summary>
+
+在 Windows 10/11 x64 上构建，生成可选择安装目录的 EXE 和同名 `.sha256` 校验文件。
+
+**交给 AI Agent**
+
+```text
+请只构建 NAI Atelier 的 Windows x64 EXE 安装包。
+https://github.com/HelloQun54321/nai-atelier.git
+确认本机是 Windows x64，准备 Git、Node.js 24 和 npm。
+将这个仓库的 main 分支克隆到新的独立目录，阅读 README.md 和 docs/WINDOWS_DESKTOP.md。
+仅在本次终端会话中设置 NAI_NO_DESKTOP_SHORTCUT=1。
+在仓库根目录依次运行 npm ci 和 npm run build:desktop。
+对照同名 .sha256 校验 release/ 中的安装包，告诉我 EXE 的绝对路径。
+遇到错误先排查环境和依赖，不改源码或版本号。
+只在本机构建。保留现有数据，不提交代码，不安装、上传或发布应用。
+```
+
+**手动构建**
+
+准备 Git、Node.js 24 和 npm，在新建的空目录中打开 PowerShell。
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:desktop
+```
+
+**输出位置** `release/NAI-Atelier-Setup-<版本>-x64.exe`
+
+[Windows 桌面版说明](./docs/WINDOWS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>Windows 免安装版（完整目录）</strong></summary>
+
+在 Windows 10/11 x64 上构建。请保留整个 `win-unpacked` 目录，运行其中的 `NAI Atelier.exe`。单独复制 EXE 无法启动。
+
+**交给 AI Agent**
+
+```text
+请只构建 NAI Atelier 的 Windows x64 免安装目录，跳过安装程序。
+https://github.com/HelloQun54321/nai-atelier.git
+确认本机是 Windows x64，准备 Git、Node.js 24 和 npm。
+将这个仓库的 main 分支克隆到新的独立目录，阅读 README.md 和 docs/WINDOWS_DESKTOP.md。
+仅在本次终端会话中设置 NAI_NO_DESKTOP_SHORTCUT=1。
+在仓库根目录依次运行 npm ci 和 npm run build:desktop:dir。
+检查 release/win-unpacked/ 中的 NAI Atelier.exe 和 resources/，告诉我完整目录的绝对路径。
+遇到错误先排查环境和依赖，不改源码或版本号。
+只在本机构建。保留现有数据，不提交代码，不安装、上传或发布应用。
+```
+
+**手动构建**
+
+准备 Git、Node.js 24 和 npm，在新建的空目录中打开 PowerShell。
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:desktop:dir
+```
+
+**输出位置** `release/win-unpacked/`
+
+[Windows 桌面版说明](./docs/WINDOWS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>macOS 安装包（DMG 和 ZIP）</strong></summary>
+
+在 Mac 上构建，同一次构建会生成 DMG 和 ZIP，两者包含相同的应用，任选一种安装即可。
+
+macOS 版仍在测试中，已验证 Apple Silicon，尚未验证 Intel Mac。应用采用临时签名，未经 Apple 公证。
+
+**交给 AI Agent**
+
+```text
+请只构建适合这台 Mac 的 NAI Atelier 安装包，脚本会同时生成 DMG 和 ZIP。
+https://github.com/HelloQun54321/nai-atelier.git
+确认本机是 Mac，准备 Git、npm 和与芯片匹配的 Node.js 24（arm64 或 x64）。
+将这个仓库的 main 分支克隆到新的独立目录，阅读 README.md 和 docs/MACOS_DESKTOP.md。
+在仓库根目录依次运行 npm ci 和 npm run build:desktop。
+对照各自的 .sha256 校验 release/ 中的 DMG 和 ZIP，告诉我两个文件的绝对路径。
+遇到错误先排查环境和依赖，不改源码或版本号。
+只在本机构建。保留现有数据，不提交代码，不安装、上传或发布应用。
+```
+
+**手动构建**
+
+准备 Git、npm 和与芯片匹配的 Node.js 24，在新建的空目录中打开终端。
+
+```bash
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+npm ci
+npm run build:desktop
+```
+
+**输出位置** `release/NAI-Atelier-<版本>-mac-<架构>.dmg` 和同名 `.zip`
+
+[macOS 桌面版说明](./docs/MACOS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>macOS 应用程序（APP）</strong></summary>
+
+在 Mac 上直接生成 `NAI Atelier.app`，跳过 DMG 和 ZIP。可以将整个应用拖到「应用程序」。
+
+macOS 版仍在测试中，已验证 Apple Silicon，尚未验证 Intel Mac。应用采用临时签名，未经 Apple 公证。
+
+**交给 AI Agent**
+
+```text
+请只构建适合这台 Mac 的 NAI Atelier.app，跳过 DMG 和 ZIP。
+https://github.com/HelloQun54321/nai-atelier.git
+确认本机是 Mac，准备 Git、npm 和与芯片匹配的 Node.js 24（arm64 或 x64）。
+将这个仓库的 main 分支克隆到新的独立目录，阅读 README.md 和 docs/MACOS_DESKTOP.md。
+在仓库根目录依次运行 npm ci 和 npm run build:desktop:dir。
+检查 release/ 下 NAI Atelier.app 的签名和可执行文件架构，告诉我应用的绝对路径。
+遇到错误先排查环境和依赖，不改源码或版本号。
+只在本机构建。保留现有数据，不提交代码，不安装、上传或发布应用。
+```
+
+**手动构建**
+
+准备 Git、npm 和与芯片匹配的 Node.js 24，在新建的空目录中打开终端。
+
+```bash
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+npm ci
+npm run build:desktop:dir
+```
+
+**输出位置** Apple Silicon 为 `release/mac-arm64/NAI Atelier.app`，Intel 为 `release/mac/NAI Atelier.app`
+
+[macOS 桌面版说明](./docs/MACOS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>Android 独立版（ARM64 APK，在 Windows 上构建）</strong></summary>
+
+当前脚本在 Windows 上构建，适用于 Android 8.0 及以上的 ARM64 设备。请准备 JDK 21、Android SDK 36 和 Build Tools 36.0.0，设置 `JAVA_HOME` 和 `ANDROID_HOME`。
+
+**请备份签名文件。** 首次构建会生成 `.android-build/atelier-release.jks` 和 `.android-build/signing.properties`，请将两者一起保存在私密位置。签名不同的 APK 无法覆盖安装。
+
+**交给 AI Agent**
+
+```text
+请只构建 NAI Atelier 的 Android ARM64 正式版 APK。
+https://github.com/HelloQun54321/nai-atelier.git
+在 Windows 上准备 Git、Node.js 24、npm、JDK 21、Android SDK 36 和 Build Tools 36.0.0。
+检查 JAVA_HOME 和 ANDROID_HOME。
+将这个仓库的 main 分支克隆到新的独立目录，阅读 README.md 和 docs/ANDROID_STANDALONE.md。
+仅在本次终端会话中设置 NAI_NO_DESKTOP_SHORTCUT=1。
+先确认是首次构建还是覆盖升级。首次构建可自动生成签名，提醒我私下备份以下两个文件。
+覆盖升级时将原来的 atelier-release.jks 和 signing.properties 放回 .android-build/。
+若任一文件缺失或 atelierAndroidBuild 未高于已安装版本的构建号，停止升级，不要生成替代签名。
+不要显示或上传签名文件内容。
+在仓库根目录依次运行 npm ci 和 npm run build:android。
+核验 release/ 下 APK 的签名和 ARM64 架构，告诉我 APK 的绝对路径。
+遇到错误先排查环境和依赖，不改源码或版本号。
+只在本机构建。保留现有数据，不提交代码，不安装、上传或发布应用。
+```
+
+**手动构建**
+
+准备 Git、Node.js 24 和 npm，在新建的空目录中打开 PowerShell。
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+```
+
+首次构建可直接继续。覆盖升级时，请先将两份原签名文件放回 `.android-build/`，并确认 `android/gradle.properties` 中的 `atelierAndroidBuild` 高于已安装版本的构建号。
+
+```powershell
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:android
+```
+
+**输出位置** `release/NAI-Atelier-<版本>-android-arm64.apk`
+
+[Android 独立版说明](./docs/ANDROID_STANDALONE.md)
+
+</details>
+
+### 其他部署方式
+
+<a name="docker-compose从源码构建"></a>
+
+<details>
+<summary><strong>Docker Compose（NAS / Linux）</strong></summary>
+
+准备好 Git、Docker Engine 和 Docker Compose v2。
 
 适用于 NAS 或 Linux 服务器，宿主机无需安装 Node.js。在仓库根目录执行以下命令。初次部署和旧版升级都需要这三个目录。
 
@@ -134,6 +328,15 @@ docker compose up -d --build
 **仅限可信局域网。** 默认端口映射会监听宿主机的所有网络接口，请勿将 3000 端口直接暴露到公网。
 
 `local-data/` 存放作品和设置，`local-cache/` 存放缓存和词库，`backups/` 存放一键备份。三个目录都需要容器用户可写（默认 UID/GID 为 `1000:1000`）。若目录属于其他普通用户，在仓库根目录的 `.env` 中将 `ATELIER_UID` 和 `ATELIER_GID` 设为该用户的数字 ID 后重新构建。若更改工坊内的备份路径，请在 `compose.override.yaml` 中另行挂载对应目录。
+
+</details>
+
+<details>
+<summary><strong>历史发布版本（Windows EXE）</strong></summary>
+
+在 [GitHub Releases](https://github.com/HelloQun54321/nai-atelier/releases) 中可以下载以前发布的 `NAI-Atelier-Setup-*.exe`，适用于 Windows 10/11 x64。安装版自带运行环境，无需安装 Node.js 和 Git，功能可能落后于 `main`。[安装、更新与卸载](./docs/WINDOWS_DESKTOP.md)
+
+</details>
 
 ### 更新工坊
 
@@ -363,8 +566,9 @@ flowchart TD
 | :--- | :--- |
 | `npm run dev:local` | 启动完整本地工坊服务（前端 + Worker + 媒体网关） |
 | `npm run update:tags` | 下载并重新编译本地中英 Tag 补全词库 |
-| `npm run build:desktop` | 打包 Windows x64 安装程序 |
-| `npm run build:android` | 打包 ARM64 签名 Android APK |
+| `npm run build:desktop` | 在 Windows x64 上生成 EXE 安装包，在 Mac 上生成 DMG 和 ZIP |
+| `npm run build:desktop:dir` | 在 Windows x64 上生成免安装目录，在 Mac 上生成 `.app` |
+| `npm run build:android` | 在 Windows 上生成签名的 Android ARM64 APK |
 | `npm run test -- <路径>` | 运行前端／服务定向单元测试（Vitest） |
 | `npm run test:gateway` | 运行后端网关、桥接与 Worker 回归测试 |
 | `npm run test:live-sync` | 联网核验 NovelAI 官方模型与计价规则提取 |

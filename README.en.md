@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  **[Run from source](#quick-start)** · [Source version](./package.json) · [Changelog](./CHANGELOG.md) · [AGPL-3.0 License](./LICENSE)
+  **[Run from source](#quick-start)** · [Build your own package](#build-your-own-package) · [Source version](./package.json) · [Changelog](./CHANGELOG.md) · [AGPL-3.0 License](./LICENSE)
 </div>
 
 ---
@@ -50,25 +50,210 @@ To update, stop the server. From the project folder, double-click `更新 NAI At
 
 The source version saves your work and settings in the project’s `local-data/` folder by default. The desktop app uses a separate folder. Back up your data before switching.
 
-### Other ways to run Atelier
+### Build your own package
 
-| Edition | Requirements | How to start |
-| --- | --- | --- |
-| **Windows installer (older release)** | Windows 10/11 x64 (no Node.js or Git needed) | Download `NAI-Atelier-Setup-*.exe` from [Releases](https://github.com/HelloQun54321/nai-atelier/releases) |
-| **macOS desktop app (beta)** | Apple Silicon (M series) | [Build and test the desktop app](./docs/MACOS_DESKTOP.md) (in Chinese) |
-| **Docker Compose** | Docker Engine, Docker Compose v2, Git | Build and start the container from source |
-| **Standalone Android APK** | Android 8.0+ (ARM64) | Install the APK; see the [Android guide (Chinese)](./docs/ANDROID_STANDALONE.md) |
+Expand the format you need. Copy the first block into an AI agent that can use your local terminal, or follow the manual steps. Desktop builds target only your operating system and Node.js architecture.
 
 <details>
-<summary>Windows installation and updates</summary>
+<summary><strong>Windows installer (EXE)</strong></summary>
 
-1. Run the setup wizard and choose an installation folder (it checks for the Microsoft VC++ x64 runtime if missing).
-2. Open **NAI Atelier**, add your NovelAI `pst-` key (or shared-gateway / pay-per-call key) under **Global Settings → NovelAI & Anlas**, and click **Update dictionary** under **Data & Maintenance → Tag completion dictionary**.
-3. Closing the window keeps Atelier running in the system tray for LAN access. To stop it, choose **Quit Atelier** from the tray menu. **App Updates** shows published versions.
+Build on Windows 10/11 x64. The installer lets you choose the destination folder. The build also produces a matching `.sha256` file.
+
+**For an AI agent**
+
+```text
+Build only the NAI Atelier Windows x64 EXE installer.
+https://github.com/HelloQun54321/nai-atelier.git
+Check for Windows x64 and prepare Git, Node.js 24 and npm.
+Clone main into a new, separate folder. Read README.md and docs/WINDOWS_DESKTOP.md.
+Set NAI_NO_DESKTOP_SHORTCUT=1 for this terminal session only.
+In the repository root, run npm ci and then npm run build:desktop.
+Verify the installer in release/ against its .sha256 file and report the absolute EXE path.
+If the build fails, check the environment and dependencies first. Leave the source and version numbers unchanged.
+Build locally. Leave existing data untouched. Do not commit, install the app, upload or publish.
+```
+
+**Build manually**
+
+With Git, Node.js 24 and npm available, open PowerShell in a new, empty folder.
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:desktop
+```
+
+**Output** `release/NAI-Atelier-Setup-<version>-x64.exe`
+
+[Windows desktop guide (Chinese)](./docs/WINDOWS_DESKTOP.md)
 
 </details>
 
-### Docker Compose (Build from Source)
+<details>
+<summary><strong>Windows app without an installer (complete folder)</strong></summary>
+
+Build on Windows 10/11 x64. Keep the entire `win-unpacked` folder together and open `NAI Atelier.exe` inside it. The EXE alone cannot run.
+
+**For an AI agent**
+
+```text
+Build only the unpacked NAI Atelier Windows x64 folder. Skip the installer.
+https://github.com/HelloQun54321/nai-atelier.git
+Check for Windows x64 and prepare Git, Node.js 24 and npm.
+Clone main into a new, separate folder. Read README.md and docs/WINDOWS_DESKTOP.md.
+Set NAI_NO_DESKTOP_SHORTCUT=1 for this terminal session only.
+In the repository root, run npm ci and then npm run build:desktop:dir.
+Check for NAI Atelier.exe and resources/ in release/win-unpacked/ and report the absolute folder path.
+If the build fails, check the environment and dependencies first. Leave the source and version numbers unchanged.
+Build locally. Leave existing data untouched. Do not commit, install the app, upload or publish.
+```
+
+**Build manually**
+
+With Git, Node.js 24 and npm available, open PowerShell in a new, empty folder.
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:desktop:dir
+```
+
+**Output** `release/win-unpacked/`
+
+[Windows desktop guide (Chinese)](./docs/WINDOWS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>macOS packages (DMG and ZIP)</strong></summary>
+
+Build on a Mac. One build produces both a DMG and a ZIP. They contain the same app, so install either one.
+
+The macOS beta has been tested on Apple Silicon. Intel Macs remain unverified. The app uses an ad hoc signature and has no Apple notarization.
+
+**For an AI agent**
+
+```text
+Build NAI Atelier packages only for this Mac. The script produces both a DMG and a ZIP.
+https://github.com/HelloQun54321/nai-atelier.git
+Check that this is a Mac. Prepare Git, npm and native Node.js 24 for this chip (arm64 or x64).
+Clone main into a new, separate folder. Read README.md and docs/MACOS_DESKTOP.md.
+In the repository root, run npm ci and then npm run build:desktop.
+Verify both files in release/ against their .sha256 files and report both absolute paths.
+If the build fails, check the environment and dependencies first. Leave the source and version numbers unchanged.
+Build locally. Leave existing data untouched. Do not commit, install the app, upload or publish.
+```
+
+**Build manually**
+
+Use Git, npm and Node.js 24 for your Mac’s chip. Open Terminal in a new, empty folder.
+
+```bash
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+npm ci
+npm run build:desktop
+```
+
+**Output** `release/NAI-Atelier-<version>-mac-<arch>.dmg` and the matching `.zip`
+
+[macOS desktop guide (Chinese)](./docs/MACOS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>macOS application (APP)</strong></summary>
+
+Build `NAI Atelier.app` directly on a Mac, skipping the DMG and ZIP. Drag the entire app into Applications.
+
+The macOS beta has been tested on Apple Silicon. Intel Macs remain unverified. The app uses an ad hoc signature and has no Apple notarization.
+
+**For an AI agent**
+
+```text
+Build only NAI Atelier.app for this Mac. Skip the DMG and ZIP.
+https://github.com/HelloQun54321/nai-atelier.git
+Check that this is a Mac. Prepare Git, npm and native Node.js 24 for this chip (arm64 or x64).
+Clone main into a new, separate folder. Read README.md and docs/MACOS_DESKTOP.md.
+In the repository root, run npm ci and then npm run build:desktop:dir.
+Verify the signature and executable architecture of NAI Atelier.app in release/ and report its absolute path.
+If the build fails, check the environment and dependencies first. Leave the source and version numbers unchanged.
+Build locally. Leave existing data untouched. Do not commit, install the app, upload or publish.
+```
+
+**Build manually**
+
+Use Git, npm and Node.js 24 for your Mac’s chip. Open Terminal in a new, empty folder.
+
+```bash
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+npm ci
+npm run build:desktop:dir
+```
+
+**Output** `release/mac-arm64/NAI Atelier.app` on Apple Silicon or `release/mac/NAI Atelier.app` on Intel
+
+[macOS desktop guide (Chinese)](./docs/MACOS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>Standalone Android app (ARM64 APK, built on Windows)</strong></summary>
+
+The current script runs on Windows and targets ARM64 devices running Android 8.0 or later. Set up JDK 21, Android SDK 36 and Build Tools 36.0.0. Set `JAVA_HOME` and `ANDROID_HOME`.
+
+**Back up your signing files.** The first build creates `.android-build/atelier-release.jks` and `.android-build/signing.properties`. Store both together in a private location. An APK signed with a different key cannot replace the installed app.
+
+**For an AI agent**
+
+```text
+Build only the signed NAI Atelier Android ARM64 release APK.
+https://github.com/HelloQun54321/nai-atelier.git
+On Windows, prepare Git, Node.js 24, npm, JDK 21, Android SDK 36 and Build Tools 36.0.0.
+Check JAVA_HOME and ANDROID_HOME.
+Clone main into a new, separate folder. Read README.md and docs/ANDROID_STANDALONE.md.
+Set NAI_NO_DESKTOP_SHORTCUT=1 for this terminal session only.
+Check whether this is a first build or an upgrade. For a first build, allow key generation and remind me to back up both files privately.
+For an upgrade, restore the original atelier-release.jks and signing.properties in .android-build/.
+Stop the upgrade if either file is missing or if atelierAndroidBuild does not exceed the installed build number.
+Never replace the key, display secrets or upload the files.
+In the repository root, run npm ci and then npm run build:android.
+Verify the signature and ARM64 architecture of the APK in release/ and report its absolute path.
+If the build fails, check the environment and dependencies first. Leave the source and version numbers unchanged.
+Build locally. Leave existing data untouched. Do not commit, install the app, upload or publish.
+```
+
+**Build manually**
+
+With Git, Node.js 24 and npm available, open PowerShell in a new, empty folder.
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+```
+
+For a first build, continue below. For an upgrade, restore both original signing files to `.android-build/` and check that `atelierAndroidBuild` in `android/gradle.properties` exceeds the installed build number before continuing.
+
+```powershell
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:android
+```
+
+**Output** `release/NAI-Atelier-<version>-android-arm64.apk`
+
+[Android guide (Chinese)](./docs/ANDROID_STANDALONE.md)
+
+</details>
+
+### Other deployment options
+
+<a name="docker-compose-build-from-source"></a>
+
+<details>
+<summary><strong>Docker Compose for NAS and Linux</strong></summary>
+
+Install Git, Docker Engine and Docker Compose v2 on the host.
 
 On a NAS or Linux server, run these commands from the repository root for both new deployments and upgrades. The host does not need Node.js.
 
@@ -84,6 +269,19 @@ Open [http://localhost:3000](http://localhost:3000) on the host. On other device
 The container user (default UID/GID `1000:1000`) needs write access to `local-data/` for your work and settings, `local-cache/` for caches and tag dictionaries, and `backups/` for backups. If another non-root user owns these directories, set `ATELIER_UID` and `ATELIER_GID` to their numeric IDs in the repository’s `.env` and rebuild. If you change the backup path in Atelier, mount that path in `compose.override.yaml` too.
 
 To update, sync the source code with Git and run `docker compose up -d --build`.
+
+</details>
+
+<details>
+<summary><strong>Previous releases (Windows EXE)</strong></summary>
+
+[GitHub Releases](https://github.com/HelloQun54321/nai-atelier/releases) hosts earlier `NAI-Atelier-Setup-*.exe` installers for Windows 10/11 x64. No Node.js or Git installation is required. These builds may lack features from `main`.
+
+1. Run the setup wizard and choose an installation folder (it checks for the Microsoft VC++ x64 runtime if missing).
+2. Open **NAI Atelier**, add your NovelAI `pst-` key (or shared-gateway / pay-per-call key) under **Global Settings → NovelAI & Anlas**, and click **Update dictionary** under **Data & Maintenance → Tag completion dictionary**.
+3. Closing the window keeps Atelier running in the system tray for LAN access. To stop it, choose **Quit Atelier** from the tray menu. **App Updates** shows published versions.
+
+</details>
 
 ### Multi-Language & Mobile Access
 - **Five UI Languages**: Switch instantly between Simplified Chinese, Traditional Chinese, English, Japanese, and Korean under **Appearance & Gallery → Language**. The built-in Creative Assistant replies in your chosen language while keeping English generation tags and asset names intact.

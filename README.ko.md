@@ -7,7 +7,7 @@
 
   **[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md)**
 
-  **[소스에서 실행](#빠른-시작)** · [소스 버전](./package.json) · [변경 기록](./CHANGELOG.md) · [AGPL-3.0 라이선스](./LICENSE)
+  **[소스에서 실행](#빠른-시작)** · [패키지 직접 빌드하기](#패키지-직접-빌드하기) · [소스 버전](./package.json) · [변경 기록](./CHANGELOG.md) · [AGPL-3.0 라이선스](./LICENSE)
 </div>
 
 ---
@@ -50,25 +50,209 @@ npm run dev:local
 
 소스에서 실행하면 작품과 설정이 기본적으로 프로젝트 내 `local-data/`에 저장됩니다. 설치판과 저장 위치가 다르므로 전환하기 전에 백업하세요.
 
-### 다른 실행 방법
+### 패키지 직접 빌드하기
 
-| 사용 방식 | 요구 사항 | 시작 방법 |
-| --- | --- | --- |
-| **Windows 설치판 (이전 버전)** | Windows 10/11 x64 (Node.js / Git 불필요) | [Releases](https://github.com/HelloQun54321/nai-atelier/releases)에서 `NAI-Atelier-Setup-*.exe` 다운로드 후 설치 |
-| **macOS 데스크톱 앱 (테스트 중)** | Apple Silicon(M 시리즈) | [데스크톱 앱 빌드 및 테스트 안내(중국어)](./docs/MACOS_DESKTOP.md) |
-| **Docker Compose** | Docker Engine, Docker Compose v2, Git | 소스에서 컨테이너 빌드 및 실행 |
-| **독립 Android APK** | Android 8.0+ (ARM64) | 빌드된 APK 설치 ([Android 안내 문서](./docs/ANDROID_STANDALONE.md) 참고) |
+필요한 형식 하나를 펼치세요. 첫 번째 블록을 복사해 이 컴퓨터의 터미널을 사용할 수 있는 AI 에이전트에 전달하거나, 아래 명령으로 직접 빌드할 수 있습니다. 데스크톱 버전은 현재 운영 체제와 Node.js 아키텍처에 맞춰 빌드됩니다.
 
 <details>
-<summary>Windows 설치 및 업데이트</summary>
+<summary><strong>Windows 설치 파일 (EXE)</strong></summary>
 
-1. 설치 마법사를 실행해 설치 폴더를 지정합니다(Microsoft VC++ x64 런타임이 없으면 안내에 따라 설치).
-2. **NAI Atelier**를 열고 **전체 설정 → NovelAI 및 Anlas**에서 공식 `pst-` Key(또는 공유 게이트웨이 / 건당 과금 Key)를 등록한 뒤, **데이터 및 유지보수 → Tag 자동완성 사전**에서 사전을 업데이트합니다.
-3. 창을 닫아도 시스템 트레이에서 계속 실행되어 LAN 접속이 유지됩니다. 완전히 종료하려면 트레이 메뉴에서 **공방 종료**를 선택하세요. **앱 업데이트**에서 배포된 버전을 확인할 수 있습니다.
+Windows 10/11 x64에서 빌드합니다. 설치 폴더를 선택할 수 있는 EXE 파일과 검증용 `.sha256` 파일이 생성됩니다.
+
+**AI 에이전트에게 전달할 요청**
+
+```text
+NAI Atelier의 Windows x64용 EXE 설치 파일만 빌드해 주세요.
+https://github.com/HelloQun54321/nai-atelier.git
+Windows x64 환경인지 확인하고 Git, Node.js 24, npm을 준비해 주세요.
+main 브랜치를 별도의 새 폴더에 복제한 다음 README.md와 docs/WINDOWS_DESKTOP.md 문서를 읽어 주세요.
+현재 터미널 세션에서만 NAI_NO_DESKTOP_SHORTCUT=1로 설정해 주세요.
+저장소 루트에서 npm ci 실행 후 npm run build:desktop 명령을 실행해 주세요.
+release/의 EXE를 해당 .sha256 파일로 검증하고 EXE의 절대 경로를 알려 주세요.
+오류가 발생하면 환경과 의존성을 먼저 점검하고 소스 코드와 버전 번호는 변경하지 마세요.
+로컬에서만 빌드하세요. 기존 데이터를 변경하거나 코드를 커밋하지 말고, 앱 설치, 업로드, 배포도 하지 마세요.
+```
+
+**직접 빌드하기**
+
+Git, Node.js 24, npm을 준비한 뒤 비어 있는 새 폴더에서 PowerShell을 여세요.
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:desktop
+```
+
+**출력 경로** `release/NAI-Atelier-Setup-<버전>-x64.exe`
+
+[Windows 데스크톱 안내서(중국어)](./docs/WINDOWS_DESKTOP.md)
 
 </details>
 
-### Docker Compose (소스에서 빌드)
+<details>
+<summary><strong>Windows 무설치 버전 (폴더 전체)</strong></summary>
+
+Windows 10/11 x64에서 빌드합니다. `win-unpacked` 폴더 전체를 그대로 두고 그 안의 `NAI Atelier.exe`를 실행하세요. EXE만 복사하면 실행되지 않습니다.
+
+**AI 에이전트에게 전달할 요청**
+
+```text
+NAI Atelier의 Windows x64용 무설치 폴더만 빌드해 주세요. 설치 파일은 만들지 마세요.
+https://github.com/HelloQun54321/nai-atelier.git
+Windows x64 환경인지 확인하고 Git, Node.js 24, npm을 준비해 주세요.
+main 브랜치를 별도의 새 폴더에 복제한 다음 README.md와 docs/WINDOWS_DESKTOP.md 문서를 읽어 주세요.
+현재 터미널 세션에서만 NAI_NO_DESKTOP_SHORTCUT=1로 설정해 주세요.
+저장소 루트에서 npm ci 실행 후 npm run build:desktop:dir 명령을 실행해 주세요.
+release/win-unpacked/ 안에 NAI Atelier.exe와 resources/가 있는지 확인하고 폴더의 절대 경로를 알려 주세요.
+오류가 발생하면 환경과 의존성을 먼저 점검하고 소스 코드와 버전 번호는 변경하지 마세요.
+로컬에서만 빌드하세요. 기존 데이터를 변경하거나 코드를 커밋하지 말고, 앱 설치, 업로드, 배포도 하지 마세요.
+```
+
+**직접 빌드하기**
+
+Git, Node.js 24, npm을 준비한 뒤 비어 있는 새 폴더에서 PowerShell을 여세요.
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:desktop:dir
+```
+
+**출력 경로** `release/win-unpacked/`
+
+[Windows 데스크톱 안내서(중국어)](./docs/WINDOWS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>macOS 패키지 (DMG 및 ZIP)</strong></summary>
+
+Mac에서 한 번 빌드하면 DMG와 ZIP이 함께 생성됩니다. 두 파일에 같은 앱이 들어 있으므로 하나만 골라 설치하세요.
+
+macOS 베타 버전은 Apple Silicon에서 테스트했으며 Intel Mac에서는 아직 확인하지 않았습니다. 앱에는 임시 서명이 적용되었고 Apple 공증은 받지 않았습니다.
+
+**AI 에이전트에게 전달할 요청**
+
+```text
+이 Mac에 맞는 NAI Atelier 패키지만 빌드해 주세요. 스크립트가 DMG와 ZIP을 함께 생성합니다.
+https://github.com/HelloQun54321/nai-atelier.git
+Mac인지 확인하고 Git, npm과 이 Mac의 칩에 맞는 Node.js 24(arm64 또는 x64)를 준비해 주세요.
+main 브랜치를 별도의 새 폴더에 복제한 다음 README.md와 docs/MACOS_DESKTOP.md 문서를 읽어 주세요.
+저장소 루트에서 npm ci 실행 후 npm run build:desktop 명령을 실행해 주세요.
+release/의 DMG와 ZIP을 각각의 .sha256 파일로 검증하고 두 파일의 절대 경로를 알려 주세요.
+오류가 발생하면 환경과 의존성을 먼저 점검하고 소스 코드와 버전 번호는 변경하지 마세요.
+로컬에서만 빌드하세요. 기존 데이터를 변경하거나 코드를 커밋하지 말고, 앱 설치, 업로드, 배포도 하지 마세요.
+```
+
+**직접 빌드하기**
+
+Git, npm과 Mac의 칩에 맞는 Node.js 24를 준비한 뒤 비어 있는 새 폴더에서 터미널을 여세요.
+
+```bash
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+npm ci
+npm run build:desktop
+```
+
+**출력 경로** `release/NAI-Atelier-<버전>-mac-<아키텍처>.dmg` 및 같은 이름의 `.zip`
+
+[macOS 데스크톱 안내서(중국어)](./docs/MACOS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>macOS 앱 (APP)</strong></summary>
+
+Mac에서 DMG와 ZIP 생성을 건너뛰고 `NAI Atelier.app`만 빌드합니다. 앱을 그대로 ‘응용 프로그램’ 폴더에 끌어다 놓으면 됩니다.
+
+macOS 베타 버전은 Apple Silicon에서 테스트했으며 Intel Mac에서는 아직 확인하지 않았습니다. 앱에는 임시 서명이 적용되었고 Apple 공증은 받지 않았습니다.
+
+**AI 에이전트에게 전달할 요청**
+
+```text
+이 Mac에 맞는 NAI Atelier.app만 빌드해 주세요. DMG와 ZIP 생성은 건너뛰세요.
+https://github.com/HelloQun54321/nai-atelier.git
+Mac인지 확인하고 Git, npm과 이 Mac의 칩에 맞는 Node.js 24(arm64 또는 x64)를 준비해 주세요.
+main 브랜치를 별도의 새 폴더에 복제한 다음 README.md와 docs/MACOS_DESKTOP.md 문서를 읽어 주세요.
+저장소 루트에서 npm ci 실행 후 npm run build:desktop:dir 명령을 실행해 주세요.
+release/에 있는 NAI Atelier.app의 서명과 실행 파일 아키텍처를 확인하고 앱의 절대 경로를 알려 주세요.
+오류가 발생하면 환경과 의존성을 먼저 점검하고 소스 코드와 버전 번호는 변경하지 마세요.
+로컬에서만 빌드하세요. 기존 데이터를 변경하거나 코드를 커밋하지 말고, 앱 설치, 업로드, 배포도 하지 마세요.
+```
+
+**직접 빌드하기**
+
+Git, npm과 Mac의 칩에 맞는 Node.js 24를 준비한 뒤 비어 있는 새 폴더에서 터미널을 여세요.
+
+```bash
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+npm ci
+npm run build:desktop:dir
+```
+
+**출력 경로** Apple Silicon은 `release/mac-arm64/NAI Atelier.app`, Intel은 `release/mac/NAI Atelier.app`
+
+[macOS 데스크톱 안내서(중국어)](./docs/MACOS_DESKTOP.md)
+
+</details>
+
+<details>
+<summary><strong>Android 독립 실행판 (ARM64 APK, Windows에서 빌드)</strong></summary>
+
+현재 빌드 스크립트는 Windows에서 실행하며, 생성된 APK는 Android 8.0 이상을 사용하는 ARM64 기기용입니다. JDK 21, Android SDK 36, Build Tools 36.0.0을 준비하고 `JAVA_HOME`과 `ANDROID_HOME`을 설정하세요.
+
+**서명 파일을 보관하세요.** 처음 빌드하면 `.android-build/atelier-release.jks`와 `.android-build/signing.properties`가 자동으로 생성됩니다. 두 파일을 함께 비공개 장소에 백업하세요. 기존 앱을 업데이트하려면 원래 서명 키와 기존보다 높은 빌드 번호가 필요합니다. 서명 키가 다른 APK로는 덮어쓸 수 없습니다.
+
+**AI 에이전트에게 전달할 요청**
+
+```text
+NAI Atelier의 Android ARM64용 서명된 릴리스 APK만 빌드해 주세요.
+https://github.com/HelloQun54321/nai-atelier.git
+Windows에서 Git, Node.js 24, npm, JDK 21, Android SDK 36, Build Tools 36.0.0을 준비해 주세요.
+JAVA_HOME과 ANDROID_HOME을 확인해 주세요.
+main 브랜치를 별도의 새 폴더에 복제한 다음 README.md와 docs/ANDROID_STANDALONE.md 문서를 읽어 주세요.
+현재 터미널 세션에서만 NAI_NO_DESKTOP_SHORTCUT=1로 설정해 주세요.
+첫 빌드인지 업데이트인지 먼저 확인하세요. 첫 빌드라면 서명 키를 자동 생성하고 아래 두 파일을 백업하도록 안내해 주세요.
+업데이트라면 .android-build/에 원래 atelier-release.jks와 signing.properties를 복원하고 atelierAndroidBuild가 이전보다 높은지 확인해 주세요.
+업데이트 시 파일이 하나라도 없으면 새 키를 만들지 말고 중단하세요. 파일 내용을 출력하거나 업로드하지 마세요.
+저장소 루트에서 npm ci 실행 후 npm run build:android 명령을 실행해 주세요.
+release/의 APK 서명을 검증하고 ARM64용인지 확인한 뒤 APK의 절대 경로를 알려 주세요.
+오류가 발생하면 환경과 의존성을 먼저 점검하고 소스 코드와 버전 번호는 변경하지 마세요.
+로컬에서만 빌드하세요. 기존 데이터를 변경하거나 코드를 커밋하지 말고, 앱 설치, 업로드, 배포도 하지 마세요.
+```
+
+**직접 빌드하기**
+
+Git, Node.js 24, npm을 준비한 뒤 비어 있는 새 폴더에서 PowerShell을 여세요.
+
+```powershell
+git clone --branch main https://github.com/HelloQun54321/nai-atelier.git .
+```
+
+처음 빌드하는 경우 바로 진행하세요. 업데이트라면 기존 서명 파일 두 개를 `.android-build/`에 복원하고 `android/gradle.properties`의 `atelierAndroidBuild`가 설치된 앱의 빌드 번호보다 높은지 확인한 후 계속하세요.
+
+```powershell
+$env:NAI_NO_DESKTOP_SHORTCUT = '1'
+npm ci
+npm run build:android
+```
+
+**출력 경로** `release/NAI-Atelier-<버전>-android-arm64.apk`
+
+[Android 독립 실행판 안내서(중국어)](./docs/ANDROID_STANDALONE.md)
+
+</details>
+
+### 기타 배포 방법
+
+<a name="docker-compose-소스에서-빌드"></a>
+
+<details>
+<summary><strong>Docker Compose (NAS / Linux)</strong></summary>
+
+Git, Docker Engine, Docker Compose v2를 준비하세요.
 
 NAS나 Linux 서버에 적합하며 호스트에 Node.js를 설치할 필요가 없습니다. 처음 설치하거나 이전 버전에서 업데이트할 때 저장소 루트에서 다음 명령을 실행하세요.
 
@@ -84,6 +268,19 @@ docker compose up -d --build
 작품과 설정은 `local-data/`, 캐시와 태그 사전은 `local-cache/`, 백업은 `backups/`에 저장됩니다. 컨테이너 사용자(기본 UID/GID `1000:1000`)에게 세 디렉터리의 쓰기 권한이 필요합니다. 다른 일반 사용자가 소유한 경우 저장소 루트의 `.env`에서 `ATELIER_UID`와 `ATELIER_GID`를 해당 사용자의 숫자 ID로 설정하고 다시 빌드하세요. 앱에서 백업 경로를 바꾸면 `compose.override.yaml`에 해당 경로도 마운트하세요.
 
 업데이트하려면 Git으로 소스를 갱신한 뒤 `docker compose up -d --build`를 실행하세요.
+
+</details>
+
+<details>
+<summary><strong>이전 릴리스 (Windows EXE)</strong></summary>
+
+[GitHub Releases](https://github.com/HelloQun54321/nai-atelier/releases)에서 Windows 10/11 x64용 기존 설치 파일 `NAI-Atelier-Setup-*.exe`를 받을 수 있습니다. 런타임이 포함되어 있어 Node.js나 Git이 필요 없습니다. `main`의 최신 기능이 빠져 있을 수 있습니다.
+
+1. 설치 마법사를 실행해 설치 폴더를 지정합니다(Microsoft VC++ x64 런타임이 없으면 안내에 따라 설치).
+2. **NAI Atelier**를 열고 **전체 설정 → NovelAI 및 Anlas**에서 공식 `pst-` Key(또는 공유 게이트웨이 / 건당 과금 Key)를 등록한 뒤, **데이터 및 유지보수 → Tag 자동완성 사전**에서 사전을 업데이트합니다.
+3. 창을 닫아도 시스템 트레이에서 계속 실행되어 LAN 접속이 유지됩니다. 완전히 종료하려면 트레이 메뉴에서 **공방 종료**를 선택하세요. **앱 업데이트**에서 배포된 버전을 확인할 수 있습니다.
+
+</details>
 
 ### 다국어 및 모바일 LAN 연동
 - **5개 국어 지원**: **외관 및 갤러리 → 언어**에서 간체·번체 중국어, 영어, 일본어, 한국어로 즉시 전환됩니다. 내장 창작 도우미도 선택한 언어로 대화하며 영어 생성 Tag와 자산 원본 이름은 그대로 보존합니다.
