@@ -45,4 +45,4 @@ USER ${ATELIER_UID}:${ATELIER_GID}
 
 EXPOSE 3000
 
-CMD ["node", "scripts/local-server.mjs"]
+CMD ["sh", "-c", "node scripts/docker-init.mjs && exec node scripts/local-server.mjs"]
