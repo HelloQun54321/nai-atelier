@@ -44,6 +44,6 @@ NAI_DESKTOP_TEST_EXE="$PWD/release/mac-arm64/NAI Atelier.app/Contents/MacOS/NAI 
   npm run test:node -- tests/integration/desktop-package.test.mjs
 ```
 
-[自动构建流程](../.github/workflows/macos.yml) 从 DMG 复制应用，检查签名、架构、首屏、窄窗口设置、原图读写、备份和退出重启。正式分发前还需在日常使用的 Mac 上确认系统权限、文件选择、窗口操作和外部登录体验。
+[自动构建流程](../.github/workflows/macos.yml) 使用模拟的生图服务验证四种模式、Roll 串和 Vibe，再从 DMG 复制应用，检查签名、架构、首屏、窄窗口设置、原图读写、备份和退出重启。正式分发前还需在日常使用的 Mac 上确认系统权限、文件选择、窗口操作和外部登录体验。
 
 感谢 [@kcgoofee-jpg](https://github.com/kcgoofee-jpg) 在 [PR #2](https://github.com/HelloQun54321/nai-atelier/pull/2) 中提供初版 macOS 适配与真机测试。

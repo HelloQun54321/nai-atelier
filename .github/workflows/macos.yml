@@ -2,6 +2,12 @@ name: macOS desktop
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Apple Silicon 测试系统
+        type: choice
+        options: [macos-26, macos-15]
+        default: macos-26
   push:
     branches: ['wt/macos-*']
 
@@ -11,7 +17,7 @@ permissions:
 jobs:
   apple-silicon:
     name: Apple Silicon 打包与安装验证
-    runs-on: macos-15
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 35
     env:
       CI: 'true'
@@ -34,6 +40,8 @@ jobs:
           npm run test:node -- tests/scripts/desktop-build.test.mjs tests/scripts/desktop-runtime.test.mjs tests/scripts/app-update.test.mjs
           npm run test:node -- --test-name-pattern=macOS tests/scripts/local-server-runtime.test.mjs tests/scripts/storage-locations.test.mjs tests/scripts/artist-samples.test.mjs tests/scripts/pixiv-web-login.test.mjs tests/scripts/style-collector.test.mjs tests/scripts/storage-gateway.test.mjs
           npm test -- tests/services/desktopShell.test.ts tests/services/appUpdateNotifier.test.ts tests/services/generationSeries.test.ts tests/components/AppUpdateManager.test.tsx tests/components/DesktopLauncherManager.test.ts tests/worker/routes/generationProxy.test.ts
+      - name: 模拟四种生图模式、Roll 串和 Vibe，验证本地保存
+        run: npm run test:node -- tests/integration/nai-runtime-chain.test.mjs
       - name: 构建临时签名的 DMG 与 ZIP
         run: npm run build:desktop
       - name: 从磁盘映像复制应用并检查签名和架构
