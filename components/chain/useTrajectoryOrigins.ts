@@ -12,6 +12,7 @@ type Lane = { source?: string | null; lane: TrajectoryLane };
 export function useTrajectoryOrigins(setWorkspace: Dispatch<SetStateAction<LabWorkspaceSession>>) {
   const [origins, setOrigins] = useState<Origins>({});
   const [saved, setSaved] = useState<LocalGenItem>();
+  const [selection, setSelection] = useState<{ mode: GenerationMode; id: string }>();
   const lanes = useRef(new Map<GenerationMode, Lane>());
 
   const persist = useCallback((mode: GenerationMode, source?: string | null) => {
@@ -27,7 +28,10 @@ export function useTrajectoryOrigins(setWorkspace: Dispatch<SetStateAction<LabWo
     const lane = new TrajectoryLane(origin);
     lanes.current.set(mode, { source, lane });
     setOrigins(current => current[mode] === (origin ?? undefined) ? current : { ...current, [mode]: origin ?? undefined });
-    if (!restoring) persist(mode, source);
+    if (!restoring) {
+      persist(mode, source);
+      if (source) setSelection({ mode, id: source });
+    }
     if (source && !origin) {
       const load = localHistory.getItemsByIds([source]).then(items => items.find(entry => entry.id === source));
       void lane.restore(load).then(applied => {
@@ -45,6 +49,7 @@ export function useTrajectoryOrigins(setWorkspace: Dispatch<SetStateAction<LabWo
     lanes.current.clear();
     setOrigins({});
     setSaved(undefined);
+    setSelection(undefined);
     if (ids) for (const mode of Object.keys(ids) as GenerationMode[]) choose(mode, ids[mode], true);
   }, [choose]);
 
@@ -84,5 +89,5 @@ export function useTrajectoryOrigins(setWorkspace: Dispatch<SetStateAction<LabWo
     return lanes.current.get(mode)!.lane;
   }, []);
 
-  return { origins, choose, restore, record, capture, saved };
+  return { origins, choose, restore, record, capture, saved, selection };
 }

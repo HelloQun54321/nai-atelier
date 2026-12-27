@@ -20,6 +20,7 @@ interface Options {
   preview?: LocalGenItem | null;
   origin?: LocalGenItem;
   lastSaved?: LocalGenItem;
+  selection?: { mode: GenerationMode; id: string };
   fresh: boolean;
   onSetOrigin: (item: LocalGenItem | null) => void;
   hasQueued: boolean;
@@ -68,6 +69,23 @@ export function useTrajectoryView(options: Options) {
     setCompare([]);
     setFilter(undefined);
   }, [scope, mode]);
+
+  // 显式导入需要回到新来源，即使之前浏览的是另一条路线。直接点过的新预览仍可单独打开。
+  const stalePreview = useRef<string | undefined>(undefined);
+  const lastSelection = useRef(options.selection);
+  useEffect(() => { stalePreview.current = undefined; }, [scope, mode, preview?.id]);
+  useEffect(() => {
+    const request = options.selection;
+    if (request === lastSelection.current) return;
+    lastSelection.current = request;
+    if (!request || request.mode !== mode) return;
+    stalePreview.current = request.id === preview?.id ? undefined : preview?.id;
+    setChosen(undefined);
+    setPriorOrigin(undefined);
+    setFilter(undefined);
+    setCompare([]);
+    navigate(n => n + 1);
+  }, [options.selection, mode, preview?.id]);
 
   // 只跟随这个草稿实际接纳的新结果。切换模式、回看历史或迟到的任务都不抢焦点。
   const seenSave = useRef(options.lastSaved);
@@ -229,7 +247,7 @@ export function useTrajectoryView(options: Options) {
   const toggle = () => {
     if (open) return panel === 'edit' ? backToCanvas() : exit();
     setOpen(true);
-    setChosen(preview && preview.id !== origin?.id ? preview : undefined);
+    setChosen(preview && preview.id !== origin?.id && preview.id !== stalePreview.current ? preview : undefined);
   };
   const show = useCallback((item: LocalGenItem) => {
     setOpen(true);

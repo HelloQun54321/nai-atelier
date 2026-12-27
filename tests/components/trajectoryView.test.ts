@@ -15,13 +15,13 @@ const pic = (id: string, groupId: string, parentId?: string): LocalGenItem => ({
 const a = pic('1', 'first'), b = pic('2', 'second', '1'), c = pic('3', 'second', '1');
 const onContinue = vi.fn(async () => true);
 
-function useDraft(lastSaved?: LocalGenItem) {
+function useDraft(lastSaved?: LocalGenItem, preview?: LocalGenItem) {
   const [session, setSession] = useState(() => createLabWorkspaceSession('sky', 'sea', 'fog', LAB_DEFAULT_PARAMS, {}));
   const tracking = useTrajectoryOrigins(setSession);
   const mode = 'text-to-image';
   const view = useTrajectoryView({
     scope: 'playground', mode, active: false, history: [c, b, a], busy: false, hasQueued: false,
-    origin: tracking.origins[mode], lastSaved, fresh: session.trajectoryOrigins?.[mode] === null,
+    origin: tracking.origins[mode], lastSaved, selection: tracking.selection, preview, fresh: session.trajectoryOrigins?.[mode] === null,
     onSetOrigin: item => tracking.choose(mode, item), onContinue, notify: vi.fn(),
   });
   return { tracking, view, session };
@@ -49,7 +49,7 @@ describe('浏览、生成与纠错互不代替', () => {
     expect(onContinue).not.toHaveBeenCalled();
     unmount();
   });
-  it('新图自动定位，比较中保留所选两图，关闭比较才跟随新图', () => {
+  it('新图自动定位，比较中保留所选两图，关闭比较才跟随新图', async () => {
     vi.spyOn(localHistory, 'getTrajectoryIds').mockResolvedValue(['1', '2', '3']);
     const { result, rerender, unmount } = renderHook(({ saved }: { saved?: LocalGenItem }) => useDraft(saved),
       { initialProps: { saved: undefined as LocalGenItem | undefined } });
@@ -58,13 +58,34 @@ describe('浏览、生成与纠错互不代替', () => {
     rerender({ saved: b });
     expect(result.current.view.selected?.id).toBe('2');
     act(() => { result.current.view.viewItem(a); result.current.view.setCompare([a, b]); });
-    act(() => result.current.tracking.choose('text-to-image', c));
+    const lane = result.current.tracking.capture('text-to-image');
+    const job = await lane.prepare({ payload: { model: 'model', action: 'generate', parameters: {} },
+      history: { prompt: 'clouds', params: LAB_DEFAULT_PARAMS }, randomSeed: true, stream: false, approvedCost: 0 }, false);
+    job.track('new-save');
+    act(() => result.current.tracking.record('new-save', c));
     rerender({ saved: c });
     expect(result.current.view.selected?.id).toBe('1');
     expect(result.current.view.compare).toEqual([a, b]);
     act(() => result.current.view.setCompare([]));
     expect(result.current.view.selected?.id).toBe('3');
     expect(onContinue).not.toHaveBeenCalled();
+    unmount();
+  });
+  it('浏览旧分支时从历史完整导入会自动定位新起点，再打开也不跳回旧预览', async () => {
+    vi.spyOn(localHistory, 'getTrajectoryIds').mockResolvedValue(['1', '2', '3']);
+    vi.spyOn(localHistory, 'getItemsByIds').mockResolvedValue([c]);
+    const { result, unmount } = renderHook(() => useDraft(undefined, a));
+    act(() => result.current.tracking.choose('text-to-image', b));
+    act(() => result.current.view.show(a));
+    expect(result.current.view.selected).toBe(a);
+    await act(async () => result.current.tracking.choose('text-to-image', c.id));
+    expect(result.current.view.selected).toEqual(c);
+    act(() => result.current.view.viewItem(a));
+    act(() => result.current.tracking.choose('text-to-image', c));
+    expect(result.current.view.selected).toEqual(c);
+    act(() => result.current.view.toggle());
+    act(() => result.current.view.toggle());
+    expect(result.current.view.selected).toEqual(c);
     unmount();
   });
   it('旧来源慢回执不得覆盖后来点名的历史图', async () => {
