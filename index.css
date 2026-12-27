@@ -1558,10 +1558,10 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
   .workspace-mode-tabs:not([data-inline-header='true']) > button { height: 100% !important; }
   .chain-editor-workspace[data-lab-tabs-inline='true'] { --lab-tabs-height: 0px; }
   .workspace-mode-tabs:not([data-inline-header='true']) { width: var(--lab-tabs-width, calc(50% - 1.5rem)); height: var(--lab-tabs-height); margin-left: var(--lab-tabs-left, .75rem); margin-top: calc(-1 * var(--lab-tabs-chrome-gap, 0px)); margin-bottom: calc(var(--lab-tabs-chrome-gap, 0px) - var(--lab-tabs-height)); }
-  /* 桌面分区内联进顶栏后在左半区对称居中分布，宽屏限制最大宽防过散，零多余底板与边距。 */
+  /* 顶栏为五个分区的长名称保留空间，宽屏限制最大宽度。 */
   html:root .chain-editor-workspace .workspace-mode-tabs[data-inline-header='true'] {
     width: 100% !important;
-    max-width: 380px;
+    max-width: 29rem;
     height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
@@ -1711,8 +1711,19 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
   min-height: 0;
 }
 
+/* 助手并排时以工作区实宽为准，优先保留模式和编辑分区名称。 */
+@container workspace (max-width: 740px) {
+  .chain-editor-header :is(.lab-trajectory-toggle > span, .lab-save-label) { display: none; }
+  .chain-editor-header .generation-mode-nav[data-mode-chrome='dropdown'] > button {
+    min-width: 0;
+    padding-inline: 4px;
+    gap: 4px;
+  }
+  .chain-editor-header .generation-mode-nav[data-mode-chrome='dropdown'] > button > svg:first-child { display: none; }
+  .chain-editor-header-main, .chain-editor-actions { gap: 4px; }
+  html:root .chain-editor-workspace .workspace-mode-tabs[data-inline-header='true'] > button { padding-inline: 1px; }
+}
 @container workspace (max-width: 980px) {
-  /* 并列工作区的顶栏仍左右等分，仅收紧留白，让四模式与两排导航留在编辑列。 */
   .agent-panel-docked .chain-editor-header { padding-inline: .5rem; }
   .agent-panel-docked .chain-editor-header-main { padding-right: 0; }
   .agent-panel-docked .chain-editor-header .generation-mode-nav[data-mode-chrome='segmented'] > button { padding-inline: 0; }

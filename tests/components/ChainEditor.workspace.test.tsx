@@ -863,6 +863,23 @@ it('风格串不跨重启恢复未保存草稿，只在本次页面会话内保�
   expect(JSON.parse(localStorage.getItem(`nai-lab-workspace-v1:${entry.id}`)!).textToImage.basePrompt).toBe('旧持久草稿');
 });
 
+it('风格串四模式都能进出创作轨迹，返回预览保留草稿且不离开工作台', async () => {
+  const { props } = setup({ ...chain, previewImage: '/synthetic/cover.png' });
+  fireEvent.change(textPrompt(), { target: { value: 'unsaved landscape' } });
+  for (const mode of ['文生图', '图生图', '局部重绘', '扩图']) {
+    if (mode !== '文生图') await switchTo(mode);
+    fireEvent.click(screen.getByRole('button', { name: '创作轨迹' }));
+    expect(screen.getByRole('button', { name: '创作轨迹' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '返回图片预览' }));
+    expect(screen.getByRole('button', { name: '创作轨迹' }).getAttribute('aria-pressed')).toBe('false');
+  }
+  await switchTo('文生图');
+  expect(textPrompt().value).toBe('unsaved landscape');
+  expect(props.onUpdateChain).not.toHaveBeenCalled();
+  expect(props.onBack).not.toHaveBeenCalled();
+  expect(state.startJob).not.toHaveBeenCalled();
+});
+
 it('实验室关闭记忆的新启动使用预设，但本会话编辑、模式切换和切页继续保留；再开启立即记住当前内容', async () => {
   const lab = { ...chain, id: 'playground', name: '自由实验室' };
   const remembered = fallback(); remembered.textToImage.basePrompt = '旧持久草稿';
@@ -2369,6 +2386,28 @@ describe('后台任务只提交一次并只观察后端状态', () => {
   };
   const mobileActions = () => within(document.querySelector('.mobile-lab-dock') as HTMLElement);
 
+  it('风格串从首次生成就记录轨迹，重开沿用本串的会话起点，不把封面或最近历史当成来源', async () => {
+    prepare();
+    const first = savedItem('style-first', { trajectory: { groupId: 'style-group' }, sourceChainId: chain.id });
+    state.history.mockResolvedValue([savedItem('unrelated-older-picture')]);
+    state.lookup.mockImplementation(async ids => ids.includes(first.id) ? [first] : []);
+    scriptJobs([backgroundResult(first.id, 1, { lastSavedItem: first })], [backgroundResult('style-next')]);
+    const view = setupSeries();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成文生图' })));
+    await waitFor(() => expect(loadLabWorkspaceSession(chain.id, fallback(), false).trajectoryOrigins?.['text-to-image']).toBe(first.id));
+    expect(state.started[0].descriptor.history).toMatchObject({
+      sourceChainId: chain.id, sourceChainType: 'style', trajectory: { groupId: expect.any(String) },
+    });
+    expect(state.started[0].descriptor.history.trajectory?.parentId).toBeUndefined();
+    expect(loadLabWorkspaceSession('playground', fallback()).trajectoryOrigins).toBeUndefined();
+    expect(localStorage.getItem(`nai-lab-workspace-v1:${chain.id}`)).toBeNull();
+    view.unmount();
+    setupSeries();
+    fireEvent.change(textPrompt(), { target: { value: 'sunset, clouds' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成文生图' })));
+    await waitFor(() => expect(state.started[1]?.descriptor.history.trajectory?.parentId).toBe(first.id));
+  });
+
   it('预处理底图失败时不确认费用也不提交后台任务', async () => {
     prepare();
     vi.mocked(prepareImageEdit).mockRejectedValueOnce(new Error('合成损坏图片'));
@@ -2605,6 +2644,7 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     expect(submitted.approvedCost).toBe(0);
     expect(submitted.stream).toBe(false);
     expect(submitted.history).toMatchObject({ sourceChainId: chain.id, sourceChainName: chain.name, sourceChainType: 'style' });
+    expect(state.started[0].descriptor.history.trajectory?.groupId).toEqual(expect.any(String));
     if (label === '文生图') {
       expect(submitted.history.modules).toEqual([expect.objectContaining({ id: 'light', content: 'soft light' })]);
       expect(submitted.prompt).toContain('saved style');
@@ -2635,6 +2675,7 @@ describe('后台任务只提交一次并只观察后端状态', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '生成合成编辑' })));
     await waitFor(() => expect(state.startJob).toHaveBeenCalledOnce());
     expect(state.buildDescriptor.mock.calls[0][0].history.edit).toMatchObject({ parentHistoryId: 'latest', baseImageSource: 'generated' });
+    expect(state.started[0].descriptor.history.trajectory?.parentId).toBe('latest');
     expect(state.startJob.mock.calls[0][3]).toBe(1);
     await waitFor(() => expect(getGenerationSeriesSession(chain.id)).toBeNull());
   });

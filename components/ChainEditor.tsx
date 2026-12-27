@@ -140,6 +140,7 @@ interface ChainEditorProps {
 const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true, allChains, chainsLoading, chainsError, onRetryChains, onUpdateChain, onFork, onMergeToStyleChain, onCreateCharacter, setIsDirty, saveRef, notify, externalImportToken, trajectoryEntry, onTrajectoryOpened, sectionsRevision, agentOpenToken, tagAssistEnabled, onTagAssistEnabledChange, generationStreamPreview, forceEmptySeed = false, onForceEmptySeedChange, forceFreeResolution = false, onForceFreeResolutionChange, enforceFreeStepLimit = true, continuousGenerationEnabled = true, rememberGenerationSettings = true, generationMemory = DEFAULT_GENERATION_MEMORY_PREFERENCES, labPageLayouts, sectionedPrompt = false, onSectionedPromptChange, safeMode, onBack, onOpenComic, onContentRollForRole, onContentRollForGlobal }) => {
   useLanguage();
     const isPlayground = isPlaygroundChainId(chain.id);
+    const supportsTrajectory = isPlayground || chain.type === 'style';
     const isExtraPlaygroundDraft = isPlayground && chain.id !== 'playground';
     const [labSaveDialogOpen, setLabSaveDialogOpen] = useState(false);
     const sessionGeneratedIdsRef = useRef<Set<string>>(new Set());
@@ -1004,7 +1005,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         workspaceInitializedKeyRef.current = workspaceKey;
         workspaceSyncBlockedRef.current = true;
         setWorkspaceSession(storedWorkspace);
-        trajectory.restore(isPlayground ? storedWorkspace.trajectoryOrigins : undefined);
+        trajectory.restore(supportsTrajectory ? storedWorkspace.trajectoryOrigins : undefined);
         setBasePrompt(storedWorkspace.textToImage.basePrompt);
         setNegativePrompt(storedWorkspace.textToImage.negativePrompt);
         setModules((chain.modules || []).map(m => ({
@@ -3057,7 +3058,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
             assertSubmitKey();
             // 确认或准备期间关闭偏好后，不再投递尚未提交的多张/排队任务。
             assertGenerationPreference(count, options?.placement);
-            const tracked = isPlayground && !artistSampleTarget && lane
+            const tracked = supportsTrajectory && !artistSampleTarget && lane
                 ? await lane.prepare(descriptor, Boolean(options?.agent)) : undefined;
             assertSubmitKey();
             assertGenerationPreference(count, options?.placement);
@@ -4525,7 +4526,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
     }, [labActive, chain.id, externalImportToken]);
 
     const trajectoryView = useTrajectoryView({
-        scope: sourceChainId, active: labActive && isPlayground, mode: activeGenerationMode, history: previewHistory, notify,
+        scope: sourceChainId, active: labActive && supportsTrajectory, mode: activeGenerationMode, history: previewHistory, notify,
         preview: activeEditOperation ? imageEditPreviewItem : displayedPreviewItem,
         origin: trajectory.origins[activeGenerationMode],
         lastSaved: trajectory.saved,
@@ -4578,7 +4579,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
         trajectoryView.show(trajectoryEntry);
         onTrajectoryOpened?.();
     }, [labActive, isPlayground, trajectoryEntry, onTrajectoryOpened, trajectoryView.show]);
-    const showTrajectory = isPlayground && trajectoryView.open;
+    const showTrajectory = supportsTrajectory && trajectoryView.open;
     // 轨迹画布已有支持选组、对比的历史条，只有窄屏编辑区把历史条移到底栏。
     const showDockHistory = trajectoryView.compact && (!showTrajectory || trajectoryView.panel === 'edit');
     trajectoryOpenRef.current = showTrajectory;
@@ -4630,7 +4631,7 @@ const ChainEditorInner: React.FC<ChainEditorProps> = ({ chain, labActive = true,
                 isGenerating={modeSwitchLocked || isSwitchingMode}
                 onBack={onBack}
                 onOpenComic={onOpenComic}
-                trajectory={isPlayground ? trajectoryView : undefined}
+                trajectory={supportsTrajectory ? trajectoryView : undefined}
                 handleReset={handleReset}
                 handleFork={handleFork}
                 handleSaveAll={handleSaveAll}

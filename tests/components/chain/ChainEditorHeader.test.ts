@@ -126,12 +126,10 @@ describe('ChainEditorHeader 工具栏', () => {
     expect(actions).toBeTruthy();
     expect(actions.classList.contains('flex')).toBe(true);
     expect(getByRole('button', { name: '更多操作' })).toBeTruthy();
-    expect(container.querySelector('header')?.classList.contains('grid-cols-2')).toBe(true);
     resizeWorkspace(390, 390);
     expect(container.querySelector('.chain-editor-actions')).toBeNull();
     const moreButton = getByRole('button', { name: '更多操作' });
     expect(moreButton.closest('.chain-editor-header-main')?.contains(getByRole('navigation', { name: '生成模式' }))).toBe(true);
-    expect(container.querySelector('header')?.classList.contains('grid-cols-1')).toBe(true);
   });
 
   it('更多按钮弹出底部操作面板，收齐全部低频动作，点击后关闭', () => {
@@ -243,14 +241,11 @@ describe('ChainEditorHeader 工具栏', () => {
     resizeWorkspace(1180);
     expect(window.innerWidth).toBe(1600);
     expect(view.container.querySelector('.chain-editor-actions')).toBeTruthy();
-    expect(view.container.querySelector('header')?.classList.contains('grid-cols-2')).toBe(true);
     expect(within(view.container.querySelector('.chain-editor-actions') as HTMLElement).getByRole('button', { name: '更多操作' })).toBeTruthy();
     resizeWorkspace(560);
     expect(view.container.querySelector('.chain-editor-actions')).toBeTruthy();
-    expect(view.container.querySelector('header')?.classList.contains('grid-cols-2')).toBe(true);
     resizeWorkspace(559);
     expect(view.container.querySelector('.chain-editor-actions')).toBeNull();
-    expect(view.container.querySelector('header')?.classList.contains('grid-cols-1')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
     const dialog = screen.getByRole('dialog', { name: '更多操作' });
     expect(dialog.classList.contains('fixed')).toBe(true);
@@ -267,7 +262,6 @@ describe('ChainEditorHeader 工具栏', () => {
     resizeWorkspace(560);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(within(view.container.querySelector('.chain-editor-actions') as HTMLElement).getByRole('button', { name: '更多操作' })).toBeTruthy();
-    expect(view.container.querySelector('header')?.classList.contains('grid-cols-2')).toBe(true);
     expect(view.container.querySelector('.chain-editor-actions')).toBeTruthy();
   });
 
@@ -289,7 +283,6 @@ describe('ChainEditorHeader 工具栏', () => {
     const view = renderHeader();
     document.documentElement.style.fontSize = '20px';
     expect(view.container.querySelector('.chain-editor-actions')).toBeTruthy();
-    expect(view.container.querySelector('header')?.classList.contains('grid-cols-2')).toBe(true);
     resizeWorkspace(550);
     fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
     resizeWorkspace(390, 390);
@@ -310,9 +303,7 @@ describe('ChainEditorHeader 工具栏', () => {
     const workspace = view.container.querySelector('.workspace-container')!;
     act(() => workspace.classList.add('workspace-editor-compact'));
     await waitFor(() => expect(view.container.querySelector('.chain-editor-actions')).toBeNull());
-    expect(view.container.querySelector('header')?.classList.contains('grid-cols-1')).toBe(true);
     act(() => workspace.classList.remove('workspace-editor-compact'));
     await waitFor(() => expect(view.container.querySelector('.chain-editor-actions')).toBeTruthy());
-    expect(view.container.querySelector('header')?.classList.contains('grid-cols-2')).toBe(true);
   });
 });

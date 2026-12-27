@@ -30,11 +30,12 @@ export const ChainEditorModeHeader: React.FC<ChainEditorModeHeaderProps> = ({
 }) => {
   useLanguage();
   const returnToCanvas = trajectory?.open && trajectory.panel === 'edit';
+  const trajectoryBackLabel = returnToCanvas ? t('返回轨迹画布') : isLaboratory ? t('返回实验室') : t('返回图片预览');
   // 返回按钮 + 当前模式下拉胶囊保持紧凑左对齐，把右侧空间让给同行的编辑分区。
   return (
     <div className="flex min-w-0 items-center gap-1 md:flex-none md:gap-2">
       <IconButton
-        label={trajectory?.open ? t(returnToCanvas ? '返回轨迹画布' : '返回实验室')
+        label={trajectory?.open ? trajectoryBackLabel
           : isLaboratory ? t("退出实验室，返回上一页面") : t("返回{0}列表", [t(entityLabel)])}
         onClick={() => trajectory?.open ? trajectory.toggle() : void onBack()}
         className={isLaboratory ? 'flex-none md:hidden' : 'flex-none'}
@@ -44,10 +45,10 @@ export const ChainEditorModeHeader: React.FC<ChainEditorModeHeaderProps> = ({
       <div className="min-w-0 md:flex-none">
         <GenerationModeNav activeMode={activeMode} onSelect={onSelectMode} disabled={isGenerating} />
       </div>
-      {isLaboratory && trajectory && (
+      {trajectory && (
         <button type="button" className="lab-trajectory-toggle mobile-touch inline-flex h-8 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800 aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700 dark:aria-pressed:bg-indigo-950 dark:aria-pressed:text-indigo-300"
           aria-label={t('创作轨迹')}
-          title={returnToCanvas ? t('返回轨迹画布') : trajectory.open ? t('返回实验室') : t('创作轨迹')}
+          title={trajectory.open ? trajectoryBackLabel : t('创作轨迹')}
           aria-pressed={trajectory.open && !returnToCanvas} onClick={trajectory.toggle}>
           <GitFork className="h-4 w-4" /><span className="hidden min-[390px]:inline md:hidden xl:inline">{t('轨迹')}</span>
         </button>

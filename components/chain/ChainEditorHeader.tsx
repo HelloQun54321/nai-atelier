@@ -566,8 +566,9 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
 
     return (
         <>
-        <header ref={headerRef} className={`chain-editor-header workspace-command-bar workspace-page-heading relative z-30 grid h-auto flex-shrink-0 items-center overflow-visible border-b border-gray-200 bg-white px-2 py-1 dark:border-gray-800/80 dark:bg-gray-900/90 md:px-4 lg:py-0 ${compact ? 'grid-cols-1' : 'grid-cols-2'}`}>
-            <div className={`chain-editor-header-main relative flex min-w-0 items-center gap-1.5 md:gap-2 ${compact ? '' : 'pr-4'}`}>
+        <header ref={headerRef} className="chain-editor-header workspace-command-bar workspace-page-heading relative z-30 flex h-auto flex-shrink-0 items-center overflow-visible border-b border-gray-200 bg-white px-2 py-1 dark:border-gray-800/80 dark:bg-gray-900/90 md:px-4 lg:py-0">
+            {/* 两侧先按内容分配宽度，避免轨迹入口挤掉编辑分区，右侧却仍留半栏空白。 */}
+            <div className={`chain-editor-header-main relative flex min-w-0 flex-[1_1_max-content] items-center gap-1.5 md:gap-2 ${compact ? '' : 'pr-4'}`}>
                 <ChainEditorModeHeader
                     isLaboratory={isPlayground}
                     entityLabel={isCharacterMode ? '自定义角色' : '风格串'}
@@ -578,11 +579,11 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                     onOpenComic={onOpenComic}
                     trajectory={trajectory}
                 />
-                {!compact && <div className="lab-header-tabs-slot flex min-w-0 flex-1 basis-[224px] items-center justify-center" />}
+                {!compact && <div className="lab-header-tabs-slot flex min-w-0 flex-[1_1_max-content] items-center justify-center" />}
                 {!compact && (
                     <div
                         aria-hidden="true"
-                        className={`lab-header-mirror-spacer hidden min-w-0 shrink-[999] grow-0 lg:block ${isPlayground ? 'basis-[112px]' : 'basis-[154px]'}`}
+                        className={`lab-header-mirror-spacer hidden min-w-0 flex-1 lg:block ${isPlayground ? 'max-w-[112px]' : 'max-w-[154px]'}`}
                     />
                 )}
                 {compact && !isPlayground && canSaveActiveModeToLibrary && isOwner && <div ref={saveAnchorRef} className="flex-none"><IconButton label={t(saveLabel)} data-icon-highlight={ownerSaveHighlighted ? 'save' : undefined} disabled={isUploading} aria-haspopup="dialog" aria-expanded={saveActionsOpen} onClick={() => { closeActions(); closeImport(); closeCopy(); setSaveActionsOpen(value => !value); }} className="mobile-touch"><Save className={ownerSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={ownerSaveHighlighted ? 2.2 : 2} /></IconButton></div>}
@@ -600,7 +601,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                 </IconButton></div>}
             </div>
 
-            {!compact && <div className="chain-editor-actions flex min-w-0 items-center justify-end gap-1.5 pl-2">
+            {!compact && <div className="chain-editor-actions flex flex-[1_0_max-content] items-center justify-end gap-1.5 pl-2">
                 {/* 高频输入与提示词库入口（低频辅助开关与重置收进更多菜单） */}
                 {canEdit && onReverseTag && <IconButton label={t('从图片反推 Tag')} title={t('上传或粘贴图片，识别后追加到当前模式的正面提示词')} onClick={onReverseTag}><ScanSearch /></IconButton>}
                 {canEdit && <div ref={importAnchorRef} className="relative flex-none">
@@ -693,7 +694,7 @@ export const ChainEditorHeader: React.FC<ChainEditorHeaderProps> = ({
                     isPlayground
                         ? <ToolbarButton aria-label={t("保存到库")} title={t("存为新风格串")} data-icon-highlight={forkSaveHighlighted ? 'save' : undefined} disabled={isUploading} onClick={handleFork} className="!px-2.5 xl:!px-3">
                             <Save className={forkSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={forkSaveHighlighted ? 2.2 : 2} />
-                            <span className="hidden xl:inline">{t("存为风格串")}</span>
+                            <span className="lab-save-label hidden xl:inline">{t("存为风格串")}</span>
                         </ToolbarButton>
                         : <IconButton label={forkLabel} data-icon-highlight={forkSaveHighlighted ? 'save' : undefined} disabled={isUploading} onClick={handleFork}><Save className={forkSaveHighlighted ? 'text-emerald-500 dark:text-emerald-400' : undefined} strokeWidth={forkSaveHighlighted ? 2.2 : 2} /></IconButton>
                 )}
