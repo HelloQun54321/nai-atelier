@@ -60,8 +60,8 @@ interface ComicToolbarProps {
   bookSpec?: ComicBookSpec;
   onLiveBookLayoutChange?: (patch: Partial<ComicBookSpec>, options?: { commit?: boolean; reorderNow?: boolean }) => void;
   centerSlot?: React.ReactNode;
-  /** 漫画画布容器 ref，用于将顶栏中区工具条与画布中心轴对齐。 */
-  canvasAnchorRef?: React.RefObject<HTMLElement | null>;
+  /** 纸张的水平中线，按浏览器视口坐标定位。 */
+  paperCenterX?: number;
   onUpdateDraft?: (updater: (current: ComicPageDraft) => ComicPageDraft, commit?: boolean) => void;
 }
 
@@ -93,7 +93,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   bookSpec,
   onLiveBookLayoutChange,
   centerSlot,
-  canvasAnchorRef,
+  paperCenterX,
   onUpdateDraft,
 }) => {
   useLanguage();
@@ -107,63 +107,49 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
   const centerInnerRef = useRef<HTMLDivElement>(null);
   const hasCenterSlot = Boolean(centerSlot);
 
-  // 将顶栏中区工具条按画布容器中心轴平移，并夹紧在可用中段轨道内防止与左右区重叠。
+  // 以纸张中线为轴分配工具区，宽度不足则由工具条收起文字，给两侧操作让位。
   useLayoutEffect(() => {
     const track = centerTrackRef.current;
     const inner = centerInnerRef.current;
     if (!track || !inner) return;
 
-    let observer: ResizeObserver | null = null;
-    let observedCanvas: HTMLElement | null = null;
     const update = () => {
-      const canvas = canvasAnchorRef?.current ?? null;
-      if (observer && canvas && canvas !== observedCanvas) {
-        observer.observe(canvas);
-        observedCanvas = canvas;
-      }
-      const trackRect = track.getBoundingClientRect();
-      const innerRect = inner.getBoundingClientRect();
-      const canvasRect = canvas?.getBoundingClientRect();
-      if (!canvas || !canvasRect || trackRect.width <= 0 || innerRect.width <= 0 || canvasRect.width <= 0) {
-        inner.style.transform = '';
-        return;
-      }
-      const trackCenter = trackRect.left + trackRect.width / 2;
-      const canvasCenter = canvasRect.left + canvasRect.width / 2;
-      const desiredShift = canvasCenter - trackCenter;
-      const maxShift = Math.max(0, (trackRect.width - innerRect.width) / 2 - 4);
-      const clampedShift = Math.round(Math.max(-maxShift, Math.min(maxShift, desiredShift)));
-      inner.style.transform = clampedShift === 0 ? '' : `translateX(${clampedShift}px)`;
+      const { left, width } = track.getBoundingClientRect();
+      const shift = paperCenterX === undefined ? 0 : paperCenterX - (left + width / 2);
+      // 单侧留出偏移量的两倍，余下区域的中心即为目标中线。至少留出六个图标的位置。
+      const margin = `clamp(0px, ${Math.round(Math.abs(shift) * 2)}px, 100% - 64 * var(--spacing))`;
+      inner.style.marginLeft = shift > 0 ? margin : '';
+      inner.style.marginRight = shift < 0 ? margin : '';
     };
 
-    observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
     observer?.observe(track);
-    observer?.observe(inner);
     update();
     window.addEventListener('resize', update);
     return () => {
       observer?.disconnect();
       window.removeEventListener('resize', update);
     };
-  }, [canvasAnchorRef, hasCenterSlot]);
+  }, [paperCenterX, hasCenterSlot]);
 
   const pages = book?.pages || [];
 
   return (
     <WorkspaceToolbar scrollable={false}>
-      <div className="relative flex w-full min-w-0 items-center gap-2">
+      <div className="@container relative flex w-full min-w-0 items-center gap-2">
       {/* 左区：文档面包屑 */}
       <div className="flex min-w-0 items-center gap-1.5">
         <button
           ref={breadcrumbBtnRef}
           type="button"
           aria-label={t('切换页面与作品')}
+          title={bookTitle || t('速写单页集')}
           aria-haspopup="dialog"
           aria-expanded={activePopover === 'breadcrumb'}
           onClick={() => togglePopover('breadcrumb')}
-          className="inline-flex h-9 min-w-0 items-center gap-2 rounded-xl px-2.5 transition-colors hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:hover:bg-gray-800"
+          className="inline-flex h-9 min-w-0 items-center gap-1 rounded-xl px-1 transition-colors hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 @[36rem]:gap-2 @[36rem]:px-2.5 dark:hover:bg-gray-800"
         >
-          <span className="max-w-32 truncate text-sm font-semibold text-gray-900 dark:text-gray-100 sm:max-w-44">
+          <span className="max-w-32 truncate text-sm font-semibold text-gray-900 dark:text-gray-100 sm:max-w-44 md:hidden md:@[36rem]:inline">
             {bookTitle || t('速写单页集')}
           </span>
           <span className="flex-none rounded-md bg-gray-100 px-1.5 py-0.5 text-micro font-medium tabular-nums text-gray-500 dark:bg-gray-800 dark:text-gray-400">
@@ -176,8 +162,8 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
 
       {/* 中区：桌面端内嵌画布工具条（由父级按断点注入），弹性占用中段空间并与左右区互不重叠 */}
       {centerSlot && (
-        <div ref={centerTrackRef} className="@container hidden min-w-0 flex-1 items-center justify-center px-1 md:flex">
-          <div ref={centerInnerRef} className="inline-flex min-w-0 max-w-full flex-none">
+        <div ref={centerTrackRef} className="hidden min-w-[min(16rem,45cqw)] flex-1 items-center px-1 md:flex">
+          <div ref={centerInnerRef} className="@container flex min-w-0 flex-1 justify-center">
             {centerSlot}
           </div>
         </div>
@@ -204,7 +190,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
               className="px-2 sm:px-2.5"
             >
               {saveState === 'saving' ? <InlineSpinner /> : saveState === 'saved' ? <Check /> : <Save />}
-              <span className="hidden sm:inline">
+              <span className="hidden sm:max-md:inline @[64rem]:inline">
                 {saveState === 'saving' ? t('保存中…') : saveState === 'saved' ? t('已保存') : t('保存')}
               </span>
             </ToolbarButton>
@@ -214,6 +200,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
           <ToolbarButton
             tone="neutral"
             aria-label={t('导出')}
+            title={t('导出')}
             aria-haspopup="dialog"
             aria-expanded={activePopover === 'export'}
             data-glass-active={activePopover === 'export' || undefined}
@@ -221,7 +208,7 @@ export const ComicToolbar: React.FC<ComicToolbarProps> = ({
             className={`px-2.5 sm:px-3 ${activePopover === 'export' ? 'bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:ring-indigo-800/60' : ''}`}
           >
             {exporting ? <InlineSpinner /> : <Download />}
-            <span className="hidden sm:inline">{exporting ? t('导出中…') : t('导出')}</span>
+            <span className="hidden sm:max-md:inline @[64rem]:inline">{exporting ? t('导出中…') : t('导出')}</span>
           </ToolbarButton>
         </span>
         {preferences && onUpdatePreferences && bookSpec && onLiveBookLayoutChange && (

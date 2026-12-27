@@ -83,16 +83,19 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
   onSaveCustomTemplate,
   onApplyCustomTemplate,
 }) => {
-  useLanguage();
+  const language = useLanguage();
   const isToolbar = placement === 'toolbar';
+  const shortLabels = language === 'zh-CN' || language === 'zh-TW';
   const toolButtonSizeClass = isToolbar ? 'h-8 w-8 rounded-lg' : 'h-10 w-10 rounded-xl max-[359px]:w-9';
-  // 桌面展开阈值配合去壳后的舒展宽度，窄桌面保持图标成组，避免挤压左右区。
-  const toolButtonExpandClass = isToolbar
-    ? '@[32rem]:w-auto @[32rem]:px-3'
-    : '@[46rem]:w-auto @[46rem]:px-3';
-  const toolButtonLabelClass = isToolbar
-    ? 'hidden whitespace-nowrap @[32rem]:inline'
-    : 'hidden whitespace-nowrap @[46rem]:inline';
+  // 桌面按纸张中线两边能容纳的宽度切换普通、紧凑和图标三档。
+  const toolButtonExpandClass = !isToolbar
+    ? '@[46rem]:w-auto @[46rem]:px-3'
+    : shortLabels
+      ? '@[26rem]:w-auto @[26rem]:px-1.5 @[32rem]:px-3'
+      : '@[33rem]:w-auto @[33rem]:px-1.5 @[38rem]:px-3';
+  const toolButtonLabelClass = !isToolbar
+    ? 'hidden @[46rem]:inline'
+    : shortLabels ? 'hidden @[26rem]:inline' : 'hidden @[33rem]:inline';
   // 桌面顶栏与手机工具坞共用同一激活/悬停反馈，跟随主题强调色并用内描边避免横向滚动容器裁切。
   const activeButtonClass = 'bg-[color-mix(in_srgb,var(--nai-accent)_12%,transparent)] text-[var(--nai-accent-text-700,#4338ca)] ring-1 ring-inset ring-[color-mix(in_srgb,var(--nai-accent)_34%,transparent)] dark:bg-[color-mix(in_srgb,var(--nai-accent)_22%,transparent)] dark:text-[var(--nai-accent-text-300,#a5b4fc)] dark:ring-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)]';
   const idleButtonClass = 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white';
@@ -131,7 +134,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
         : 'appearance-panel pointer-events-auto relative inline-flex min-w-0 max-w-full flex-none items-center whitespace-nowrap rounded-2xl border border-gray-200 bg-white/95 p-1 shadow-lg dark:border-gray-800 dark:bg-gray-900/95'}
     >
       {/* 内层横向滚动区：手机窄屏与极窄桌面均可滑动，避免工具组挤压左右区 */}
-      <div className={`flex min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${isToolbar ? 'gap-1.5' : 'gap-1'}`}>
+      <div className={`flex min-w-0 items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${isToolbar ? 'gap-1 @[16rem]:gap-1.5' : 'gap-0.5 min-[390px]:gap-1'}`}>
         {PRIMARY_TOOLS.map((item, index) => {
           const Icon = item.icon;
           const bubbleDisabled = dialogueMode === 'ai-bubble' && item.id === 'bubble';
@@ -157,7 +160,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                 <Icon className="h-4 w-4 flex-none" aria-hidden="true" />
                 <span className={toolButtonLabelClass}>{t(item.shortLabel)}</span>
               </button>
-              {index === 0 && <ToolbarDivider />}
+              {index === 0 && <ToolbarDivider className="hidden min-[360px]:block" />}
               {index === 0 && draft && onApplyTemplate && (
                 <button
                   type="button"
@@ -175,7 +178,7 @@ export const ComicToolRail: React.FC<ComicToolRailProps> = ({
                   <span className={toolButtonLabelClass}>{t('模板')}</span>
                 </button>
               )}
-              {index === 2 && <ToolbarDivider />}
+              {index === 2 && <ToolbarDivider className="hidden min-[360px]:block" />}
             </React.Fragment>
           );
         })}

@@ -210,6 +210,7 @@ import { ComicBreakoutModal } from './ComicBreakoutDialog';
 import { SplitSquareHorizontal, Undo2 as UndoRedraw } from 'lucide-react';
 import { ComicCanvas } from './ComicCanvas';
 import { ComicCanvasZoomBar } from './ComicCanvasZoomBar';
+import { useComicViewport } from './useComicViewport';
 import { ComicConflictDialog } from './ComicConflictDialog';
 import { ComicInspector, type ComicInspectorTab } from './ComicInspector';
 import { ComicPageStrip, ComicPageThumbVisual } from './ComicPageStrip';
@@ -615,7 +616,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   }, []);
   const defaultInspectorWidth = viewportWidth >= 1536 ? 400 : viewportWidth >= 1024 ? 360 : 340;
   const effectiveInspectorWidth = inspectorWidth ?? defaultInspectorWidth;
-  const [zoom, setZoom] = useState(0.62);
+  const { viewportRef, zoom, offsetX, centerX, fitCanvasToViewport, handleManualZoomChange } = useComicViewport(draft);
   const [exporting, setExporting] = useState(false);
   const [customTemplates, setCustomTemplates] = useState<ComicCustomTemplate[]>(() => loadCustomComicTemplates());
   const latestCustomTemplatesRef = useRef<ComicCustomTemplate[]>(customTemplates);
@@ -797,7 +798,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     fallbackBlobUrlsRef.current.clear();
   }, []);
 
-  const canvasWrapRef = useRef<HTMLDivElement>(null);
   const comicAgentScopeRef = useRef<HTMLDivElement | null>(null);
 
   // 启动时从 D1 书架同步作品与页序（离线或未重启后端时优雅保留本地缓存）
@@ -1066,54 +1066,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
   useEffect(() => subscribeGenerationSeries(() => {
     setSessionTick(tick => tick + 1);
   }), []);
-
-  const userZoomedManuallyRef = useRef(false);
-
-  // 自动计算更舒展的画布初始缩放：桌面底栏已并入顶栏（纵向扣 56），手机保留底部工具坞（纵向扣 80）
-  const fitCanvasToViewport = useCallback((targetW = draft.width, targetH = draft.height) => {
-    const host = canvasWrapRef.current;
-    if (!host) return;
-    const availW = Math.max(240, host.clientWidth - 48);
-    const mobileDockInset = typeof window !== 'undefined' && window.innerWidth < 768;
-    const availH = Math.max(240, host.clientHeight - (mobileDockInset ? 80 : 56));
-    const ratio = Math.min(availW / targetW, availH / targetH, 1.25);
-    setZoom(Math.max(0.25, Math.round(ratio * 100) / 100));
-  }, [draft.width, draft.height]);
-
-  const handleManualZoomChange = useCallback((nextZoom: number) => {
-    userZoomedManuallyRef.current = true;
-    setZoom(nextZoom);
-  }, []);
-
-  const handleZoomFit = useCallback(() => {
-    userZoomedManuallyRef.current = false;
-    fitCanvasToViewport();
-  }, [fitCanvasToViewport]);
-
-  useEffect(() => {
-    if (userZoomedManuallyRef.current) return;
-    const frame = window.requestAnimationFrame(() => fitCanvasToViewport());
-    return () => window.cancelAnimationFrame(frame);
-  }, [fitCanvasToViewport]);
-
-  useEffect(() => {
-    const host = canvasWrapRef.current;
-    if (!host || typeof ResizeObserver === 'undefined') return;
-    let rafId: number | null = null;
-    const observer = new ResizeObserver(() => {
-      if (userZoomedManuallyRef.current) return;
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        if (!userZoomedManuallyRef.current) fitCanvasToViewport();
-      });
-    });
-    observer.observe(host);
-    return () => {
-      observer.disconnect();
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
-    };
-  }, [fitCanvasToViewport]);
 
   const applyDraftChange = useCallback((
     updater: (current: ComicPageDraft) => ComicPageDraft,
@@ -3604,7 +3556,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
     setRedoStack([]);
     setSelection(defaultPanelSelection(page.panels));
     writeActiveBookPointer(bookId, page.id);
-    fitCanvasToViewport(page.width, page.height);
+    fitCanvasToViewport();
   }, [fitCanvasToViewport, generatingMode, notify, persistBooks]);
 
   // 冲突恢复 1：加载另一标签页的最新版本（丢弃本页冲突改写）
@@ -3776,7 +3728,6 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       const nextBooks = [created, ...booksRef.current];
       persistBooks(nextBooks, created);
       switchToPage(created.id, firstPage);
-      fitCanvasToViewport(firstPage.width, firstPage.height);
       setBookSpecModal(null);
       setBookshelfOpen(false);
       notify(t('已新建作品「{0}」', [created.title]));
@@ -3797,7 +3748,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
       syncedActivePage = syncComicLayerStack(computeNextPage(draft));
       applyDraftChange(computeNextPage, true);
       if (dimsChanged) {
-        fitCanvasToViewport(spec.width, spec.height);
+        fitCanvasToViewport();
       }
     }
 
@@ -5446,7 +5397,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           bookSpec={activeBookSpec}
           onLiveBookLayoutChange={handleLiveBookLayoutChange}
           centerSlot={isMobileViewport ? null : toolRailNode}
-          canvasAnchorRef={canvasWrapRef}
+          paperCenterX={centerX}
           onUpdateDraft={applyDraftChange}
         />
 
@@ -5635,12 +5586,9 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           );
         })()}
 
-        <div
-          ref={canvasWrapRef}
-          className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden"
-        >
+        <div className="@container relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {recent && !generatingMode && (
-            <div className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 rounded-xl bg-white p-1 text-xs shadow-md dark:bg-gray-900">
+            <div style={{ marginLeft: offsetX }} className="absolute left-1/2 top-2 z-20 flex -translate-x-1/2 rounded-xl bg-white p-1 text-xs shadow-md dark:bg-gray-900">
               <button type="button" className="flex h-9 touch-none select-none items-center gap-1 whitespace-nowrap rounded-lg px-2 hover:bg-gray-100 dark:hover:bg-gray-800"
                 aria-pressed={comparing}
                 onContextMenu={e => e.preventDefault()}
@@ -5667,6 +5615,8 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
           )}
           <ComicCanvas
             draft={canvasDraft}
+            viewportRef={viewportRef}
+            paperOffsetX={offsetX}
             activeTool={activeTool}
             drawPanelAsOverlay={drawPanelAsOverlay}
             autoAvoidPanels={comicPrefs.autoAvoidPanels}
@@ -5701,7 +5651,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
             onCleanBubbleInRect={rect => void handleCleanBubbleInRect(rect)}
             onCommitLamaEraseStroke={(points, size) => void handleCommitLamaEraseStroke(points, size)}
             onZoomChange={handleManualZoomChange}
-            onZoomFit={handleZoomFit}
+            onZoomFit={fitCanvasToViewport}
             onToggleSnap={() => applyDraftChange(cur => ({ ...cur, snapEnabled: !cur.snapEnabled }), true)}
             onUpdatePanel={handleUpdatePanel}
             onBatchUpdatePanels={handleBatchUpdatePanels}
@@ -5772,7 +5722,7 @@ export const ComicStudio: React.FC<ComicStudioProps> = ({
               zoom={zoom}
               className="pointer-events-auto"
               onZoomChange={handleManualZoomChange}
-              onZoomFit={handleZoomFit}
+              onZoomFit={fitCanvasToViewport}
             />
           </div>
         </div>

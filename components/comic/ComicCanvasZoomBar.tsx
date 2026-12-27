@@ -1,8 +1,9 @@
 import React from 'react';
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import { t } from '../../services/i18n';
+import { stepComicZoom } from './useComicViewport';
 
-/** 底部极简缩放悬浮胶囊（与底部工具胶囊同高 44px 并排居中，点击百分比一键适应屏幕）。 */
+/** 画布右下角的缩放条，点击百分比恢复整页显示。 */
 export const ComicCanvasZoomBar: React.FC<{
   zoom: number;
   className?: string;
@@ -18,8 +19,9 @@ export const ComicCanvasZoomBar: React.FC<{
     <button
       type="button"
       aria-label={t('缩小画布')}
-      onClick={() => onZoomChange(Math.max(0.25, Number((zoom - 0.1).toFixed(2))))}
-      className="flex h-9 w-9 items-center justify-center rounded-xl text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+      disabled={zoom <= 0.25}
+      onClick={() => onZoomChange(stepComicZoom(zoom, -1))}
+      className="flex h-9 w-9 items-center justify-center rounded-xl text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-40 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
     >
       <ZoomOut className="h-4 w-4" aria-hidden="true" />
     </button>
@@ -35,8 +37,9 @@ export const ComicCanvasZoomBar: React.FC<{
     <button
       type="button"
       aria-label={t('放大画布')}
-      onClick={() => onZoomChange(Math.min(3, Number((zoom + 0.1).toFixed(2))))}
-      className="flex h-9 w-9 items-center justify-center rounded-xl text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+      disabled={zoom >= 3}
+      onClick={() => onZoomChange(stepComicZoom(zoom, 1))}
+      className="flex h-9 w-9 items-center justify-center rounded-xl text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-40 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
     >
       <ZoomIn className="h-4 w-4" aria-hidden="true" />
     </button>

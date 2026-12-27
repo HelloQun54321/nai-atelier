@@ -61,6 +61,7 @@ import type {
 import { blendModeToCss, COMIC_ACCENT_COLOR, DrawingLayerCanvas, renderStickerSvg } from './ComicCanvasArtwork';
 import { ComicBubbleFloatingBar } from './ComicCanvasFloatingToolbars';
 import { ComicCanvasContextMenu } from './ComicCanvasContextMenu';
+import { stepComicZoom } from './useComicViewport';
 import { ComicBreakoutArtwork } from './ComicBreakoutArtwork';
 import { ANCHOR_META, getComicAnchorCanvasCaption } from './ComicInspectorShared';
 
@@ -128,6 +129,8 @@ interface ComicCanvasProps {
   hidePanelBadges?: boolean;
   selection: ComicSelection;
   zoom: number;
+  viewportRef?: React.RefObject<HTMLDivElement | null>;
+  paperOffsetX?: number;
   brushColor: string;
   brushSize: number;
   brushOpacity: number;
@@ -238,6 +241,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   hidePanelBadges = false,
   selection,
   zoom,
+  viewportRef,
+  paperOffsetX = 0,
   brushColor,
   brushSize,
   brushOpacity,
@@ -293,7 +298,8 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const isMonochrome = draft.colorMode === 'monochrome';
   const isDarkPageBase = (draft.backgroundColor || '').toLowerCase() === '#0f172a';
   const isDarkPanelSurface = isDarkPageBase;
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const localScrollRef = useRef<HTMLDivElement>(null);
+  const scrollRef = viewportRef ?? localScrollRef;
   const stageRef = useRef<HTMLDivElement>(null);
   const inlineTextareaRef = useRef<HTMLTextAreaElement>(null);
   const sampledImageCacheRef = useRef<Map<string, Promise<HTMLImageElement>>>(new Map());
@@ -372,7 +378,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
   const displayW = Math.round(pageW * zoom);
   const displayH = Math.round(pageH * zoom);
   // 屏幕等宽缩放系数：让 SVG 选区控制点（8px 方块）与旋转柄（14px 圆形）在任意缩放下保持固定物理像素
-  const invZ = 1 / Math.max(0.25, zoom);
+  const invZ = 1 / zoom;
   const handleSize = 8 * invZ;
   const rotHandleR = 7 * invZ;
 
@@ -428,12 +434,13 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
-      const delta = event.deltaY < 0 ? 0.1 : -0.1;
-      onZoomChange(Math.max(0.25, Math.min(3, Number((zoom + delta).toFixed(2)))));
+      if (!event.deltaY) return;
+      const next = stepComicZoom(zoom, event.deltaY < 0 ? 1 : -1);
+      if (next !== zoom) onZoomChange(next);
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [zoom, onZoomChange]);
+  }, [zoom, onZoomChange, scrollRef]);
 
   const toNormalizedPoint = (clientX: number, clientY: number): ComicPoint => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -968,7 +975,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         const distance = Math.hypot((pt.x - drag.startPoint.x) * displayW, (pt.y - drag.startPoint.y) * displayH);
         if (distance < (event.pointerType === 'touch' ? 8 : 3)) return;
       }
-      const thresholdPx = (event.pointerType === 'touch' ? 10 : 7) / Math.max(0.25, zoom);
+      const thresholdPx = (event.pointerType === 'touch' ? 10 : 7) * invZ;
       const snapEnabled = !event.altKey && draft.snapEnabled;
       const siblings = draft.panels.filter(p => p.id !== drag.panelId).map(getEffectiveManualPoly);
       let rotation = 'origRotation' in drag ? drag.origRotation : drag.rotation;
@@ -1430,6 +1437,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         <div
           role="status"
           aria-live="polite"
+          style={{ marginLeft: paperOffsetX }}
           className="pointer-events-none absolute top-3 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/70 bg-white/80 px-3 py-1.5 text-xs font-medium text-gray-700 shadow-lg shadow-black/10 backdrop-blur-sm dark:border-white/10 dark:bg-gray-900/75 dark:text-gray-100"
         >
           <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500 dark:text-indigo-400" aria-hidden="true" />
@@ -1444,10 +1452,9 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
         onPointerMove={handleViewportPointerMove}
         onPointerUp={e => finishDrag(e)}
         onPointerCancel={e => finishDrag(e)}
-        className={`relative min-h-0 flex-1 overflow-auto ${isPanningMode ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+        className={`relative min-h-0 flex-1 overflow-auto px-6 pt-4 pb-16 md:px-[clamp(1rem,20cqw-3rem,2rem)] md:pb-[60px] ${isPanningMode ? (drag?.kind === 'pan-viewport' ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
       >
-        {/* 上方留出贴纸边手柄的点击区，底部避开缩放浮条。 */}
-        <div className="flex h-max min-h-full w-max min-w-full items-center justify-center px-6 pt-4 pb-16 md:px-8 md:pb-[60px]">
+        <div className="flex h-max min-h-full w-max min-w-full items-center justify-center">
           <div
             ref={stageRef}
             role="application"
@@ -1483,6 +1490,7 @@ export const ComicCanvas: React.FC<ComicCanvasProps> = ({
               setContextMenu({ x: event.clientX, y: event.clientY });
             }}
             style={{
+              left: paperOffsetX,
               width: displayW,
               height: displayH,
               backgroundColor: draft.backgroundColor || '#ffffff',

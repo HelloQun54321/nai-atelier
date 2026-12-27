@@ -976,19 +976,20 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     expect(within(switchDialog).getByText(/有 1 个手工气泡会被忽略/)).toBeTruthy();
     fireEvent.click(within(switchDialog).getByRole('button', { name: '仅忽略' }));
 
-    // 画布不再渲染历史手工气泡并清除选中态
-    await waitFor(() => expect(stage.textContent).not.toContain('是啊。吃什么'));
+    // 等待模式切换和工具复位都生效，再检查后续快捷键。
+    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
+    await waitFor(() => {
+      expect(stage.textContent).not.toContain('是啊。吃什么');
+      expect(within(rail).getByRole('button', { name: '选择与移动' }).getAttribute('aria-pressed')).toBe('true');
+    });
     expect(screen.queryByText('当前对白气泡')).toBeNull();
     expect(screen.queryByRole('toolbar', { name: '气泡快捷编辑条' })).toBeNull();
 
-    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
     const bubbleBtn = within(rail).getByRole('button', { name: '添加气泡' }) as HTMLButtonElement;
     expect(bubbleBtn.disabled).toBe(true);
     expect(bubbleBtn.getAttribute('aria-disabled')).toBe('true');
     expect(bubbleBtn.getAttribute('title')).toBe('当前为 AI 出气泡模式，后期请使用文字或涂抹遮字');
     expect(bubbleBtn.getAttribute('aria-pressed')).toBe('false');
-    expect(within(rail).getByRole('button', { name: '选择与移动' }).getAttribute('aria-pressed')).toBe('true');
-
     // 快捷键 B 在 AI 出气泡模式下不激活气泡工具
     fireEvent.keyDown(window, { key: 'b' });
     expect(bubbleBtn.getAttribute('aria-pressed')).toBe('false');
@@ -1840,32 +1841,6 @@ describe('ComicStudio Phase 1 redesigned 4-block workbench', () => {
     fireEvent.click(within(screen.getByRole('banner')).getByRole('button', { name: '撤销' }));
     expect(readOverlayOrder()).toEqual(['bubble', 'text']);
     await waitFor(() => expect(readStackOrder()).toEqual(['text', 'bubble']));
-  });
-
-  it('aligns the top toolbar rail to the canvas center and clamps within the center track', () => {
-    renderStudio();
-    const rail = screen.getByRole('toolbar', { name: '漫画画布工具' });
-    const inner = rail.parentElement as HTMLElement;
-    const track = inner.parentElement as HTMLElement;
-    const stage = screen.getByRole('application', { name: '漫画分镜画布' });
-    const canvas = stage.closest('[class~="@container"]') as HTMLElement;
-    expect(track.className).toContain('flex-1');
-    expect(inner.className).toContain('inline-flex');
-    expect(canvas).toBeTruthy();
-    expect(inner.style.transform).toBe('');
-
-    const rect = (left: number, width: number) => ({ left, width } as DOMRect);
-    inner.getBoundingClientRect = () => rect(0, 300);
-    track.getBoundingClientRect = () => rect(200, 600);
-    canvas.getBoundingClientRect = () => rect(260, 600);
-    fireEvent(window, new Event('resize'));
-    expect(inner.style.transform).toBe('translateX(60px)');
-
-    track.getBoundingClientRect = () => rect(200, 400);
-    inner.getBoundingClientRect = () => rect(200, 320);
-    canvas.getBoundingClientRect = () => rect(400, 600);
-    fireEvent(window, new Event('resize'));
-    expect(inner.style.transform).toBe('translateX(36px)');
   });
 
   it('keeps default page titles aligned with page order after reordering pages', () => {
