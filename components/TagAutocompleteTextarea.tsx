@@ -1,7 +1,8 @@
 import { t, useLanguage, getLanguage } from '../services/i18n';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, ChevronDown, Copy, Eraser, Eye, EyeOff, Info, Languages, LoaderCircle, ScanSearch, Trash2, Undo2 } from 'lucide-react';
+import { AlertTriangle, Braces, ChevronDown, Copy, Eraser, Eye, EyeOff, Hash, Info, Languages, ListPlus, LoaderCircle, RemoveFormatting, ScanSearch, Trash2, Undo2 } from 'lucide-react';
+import './promptTagToolbar.css';
 import type { PromptTagLibraryTarget } from './PromptTagLibraryInfo';
 import { InlineSpinner } from './DesignSystem';
 import { InfoPopover } from './InfoPopover';
@@ -148,7 +149,7 @@ interface TagAutocompleteTextareaProps extends Omit<React.TextareaHTMLAttributes
   autoHeightMax?: string;
   /** 允许拖拽右下角调整输入框与翻译区高度；自动高度作默认，拖拽后锁定手动高度。 */
   resizable?: boolean;
-  /** 窄侧栏紧凑双行权重与操作栏排版，避免折成松散三行。 */
+  /** 窄侧栏使用紧凑尺寸，权重与其他操作各自成组。 */
   compactToolbar?: boolean;
   /** 为 true 时仅在选中 Tag 后显示权重控制栏，平时收起减噪。 */
   weightControlsOnSelect?: boolean;
@@ -272,7 +273,7 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
   onCompositionEnd,
   ...textareaProps
 }) => {
-  useLanguage();
+  const language = useLanguage();
   const library = usePromptLibrary();
   const personalLibrary = libraryEnabled ? library : null;
   const completionEnabled = tagAssistEnabled || !!personalLibrary;
@@ -1694,6 +1695,10 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
         const onlyMutedSelected = selectedMutedIds.size > 0 && selectedTokens.length === 0;
         const showToolbar = currentTranslations.length > 0 || visibleMutedTags.length > 0 || historyRef.current.past.length > 0;
         const showWeightControls = !weightControlsOnSelect || selectedTokens.length > 0;
+        const weightDisabled = !editable || !selectedTokens.length;
+        const mixedLabel = language.startsWith('zh') ? t("不同权重") : t("混合");
+        const toolSize = compactToolbar ? 'h-7 w-7' : 'h-8 w-8';
+        const toolIcon = compactToolbar ? 'h-3.5 w-3.5' : 'h-4 w-4';
         const renderTranslateError = (heightClass: string) => translationError ? (
           <InfoPopover label={t("翻译失败详情")} preserveSelection content={translationError} className={`mobile-touch ${heightClass} min-w-0 flex-1 truncate text-left text-micro text-red-500 underline decoration-dotted underline-offset-2`}>{translationError}</InfoPopover>
         ) : null;
@@ -1710,8 +1715,8 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
               ? (tagTranslationMode === 'ai' ? t("使用当前助手模型翻译 {0} 个词库缺失项", [missingTags.length]) : t("使用免费翻译补全 {0} 个词库缺失项", [missingTags.length]))
               : t("使用当前助手模型重译 {0} 个免费机翻项", [freeTranslatedTags.length])}
           >
-            {translationLoading ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <Languages className="h-3.5 w-3.5" />}
-            {translationLoading ? t("翻译中") : missingTags.length > 0 ? t("翻译缺失项 {0}", [missingTags.length]) : t("AI 重译 {0}", [freeTranslatedTags.length])}
+            {translationLoading ? <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <Languages className="h-3.5 w-3.5 shrink-0" />}
+            <span className="truncate">{translationLoading ? t("翻译中") : missingTags.length > 0 ? t("翻译缺失项 {0}", [missingTags.length]) : t("AI 重译 {0}", [freeTranslatedTags.length])}</span>
           </button>
         ) : showCollapsibleTranslateButton ? (
           <button
@@ -2116,27 +2121,22 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
             {insertionSlot({ kind: 'top', index: currentTranslations.length }, 'end', t('在末尾插入提示词'))}
           </div>
           {showToolbar && (
-          <div className={`mt-1.5 border-t border-gray-200/70 pt-1.5 dark:border-gray-700/70 ${compactToolbar ? 'flex flex-col gap-1.5' : 'flex min-h-7 flex-wrap items-center gap-1'}`}>
-            {compactToolbar ? (
-              <>
-                {/* 窄栏第 1 行：权重类型 + 添加 + 增减 + 移除，紧凑单行排布 */}
-                {showWeightControls && <div className="flex flex-wrap items-center gap-1">
-                  <div role="group" aria-label={t("权重类型")} title={t("权重类型")} data-segmented-size="sm" className="appearance-segmented segmented-track flex h-7 shrink-0 items-stretch overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => setWeightKind('brace')}
-                      aria-pressed={weightKind === 'brace'}
-                      className="mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2 text-meta leading-none transition-colors"
-                    >{t("括号")}</button>
-                    <button
-                      type="button"
-                      onClick={() => setWeightKind('numeric')}
-                      aria-pressed={weightKind === 'numeric'}
-                      className="mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2 text-meta leading-none transition-colors"
-                    >{t("数值")}</button>
+            <div className="prompt-tag-toolbar mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-gray-200/70 pt-1.5 dark:border-gray-700/70" data-compact={compactToolbar || undefined}>
+              {showWeightControls && (
+                <div className="prompt-weights" role="group" aria-label={t("权重")}>
+                  <div role="group" aria-label={t("权重类型")} className="prompt-weight-kind grid grid-cols-2">
+                    <button type="button" data-control-size="custom" aria-label={t("括号")} title={t("括号")}
+                      onClick={() => setWeightKind('brace')} aria-pressed={weightKind === 'brace'}>
+                      <Braces aria-hidden="true" /><span>{t("括号")}</span>
+                    </button>
+                    <button type="button" data-control-size="custom" aria-label={t("数值")} title={t("数值")}
+                      onClick={() => setWeightKind('numeric')} aria-pressed={weightKind === 'numeric'}>
+                      <Hash aria-hidden="true" /><span>{t("数值")}</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
+                  <button type="button" data-control-size="custom" className="prompt-weight-action"
+                    aria-label={t("添加权重")} title={t("把选中的 Tag 按当前选择的类型添加/转换权重")}
+                    disabled={weightDisabled}
                     onClick={() => {
                       const parsed = Number(weightInput);
                       const numericWeight = weightInputEdited && weightInput.trim() && Number.isFinite(parsed) ? parsed
@@ -2144,146 +2144,61 @@ export const TagAutocompleteTextarea: React.FC<TagAutocompleteTextareaProps> = (
                       applyWeightWrap(weightKind, weightKind === 'numeric' ? numericWeight : undefined);
                       setWeightInputEdited(false);
                     }}
-                    disabled={!editable || !selectedTokens.length}
-                    className={`mobile-touch inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-1.5 text-meta font-semibold leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
-                    title={t("把选中的 Tag 按当前选择的类型添加/转换权重")}
-                  >{t("添加权重")}</button>
-                  <div className={`flex h-7 shrink-0 items-stretch overflow-hidden whitespace-nowrap rounded-md ring-1 ring-inset transition-colors [&>button]:shrink-0 ${selectedTokens.length ? 'ring-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)]' : 'ring-gray-200 opacity-50 dark:ring-gray-700'}`}>
-                    <button
-                      type="button"
+                  >
+                    <ListPlus aria-hidden="true" /><span>{t("添加权重")}</span><span className="prompt-weight-short">{t("添加")}</span>
+                  </button>
+                  <div className="prompt-weight-stepper" data-disabled={weightDisabled || undefined}>
+                    <button type="button" data-control-size="custom" disabled={weightDisabled}
                       onClick={event => applyWeight('down', undefined, event.shiftKey ? 0.01 : 0.1)}
-                      disabled={!editable || !selectedTokens.length}
-                      className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center px-1.5 text-meta font-bold leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
-                      title={t("减弱权重：括号减一层，数值减 0.1（Shift 为 0.01）")}
-                    >−</button>
-                    {weightKind === 'numeric' ? <input
-                      value={weightInput}
-                      onChange={event => {
-                        const raw = event.target.value.replace(/[^\d.-]/g, '');
-                        setWeightInput(raw.startsWith('-') ? `-${raw.slice(1).replace(/-/g, '')}` : raw.replace(/-/g, ''));
-                        setWeightInputEdited(true);
-                      }}
-                      onBlur={commitWeightInput}
-                      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitWeightInput(); } }}
-                      disabled={!editable || !selectedTokens.length}
-                      inputMode="decimal"
-                      data-composite-input="true"
-                      aria-label={t("数值权重")}
-                      placeholder={t(differentWeights ? "不同" : "权重")}
-                      title={t("输入数值权重后回车，作用于选中的整组")}
-                      className="mobile-touch h-full w-12 shrink-0 border-x border-gray-200 bg-transparent px-1 text-center font-mono text-meta text-gray-600 placeholder:text-gray-400 focus:outline-none dark:border-gray-700 dark:text-gray-300 dark:placeholder:text-gray-500"
-                    /> : <output aria-label={t("权重倍率")} className="mobile-touch flex h-full min-w-11 shrink-0 items-center justify-center border-x border-gray-200 px-1.5 font-mono text-meta text-gray-600 dark:border-gray-700 dark:text-gray-300">
-                      {differentWeights ? t("不同") : displayedWeight || '—'}
-                    </output>}
-                    <button
-                      type="button"
+                      title={t("减弱权重：括号减一层，数值减 0.1（Shift 为 0.01）")}>−</button>
+                    {weightKind === 'numeric' ? (
+                      <input
+                        value={weightInput}
+                        onChange={event => {
+                          // 允许负向权重，只保留开头的负号与数字、小数点。
+                          const raw = event.target.value.replace(/[^\d.-]/g, '');
+                          setWeightInput(raw.startsWith('-') ? `-${raw.slice(1).replace(/-/g, '')}` : raw.replace(/-/g, ''));
+                          setWeightInputEdited(true);
+                        }}
+                        onBlur={commitWeightInput}
+                        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitWeightInput(); } }}
+                        disabled={weightDisabled}
+                        inputMode="decimal"
+                        data-composite-input="true"
+                        data-control-size="custom"
+                        aria-label={t("数值权重")}
+                        placeholder={differentWeights ? mixedLabel : t("权重")}
+                        title={t("输入数值权重后回车，作用于选中的整组")}
+                      />
+                    ) : (
+                      <output aria-label={t("权重倍率")} title={differentWeights ? t("不同权重") : displayedWeight}>
+                        {differentWeights ? mixedLabel : displayedWeight || t("权重")}
+                      </output>
+                    )}
+                    <button type="button" data-control-size="custom" disabled={weightDisabled}
                       onClick={event => applyWeight('up', undefined, event.shiftKey ? 0.01 : 0.1)}
-                      disabled={!editable || !selectedTokens.length}
-                      className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center px-1.5 text-meta font-bold leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
-                      title={t("增强权重：括号加一层，数值加 0.1（Shift 为 0.01）")}
-                    >+</button>
+                      title={t("增强权重：括号加一层，数值加 0.1（Shift 为 0.01）")}>+</button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => applyWeight('remove')}
-                    disabled={!editable || !selectedTokens.length}
-                    className={`mobile-touch ml-auto inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-1.5 text-meta font-semibold leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
-                  >{t("移除权重")}</button>
-                </div>}
-                {/* 窄栏第 2 行：翻译缺失项 + 右对齐撤销/屏蔽/删除（不再出现孤立第 3 行） */}
-                <div className="flex items-center gap-1">
-                  {!collapsibleTranslations && renderTranslateError('h-7')}
-                  {!collapsibleTranslations && renderTranslateButton('h-7', 'px-1.5')}
-                  <div className="ml-auto flex shrink-0 items-center gap-1">
-                    <button type="button" aria-label={t("撤销")} title={t("撤销")} disabled={!editable || !historyRef.current.past.length} onClick={() => moveHistory()} className="mobile-touch flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-gray-800"><Undo2 className="h-3.5 w-3.5" /></button>
-                    {renderMuteOrRestoreButton('h-7 w-7', 'h-3.5 w-3.5')}
-                    {renderDeleteButton('h-7 w-7', 'h-3.5 w-3.5')}
-                  </div>
+                  <button type="button" data-control-size="custom" className="prompt-weight-action"
+                    aria-label={t("移除权重")} title={t("移除权重")}
+                    onClick={() => applyWeight('remove')} disabled={weightDisabled}>
+                    <RemoveFormatting aria-hidden="true" /><span>{t("移除权重")}</span><span className="prompt-weight-short">{t("移除")}</span>
+                  </button>
                 </div>
-              </>
-            ) : <>
-            {showWeightControls && <>
-            <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
-              <div role="group" aria-label={t("权重类型")} title={t("权重类型")} data-segmented-size="sm" className="appearance-segmented segmented-track flex h-8 shrink-0 items-stretch overflow-hidden max-md:h-11">
-              <button
-                type="button"
-                onClick={() => setWeightKind('brace')}
-                aria-pressed={weightKind === 'brace'}
-                className="mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2.5 text-meta leading-none transition-colors"
-              >{t("括号")}</button>
-              <button
-                type="button"
-                onClick={() => setWeightKind('numeric')}
-                aria-pressed={weightKind === 'numeric'}
-                className="mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2.5 text-meta leading-none transition-colors"
-              >{t("数值")}</button>
+              )}
+              <div className="prompt-tag-actions flex min-w-0 items-center gap-1">
+                {!collapsibleTranslations && renderTranslateError(compactToolbar ? 'h-7' : 'h-8')}
+                {!collapsibleTranslations && renderTranslateButton(compactToolbar ? 'h-7' : 'h-8', 'px-1.5')}
+                <div className="ml-auto flex shrink-0 items-center gap-1">
+                  <button type="button" aria-label={t("撤销")} title={t("撤销")} disabled={!editable || !historyRef.current.past.length}
+                    onClick={() => moveHistory()} className={`mobile-touch flex ${toolSize} shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-gray-800`}>
+                    <Undo2 className={toolIcon} aria-hidden="true" />
+                  </button>
+                  {renderMuteOrRestoreButton(toolSize, toolIcon)}
+                  {renderDeleteButton(toolSize, toolIcon)}
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const parsed = Number(weightInput);
-                  const numericWeight = weightInputEdited && weightInput.trim() && Number.isFinite(parsed) ? parsed
-                    : hasSelectedWeight && !differentWeights && Number.isFinite(selectedWeightValue) ? selectedWeightValue : undefined;
-                  applyWeightWrap(weightKind, weightKind === 'numeric' ? numericWeight : undefined);
-                  setWeightInputEdited(false);
-                }}
-                disabled={!editable || !selectedTokens.length}
-                className={`mobile-touch inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-2 text-meta font-semibold leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
-                title={t("把选中的 Tag 按当前选择的类型添加/转换权重")}
-              >{t("添加权重")}</button>
             </div>
-            <div className={`flex h-8 shrink-0 items-stretch overflow-hidden whitespace-nowrap rounded-md ring-1 ring-inset transition-colors max-md:h-11 [&>button]:shrink-0 ${selectedTokens.length ? 'ring-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)]' : 'ring-gray-200 opacity-50 dark:ring-gray-700'}`}>
-              <button
-                type="button"
-                onClick={event => applyWeight('down', undefined, event.shiftKey ? 0.01 : 0.1)}
-                disabled={!editable || !selectedTokens.length}
-                className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2 text-meta font-bold leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
-                title={t("减弱权重：括号减一层，数值减 0.1（Shift 为 0.01）")}
-              >−</button>
-              {weightKind === 'numeric' ? <input
-                value={weightInput}
-                onChange={event => {
-                  // 允许负向权重：只保留开头的负号与数字、小数点，其余字符过滤掉。
-                  const raw = event.target.value.replace(/[^\d.-]/g, '');
-                  setWeightInput(raw.startsWith('-') ? `-${raw.slice(1).replace(/-/g, '')}` : raw.replace(/-/g, ''));
-                  setWeightInputEdited(true);
-                }}
-                onBlur={commitWeightInput}
-                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitWeightInput(); } }}
-                disabled={!editable || !selectedTokens.length}
-                inputMode="decimal"
-                data-composite-input="true"
-                aria-label={t("数值权重")}
-                placeholder={t(differentWeights ? "不同权重" : "权重")}
-                title={t("输入数值权重后回车，作用于选中的整组")}
-                className={`${differentWeights ? 'w-36' : 'w-20'} mobile-touch h-full shrink-0 border-x border-gray-200 bg-transparent px-1 py-1 text-center font-mono text-meta text-gray-600 placeholder:text-gray-400 focus:outline-none dark:border-gray-700 dark:text-gray-300 dark:placeholder:text-gray-500`}
-              /> : <output aria-label={t("权重倍率")} className="mobile-touch flex h-full min-w-20 shrink-0 items-center justify-center border-x border-gray-200 px-2 py-1 font-mono text-meta text-gray-600 dark:border-gray-700 dark:text-gray-300">
-                {differentWeights ? t("不同权重") : displayedWeight || '—'}
-              </output>}
-              <button
-                type="button"
-                onClick={event => applyWeight('up', undefined, event.shiftKey ? 0.01 : 0.1)}
-                disabled={!editable || !selectedTokens.length}
-                className={`mobile-touch inline-flex h-full shrink-0 items-center justify-center px-2 text-meta font-bold leading-none transition-colors hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)] disabled:pointer-events-none ${selectedTokens.length ? 'text-[var(--nai-accent)]' : 'text-gray-500 dark:text-gray-400'}`}
-                title={t("增强权重：括号加一层，数值加 0.1（Shift 为 0.01）")}
-              >+</button>
-            </div>
-            <button
-              type="button"
-              onClick={() => applyWeight('remove')}
-              disabled={!editable || !selectedTokens.length}
-              className={`mobile-touch inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-2 text-meta font-semibold leading-none transition-colors disabled:pointer-events-none disabled:opacity-45 ${selectedTokens.length ? 'border-[color-mix(in_srgb,var(--nai-accent)_45%,transparent)] text-[var(--nai-accent)] hover:bg-[color-mix(in_srgb,var(--nai-accent)_10%,transparent)]' : 'border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400'}`}
-            >{t("移除权重")}</button>
-            </>}
-            {!collapsibleTranslations && renderTranslateError('h-8')}
-            {!collapsibleTranslations && renderTranslateButton('h-8', 'px-2')}
-            <div className="ml-auto flex shrink-0 items-center gap-1">
-              <button type="button" aria-label={t("撤销")} title={t("撤销")} disabled={!editable || !historyRef.current.past.length} onClick={() => moveHistory()} className="mobile-touch flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 disabled:opacity-35 dark:text-gray-300 dark:hover:bg-gray-800"><Undo2 className="h-4 w-4" /></button>
-              {renderMuteOrRestoreButton('h-8 w-8', 'h-4 w-4')}
-              {renderDeleteButton('h-8 w-8', 'h-4 w-4')}
-            </div>
-            </>}
-          </div>
           )}
           </>
           )}

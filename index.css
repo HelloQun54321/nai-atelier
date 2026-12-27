@@ -1444,11 +1444,41 @@ html[data-sidebar-transitioning='true'] .app-sidebar { will-change: width; }
 .workspace-aitag-grid { --workspace-card-min: 175px; }
 
 /* 实验室命令栏在组件内按实际宽度收纳，宽栏左右等分，窄栏保持单行。 */
-/* 分区入口固定在滚动内容外；电脑只占左栏，预览保持原位置。 */
-.workspace-mode-tabs { height: 44px; padding: 0 !important; gap: 0 !important; border-radius: 0; }
-/* 分类模式的加号贴在分页条末尾，给窄屏留出位置；宽屏改到分页条外侧，避免被拉成整页标签。 */
-.workspace-mode-tabs:has(> span) { padding-right: 2.75rem !important; }
-.workspace-mode-tabs:not([data-inline-header='true']) > button { height: 100% !important; }
+/* 分页只突出当前项，视觉尺寸跟随顶栏的小按钮，上下留白也可点击。 */
+.lab-tab-icon { display: none; }
+@media (width < 64rem) {
+  .chain-editor-workspace { --lab-gutter: clamp(.5rem, 5vw - .5rem, 1.5rem); }
+  .workspace-mode-tabs:not([data-inline-header='true']) {
+    grid-auto-rows: 44px;
+    justify-items: center;
+    margin-inline: auto;
+    width: min(100%, 34rem);
+  }
+  .workspace-mode-tabs:not([data-inline-header='true']) > button {
+    height: 28px;
+    min-height: 0;
+    max-width: calc(100% - 4px);
+    padding-inline: clamp(4px, 2vw, 10px);
+    border-radius: .5rem;
+  }
+  .workspace-mode-tabs > button::before {
+    content: '';
+    position: absolute;
+    inset: -8px 0;
+  }
+  .lab-tab-icon:lang(zh) { display: block; }
+  .lab-editor-surface { padding-inline: var(--lab-gutter); padding-top: .25rem; }
+}
+@media (min-width: 640px) and (width < 64rem) {
+  .lab-tab-icon { display: block; }
+}
+@media (max-width: 480px) {
+  /* 小屏减少嵌套边距，给标签和权重操作留空间。 */
+  .lab-editor-surface :is(.lab-module-section.p-4, .lab-module-section > summary, .lab-module-section__body) {
+    padding-inline: var(--lab-gutter);
+  }
+  .lab-editor-surface .prompt-tag-assist.appearance-group { padding-inline: .5rem; }
+}
 /* 非高级玻璃材质下的实验室（涵盖实色与普通透光）：统一左右画布底色，
    让整块可折叠卡片浮在浅灰画布上、右侧预览区拥有清晰圆角画框，导航选中胶囊也清晰可读。 */
 html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']) .chain-editor-workspace :is(.chain-editor-body, .chain-editor-main, .chain-editor-preview) {
@@ -1497,18 +1527,18 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
 html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']).dark .chain-editor-header[data-lab-navigation='joined'] .lab-navigation-surface {
   filter: drop-shadow(0 1px 0 rgb(255 255 255 / 0.07));
 }
-html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']):not([data-control-style='filled']) :is(.generation-mode-nav[data-mode-chrome='segmented'] > button[aria-current='page'], .workspace-mode-tabs > button[aria-selected='true']) {
+html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']):not([data-control-style='filled']) :is(.generation-mode-nav[data-mode-chrome='segmented'] > button[aria-current='page'], .workspace-mode-tabs[data-inline-header='true'] > button[aria-selected='true']) {
   background-color: color-mix(in srgb, var(--nai-accent) 12%, transparent);
   color: var(--nai-accent-text-700);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent) 24%, transparent);
 }
-html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']):not([data-control-style='filled']).dark :is(.generation-mode-nav[data-mode-chrome='segmented'] > button[aria-current='page'], .workspace-mode-tabs > button[aria-selected='true']) {
+html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']):not([data-control-style='filled']).dark :is(.generation-mode-nav[data-mode-chrome='segmented'] > button[aria-current='page'], .workspace-mode-tabs[data-inline-header='true'] > button[aria-selected='true']) {
   background-color: color-mix(in srgb, var(--nai-accent) 18%, transparent);
   color: var(--nai-accent-text-300);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nai-accent) 28%, transparent);
 }
 @media (hover: hover) and (pointer: fine) {
-  html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']):not([data-control-style='filled']) :is(.generation-mode-nav[data-mode-chrome='segmented'] > button:not([aria-current='page']):not(:disabled):hover, .workspace-mode-tabs > button:not([aria-selected='true']):not(:disabled):hover) {
+  html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):not([data-theme-material='frosted']):not([data-control-style='filled']) :is(.generation-mode-nav[data-mode-chrome='segmented'] > button:not([aria-current='page']):not(:disabled):hover, .workspace-mode-tabs[data-inline-header='true'] > button:not([aria-selected='true']):not(:disabled):hover) {
     background-color: color-mix(in srgb, var(--color-gray-400) 11%, transparent);
   }
 }
@@ -1525,6 +1555,7 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
 }
 @media (min-width: 1024px) {
   .chain-editor-workspace { --lab-tabs-height: 36px; --lab-tabs-padding: 2px; }
+  .workspace-mode-tabs:not([data-inline-header='true']) > button { height: 100% !important; }
   .chain-editor-workspace[data-lab-tabs-inline='true'] { --lab-tabs-height: 0px; }
   .workspace-mode-tabs:not([data-inline-header='true']) { width: var(--lab-tabs-width, calc(50% - 1.5rem)); height: var(--lab-tabs-height); margin-left: var(--lab-tabs-left, .75rem); margin-top: calc(-1 * var(--lab-tabs-chrome-gap, 0px)); margin-bottom: calc(var(--lab-tabs-chrome-gap, 0px) - var(--lab-tabs-height)); }
   /* 桌面分区内联进顶栏后在左半区对称居中分布，宽屏限制最大宽防过散，零多余底板与边距。 */
@@ -1561,7 +1592,6 @@ html:root[data-design-theme='nai-atelier']:not([data-theme-material='glass']):no
     background: transparent !important;
     box-shadow: none;
   }
-  html:root .chain-editor-workspace .workspace-mode-tabs:not([data-inline-header='true']):has(> span) { padding-right: 0 !important; }
   html:root .chain-editor-workspace .workspace-mode-tabs:not([data-inline-header='true']) > button { min-height: 0; border-radius: max(4px, calc(var(--workspace-control-radius) - 2px)); }
   .workspace-mode-tabs > button { font-size: .8125rem; font-weight: 500; }
   .workspace-mode-tabs > button[aria-selected='true'] { font-weight: 600; }
@@ -1931,41 +1961,6 @@ html[data-motion='off'] :is(.agent-overlay, .agent-panel, .workspace-container, 
     min-width: var(--mobile-touch);
     min-height: var(--mobile-touch);
     touch-action: manipulation;
-  }
-
-  /* 实验室分区条降权并压矮：顶栏是唯一的一级导航，分区退成次级页签。
-     选中态由实心块改为强调色文字 + 下划线；手机去掉未选项竖线，避免与上排抢戏。 */
-  .workspace-mode-tabs {
-    height: 2.25rem !important;
-    background: transparent !important;
-    border-bottom-color: transparent !important;
-  }
-  .workspace-mode-tabs > button {
-    position: relative;
-    font-size: 12px;
-    font-weight: 500 !important;
-    border-radius: 0 !important;
-    background: transparent !important;
-    box-shadow: none !important;
-    color: var(--color-gray-500) !important;
-  }
-  .workspace-mode-tabs > button[aria-current='page'],
-  .workspace-mode-tabs > button[aria-selected='true'] {
-    background: transparent !important;
-    color: var(--nai-accent, var(--color-indigo-500)) !important;
-    font-weight: 600 !important;
-    box-shadow: none !important;
-  }
-  .workspace-mode-tabs > button[aria-current='page']::after,
-  .workspace-mode-tabs > button[aria-selected='true']::after {
-    content: '';
-    position: absolute;
-    left: 30%;
-    right: 30%;
-    bottom: 3px;
-    height: 2px;
-    border-radius: 2px;
-    background: var(--nai-accent, var(--color-indigo-500));
   }
 
   /* 实验室的历史条与生成栏一起避让底部安全区。 */

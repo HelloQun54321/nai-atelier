@@ -1,0 +1,134 @@
+/* 只在权重和辅助操作之间换行。按所在编辑栏的宽度收短标签，切换类型不改变布局。 */
+.prompt-tag-toolbar {
+  --weight-height: 2rem;
+  --weight-border: var(--color-gray-200);
+  --weight-muted: var(--color-gray-500);
+  --weight-accent: var(--nai-accent-text-700, var(--color-indigo-700));
+  --weight-bg: color-mix(in srgb, var(--nai-accent) 8%, transparent);
+}
+.dark .prompt-tag-toolbar {
+  --weight-border: var(--color-gray-700);
+  --weight-muted: var(--color-gray-400);
+  --weight-accent: var(--nai-accent-text-300, var(--color-indigo-300));
+}
+.prompt-tag-toolbar[data-compact] { --weight-height: 1.75rem; }
+@media (width < 48rem), (pointer: coarse) {
+  .prompt-tag-toolbar, .prompt-tag-toolbar[data-compact] { --weight-height: 44px; }
+  .prompt-tag-actions button { min-height: 44px; }
+  .prompt-tag-actions > div button { min-width: 44px; }
+}
+.prompt-weights {
+  container: prompt-weights / inline-size;
+  display: flex;
+  flex: 1 1 20rem;
+  min-width: 0;
+  max-width: 29rem;
+  height: var(--weight-height);
+  gap: 4px;
+  font-size: .75rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+.prompt-weights :is(button, input, output) {
+  min-width: 0;
+  padding: 0;
+  touch-action: manipulation;
+  text-align: center;
+}
+.prompt-weights :is(button, output) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.prompt-weights button {
+  font-weight: 500;
+  transition: background-color .15s, color .15s, border-color .15s;
+}
+.prompt-weights :is(button, input):focus-visible {
+  outline: 2px solid var(--nai-accent);
+  outline-offset: -2px;
+}
+.prompt-weight-kind {
+  flex: 2 1 8px;
+  min-width: 0;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--weight-border);
+  border-radius: min(.625rem, var(--workspace-control-radius, .5rem));
+  color: var(--weight-muted);
+}
+.prompt-weight-kind button {
+  border-radius: min(.4375rem, calc(var(--workspace-control-radius, .5rem) - 2px));
+}
+.prompt-weight-kind button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--nai-accent) 12%, transparent);
+  color: var(--weight-accent);
+  font-weight: 600;
+}
+.prompt-weight-action, .prompt-weight-stepper {
+  color: var(--weight-accent);
+  border: 1px solid var(--weight-border);
+  border-radius: min(.625rem, var(--workspace-control-radius, .5rem));
+}
+.prompt-weight-action { flex: 1 1 1.5rem; }
+.prompt-weight-action:disabled, .prompt-weight-stepper[data-disabled] {
+  color: var(--weight-muted);
+  opacity: .65;
+}
+.prompt-weight-action:enabled {
+  border-color: color-mix(in srgb, var(--nai-accent) 24%, var(--weight-border));
+  background: var(--weight-bg);
+}
+.prompt-weight-stepper {
+  --value-width: 4.5rem;
+  flex: 2 1 var(--value-width);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--value-width) minmax(0, 1fr);
+  min-width: 0;
+}
+.prompt-weight-stepper button { font-size: 1rem; border-radius: inherit; }
+.prompt-weight-stepper :is(input, output) {
+  width: 100%;
+  border-inline: 1px solid var(--weight-border);
+  background: transparent;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.prompt-weight-stepper:not([data-disabled]) :is(input, output) { color: var(--color-gray-700); }
+.dark .prompt-weight-stepper:not([data-disabled]) :is(input, output) { color: var(--color-gray-200); }
+.prompt-weight-stepper:focus-within { border-color: var(--nai-accent); }
+.prompt-weight-stepper button:enabled:active, .prompt-weight-action:enabled:active {
+  background: color-mix(in srgb, var(--nai-accent) 18%, transparent);
+}
+@media (hover: hover) {
+  .prompt-weight-stepper button:enabled:hover, .prompt-weight-action:enabled:hover {
+    background: color-mix(in srgb, var(--nai-accent) 14%, transparent);
+  }
+}
+.prompt-weights svg { display: none; width: 1rem; height: 1rem; }
+.prompt-weight-short { display: none; }
+@container prompt-weights (width < 23rem) {
+  .prompt-weight-action { flex-basis: 0; }
+  .prompt-weight-action span { display: none; }
+  .prompt-weight-action span:where(.prompt-weight-short) { display: inline; }
+  .prompt-weight-stepper { --value-width: 4rem; }
+  .prompt-weight-stepper :is(input, output) { font-size: .6875rem; }
+}
+/* 极窄侧栏和较长的英文标签使用图标，按钮仍保留全名和标题。 */
+@container prompt-weights (width < 23rem) {
+  .prompt-weights:lang(en) button > span { display: none; }
+  .prompt-weights:lang(en) button > svg { display: block; }
+}
+@container prompt-weights (width >= 23rem) {
+  .prompt-weights:not(:lang(zh)) .prompt-weight-action span { display: none; }
+  .prompt-weights:not(:lang(zh)) .prompt-weight-action .prompt-weight-short { display: inline; }
+  .prompt-weight-kind:lang(en) span { display: none; }
+  .prompt-weight-kind:lang(en) svg { display: block; }
+}
+@container prompt-weights (width < 15.5rem) {
+  .prompt-weights button > span { display: none; }
+  .prompt-weights button > svg { display: block; }
+  .prompt-weight-stepper { --value-width: min(4rem, 30cqi); }
+}
+.prompt-tag-actions { flex: 1 1 auto; }
+.prompt-tag-actions > button { min-width: 0; flex-shrink: 1; }
