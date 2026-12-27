@@ -125,7 +125,7 @@ mkdir -p local-data local-cache
 docker compose up -d --build
 ```
 
-启动后访问 http://localhost:3000，局域网设备可通过宿主机 IP 访问。
+启动后访问 [http://localhost:3000](http://localhost:3000)，局域网设备可通过宿主机 IP 访问。
 
 数据与资源缓存分别保存在 `local-data/` 和 `local-cache/`，请确保目录对容器用户（默认 UID/GID 为 `1000:1000`）可写。如需自定义部署配置，可使用 `compose.override.yaml`。
 

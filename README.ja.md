@@ -35,6 +35,7 @@ NAI Atelier は Windows パソコンまたは Android スマートフォンで�
 | --- | --- | --- |
 | **Windows インストーラー版**（推奨） | Windows 10/11 x64（Node.js / Git 不要） | [Releases](https://github.com/HelloQun54321/nai-atelier/releases) から `NAI-Atelier-Setup-*.exe` をダウンロードして実行 |
 | **ソースコード実行** | Node.js 22+（24.x 推奨）、Git | リポジトリをクローンして下記コマンドを実行 |
+| **Docker Compose** | Docker Engine、Docker Compose v2、Git | ソースからコンテナをビルドして起動 |
 | **独立 Android APK** | Android 8.0+（ARM64） | ビルド済み APK をインストール（詳細は [Android ガイド](./docs/ANDROID_STANDALONE.md)） |
 
 ### Windows インストーラー版と更新
@@ -50,6 +51,21 @@ npm ci
 npm run dev:local
 ```
 起動完了後、[http://localhost:3000](http://localhost:3000) を開きます。更新時はサーバーを停止し、`更新 NAI Atelier.bat`（macOS / Linux は `sh scripts/update-local.sh`）を実行してください。
+
+### Docker Compose（ソースからビルド）
+
+NAS や Linux サーバー向けです。ホスト側に Node.js をインストールする必要はありません。リポジトリのルートで以下を実行します：
+
+```bash
+mkdir -p local-data local-cache
+docker compose up -d --build
+```
+
+起動後、[http://localhost:3000](http://localhost:3000) を開きます。LAN 内の端末はホストの IP アドレスからアクセスできます。
+
+データとリソースキャッシュは `local-data/` と `local-cache/` に保存されます。コンテナユーザー（既定の UID/GID: `1000:1000`）に書き込み権限を付与してください。設定は `compose.override.yaml` で変更できます。
+
+更新時は Git でソースを更新し、`docker compose up -d --build` を実行します。
 
 ### 多言語対応とスマートフォン連携
 - **5言語切り替え**：「外観とギャラリー → 言語」から簡体字・繁体字・英語・日本語・韓国語へ即座に切り替え可能。内蔵「創作アシスタント」も選択言語で応答しつつ、英語の生成 Tag や資産名は原文を保ちます。

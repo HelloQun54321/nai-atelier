@@ -35,6 +35,7 @@ Style chains, characters, prompt snippets, persistent Vibe encodings, collection
 | --- | --- | --- |
 | **Windows Installer** (Recommended) | Windows 10/11 x64 (no Node.js or Git needed) | Download `NAI-Atelier-Setup-*.exe` from [Releases](https://github.com/HelloQun54321/nai-atelier/releases) |
 | **Source Deployment** | Node.js 22+ (24.x recommended), Git | Clone the repository and run the commands below |
+| **Docker Compose** | Docker Engine, Docker Compose v2, Git | Build and start the container from source |
 | **Standalone Android APK** | Android 8.0+ (ARM64) | Install the APK; see the [Android guide (Chinese)](./docs/ANDROID_STANDALONE.md) |
 
 ### Windows Installer & Updates
@@ -50,6 +51,21 @@ npm ci
 npm run dev:local
 ```
 Once ready, open [http://localhost:3000](http://localhost:3000). To update a source checkout, stop the server and run `更新 NAI Atelier.bat` on Windows (or `sh scripts/update-local.sh` on macOS/Linux).
+
+### Docker Compose (Build from Source)
+
+Suitable for NAS and Linux servers, with no Node.js installation required on the host. Run from the repository root:
+
+```bash
+mkdir -p local-data local-cache
+docker compose up -d --build
+```
+
+Once ready, open [http://localhost:3000](http://localhost:3000). Other devices on the LAN can connect using the host's IP address.
+
+Data and resource caches are stored in `local-data/` and `local-cache/`. Ensure both directories are writable by the container user (default UID/GID: `1000:1000`). Use `compose.override.yaml` to customize the deployment.
+
+To update, sync the source code with Git and run `docker compose up -d --build`.
 
 ### Multi-Language & Mobile Access
 - **Five UI Languages**: Switch instantly between Simplified Chinese, Traditional Chinese, English, Japanese, and Korean under **Appearance & Gallery → Language**. The built-in Creative Assistant replies in your chosen language while keeping English generation tags and asset names intact.

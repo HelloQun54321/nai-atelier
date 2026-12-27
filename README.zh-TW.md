@@ -35,6 +35,7 @@ NAI Atelier 是執行於個人電腦或 Android 手機上的 NovelAI 本地創�
 | --- | --- | --- |
 | **Windows 安裝版**（推薦） | Windows 10/11 x64，免裝 Node.js / Git | 前往 [Releases](https://github.com/HelloQun54321/nai-atelier/releases) 下載 `NAI-Atelier-Setup-*.exe` 安裝 |
 | **原始碼部署** | Node.js 22+（建議 24.x）、Git | 複製儲存庫並執行下方啟動命令 |
+| **Docker Compose** | Docker Engine、Docker Compose v2、Git | 從原始碼建構並啟動容器 |
 | **獨立 Android APK** | Android 8.0+（ARM64） | 安裝建構好的 APK，詳見 [Android 說明](./docs/ANDROID_STANDALONE.md) |
 
 ### Windows 安裝版與更新
@@ -50,6 +51,21 @@ npm ci
 npm run dev:local
 ```
 終端機顯示就緒後開啟 [http://localhost:3000](http://localhost:3000)。更新時關閉服務視窗並執行根目錄的 `更新 NAI Atelier.bat`（macOS / Linux 執行 `sh scripts/update-local.sh`）。
+
+### Docker Compose（從原始碼建構）
+
+適用於 NAS 或 Linux 伺服器，宿主機無需安裝 Node.js。在原始碼儲存庫根目錄執行：
+
+```bash
+mkdir -p local-data local-cache
+docker compose up -d --build
+```
+
+啟動後開啟 [http://localhost:3000](http://localhost:3000)，區域網路裝置可透過宿主機 IP 存取。
+
+資料與資源快取分別保存在 `local-data/` 和 `local-cache/`，請確保目錄對容器使用者（預設 UID/GID 為 `1000:1000`）可寫。可使用 `compose.override.yaml` 自訂部署設定。
+
+透過 Git 更新原始碼後，執行 `docker compose up -d --build` 重新建構並更新容器。
 
 ### 多語言與手機連線
 - **五語切換**：「全局設定 → 外觀與畫廊 → 語言」支援簡中、繁中、English、日本語、한국어 即時切換；內建「創作助手」下一輪對話自動跟隨所選語言，並保留英文生圖 Tag 與資產原名。
